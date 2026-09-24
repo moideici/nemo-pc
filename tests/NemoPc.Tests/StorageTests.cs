@@ -1,0 +1,154 @@
+using NemoPc.Core.Models;
+using NemoPc.Core.Storage;
+using static NemoPc.Tests.TestData;
+
+namespace NemoPc.Tests;
+
+public class StateStoreTests
+{
+    [Fact]
+    public void L_etat_survit_a_un_redemarrage()
+    {
+        using var dir = new TempDir();
+        var first = new StateStore(dir.File("state.json"));
+        first.MarkHandled("s1", Now);
+        first.MarkWarned("s2", Now);
+
+        var second = new StateStore(dir.File("state.json"));
+        Assert.Contains("s1", second.Handled);
+        Assert.Contains("s2", second.Warned);
+        Assert.DoesNotContain("s2", second.Handled);
+    }
+
+    [Fact]
+    public void Les_vieilles_entrees_sont_purgees_apres_sept_jours()
+    {
+        using var dir = new TempDir();
+        var store = new StateStore(dir.File("state.json"));
+        store.MarkHandled("ancienne", Now);
+        store.MarkHandled("recente", Now.AddDays(8));
+        Assert.DoesNotContain("ancienne", store.Handled);
+        Assert.Contains("recente", store.Handled);
+    }
+
+    [Fact]
+    public void Un_fichier_abime_repart_de_zero_sans_planter()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(dir.File("state.json"), "{ pas du json");
+        var store = new StateStore(dir.File("state.json"));
+        Assert.Empty(store.Handled);
+        store.MarkHandled("s1", Now);
+        Assert.Contains("s1", new StateStore(dir.File("state.json")).Handled);
+    }
+}
+
+public class ConfigStoreTests
+{
+    [Fact]
+    public void Le_jeton_n_est_jamais_ecrit_en_clair_et_se_relit()
+    {
+        using var dir = new TempDir();
+        var store = new ConfigStore(dir.File("config.json"), new XorProtector());
+        store.Save(new AppConfig("https://nemo.moideici.tech", "nm_secret_token_123"));
+
+        Assert.DoesNotContain("nm_secret_token_123", File.ReadAllText(dir.File("config.json")));
+        var loaded = store.Load();
+        Assert.Equal("https://nemo.moideici.tech", loaded!.ServerUrl);
+        Assert.Equal("nm_secret_token_123", loaded.Token);
+    }
+
+    [Fact]
+    public void Sans_fichier_ou_fichier_illisible_on_redemande_la_configuration()
+    {
+        using var dir = new TempDir();
+        var store = new ConfigStore(dir.File("config.json"), new XorProtector());
+        Assert.Null(store.Load());
+        File.WriteAllText(dir.File("config.json"), "n'importe quoi");
+        Assert.Null(store.Load());
+        File.WriteAllText(dir.File("config.json"), """{"serverUrl":"https://x","tokenProtected":"!!pas-du-base64!!"}""");
+        Assert.Null(store.Load());
+    }
+
+    [Theory]
+    [InlineData("nemo.moideici.tech", "https://nemo.moideici.tech")]
+    [InlineData("  https://nemo.moideici.tech/  ", "https://nemo.moideici.tech")]
+    [InlineData("http://localhost:8790", "http://localhost:8790")]
+    [InlineData("https://exemple.fr/nemo/", "https://exemple.fr/nemo")]
+    public void L_adresse_du_serveur_est_normalisee(string input, string expected) =>
+        Assert.Equal(expected, AppConfig.NormalizeServerUrl(input));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("ftp://exemple.fr")]
+    [InlineData(null)]
+    public void Une_adresse_inutilisable_est_refusee(string? input) => Assert.Null(AppConfig.NormalizeServerUrl(input));
+
+    [Theory]
+    [InlineData("nm_abc123", "nm_abc123")]
+    [InlineData("  nm_abc123  ", "nm_abc123")]
+    [InlineData("https://nemo.moideici.tech/?key=nm_abc123", "nm_abc123")]
+    [InlineData("https://nemo.moideici.tech/?key=nm_abc123&x=1", "nm_abc123")]
+    [InlineData("Bearer nm_abc123", "nm_abc123")]
+    public void Le_jeton_est_extrait_d_un_lien_ou_d_un_en_tete(string input, string expected) =>
+        Assert.Equal(expected, AppConfig.ExtractToken(input));
+}
+
+public class PlanCacheTests
+{
+    [Fact]
+    public void Le_planning_se_relit_tel_quel_avec_son_heure_d_obtention()
+    {
+        using var dir = new TempDir();
+        var cache = new PlanCache(dir.File("plan.json"));
+        var plan = Plan.Parse(PlanJson);
+        cache.Save(plan, Now);
+
+        var loaded = cache.Load()!.Value;
+        Assert.Equal(Now, loaded.ObtainedAt);
+        Assert.True(loaded.Plan.Reliable);
+        Assert.Equal("2026-09-28T16:05", loaded.Plan.AllSessions.Single().Id);
+        Assert.Equal(DateTimeOffset.Parse("2026-09-28T14:05:00Z"), loaded.Plan.AllSessions.Single().StartsAt);
+    }
+
+    [Fact]
+    public void Un_cache_absent_ou_abime_donne_null()
+    {
+        using var dir = new TempDir();
+        var cache = new PlanCache(dir.File("plan.json"));
+        Assert.Null(cache.Load());
+        File.WriteAllText(dir.File("plan.json"), "{ abime");
+        Assert.Null(cache.Load());
+    }
+}
+
+public class PlanModelsTests
+{
+    [Fact]
+    public void Une_vraie_reponse_du_serveur_est_lue_meme_avec_des_champs_inconnus()
+    {
+        var plan = Plan.Parse(PlanJson);
+        Assert.True(plan.Reliable);
+        Assert.True(plan.Timetable.Used);
+        Assert.True(plan.Timetable.Available);
+        var day = Assert.Single(plan.Days);
+        Assert.Equal(1, day.Weekday);
+        var session = Assert.Single(day.Sessions);
+        Assert.Equal(40, session.Minutes);
+        Assert.Equal(session.StartsAt.AddMinutes(40), session.EndsAt);
+    }
+
+    [Fact]
+    public void Un_planning_sans_fiabilite_precisee_n_est_pas_considere_fiable()
+    {
+        // Sécurité : si le champ manque (ancien serveur, réponse tronquée), on ne verrouille pas.
+        Assert.False(Plan.Parse("""{"days":[]}""").Reliable);
+    }
+
+    [Fact]
+    public void Le_json_vide_est_une_erreur_explicite()
+    {
+        Assert.ThrowsAny<System.Text.Json.JsonException>(() => Plan.Parse("null"));
+    }
+}

@@ -1,0 +1,67 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace NemoPc.Core.Models;
+
+/// <summary>Une session de révision prévue (voir GET /api/plan de nemo-https).</summary>
+public sealed record PlanSession
+{
+    public string Id { get; init; } = "";
+    public string Date { get; init; } = "";
+    public string Start { get; init; } = "";
+    public string End { get; init; } = "";
+    public int Minutes { get; init; }
+    public DateTimeOffset StartsAt { get; init; }
+    public DateTimeOffset EndsAt { get; init; }
+}
+
+public sealed record PlanDay
+{
+    public string Date { get; init; } = "";
+    public int Weekday { get; init; }
+    public bool SchoolDay { get; init; }
+    public List<PlanSession> Sessions { get; init; } = new();
+}
+
+public sealed record TimetableInfo
+{
+    public bool Used { get; init; }
+    public bool Available { get; init; }
+    public string? Reason { get; init; }
+    public DateTimeOffset? FetchedAt { get; init; }
+    public string? LastError { get; init; }
+}
+
+/// <summary>
+/// Le planning renvoyé par le serveur. <see cref="Reliable"/> = faux quand on ne sait pas
+/// vraiment quels jours ont cours : le client ne doit alors JAMAIS verrouiller le PC.
+/// </summary>
+public sealed record Plan
+{
+    public bool Reliable { get; init; }
+    public DateTimeOffset GeneratedAt { get; init; }
+    public TimetableInfo Timetable { get; init; } = new();
+    public List<PlanDay> Days { get; init; } = new();
+
+    public IEnumerable<PlanSession> AllSessions => Days.SelectMany(d => d.Sessions).OrderBy(s => s.StartsAt);
+
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = false,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    public static Plan Parse(string json) =>
+        JsonSerializer.Deserialize<Plan>(json, Json) ?? throw new JsonException("Planning vide.");
+}
+
+/// <summary>Résultat de POST /api/plan/start : de quoi afficher la session.</summary>
+public sealed record StartedSession
+{
+    public string Kind { get; init; } = "";
+    public string? Subject { get; init; }
+    public string ExerciseId { get; init; } = "";
+    public string ExerciseUrl { get; init; } = "";
+    public int Minutes { get; init; }
+    public int? Cards { get; init; }
+}

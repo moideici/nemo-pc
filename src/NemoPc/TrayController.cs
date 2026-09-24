@@ -1,0 +1,100 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using Forms = System.Windows.Forms;
+
+namespace NemoPc;
+
+/// <summary>L'icône de la barre des tâches : état, prochaine session, actions, notifications.</summary>
+internal sealed class TrayController : IDisposable
+{
+    private readonly Forms.NotifyIcon _icon;
+    private readonly Forms.ToolStripMenuItem _next = new() { Enabled = false };
+    private readonly Forms.ToolStripMenuItem _status = new() { Enabled = false };
+    private readonly Forms.ToolStripMenuItem _autostart = new("Démarrer avec Windows") { CheckOnClick = true };
+    private readonly Forms.ToolStripMenuItem _quit = new("Quitter");
+
+    public Func<string> NextSessionText { get; set; } = () => "";
+    public Func<string> StatusText { get; set; } = () => "";
+    public Func<bool> IsLocked { get; set; } = () => false;
+    public Action? OnStartFree { get; set; }
+    public Action? OnOpenPlanning { get; set; }
+    public Action? OnRefresh { get; set; }
+    public Action? OnSettings { get; set; }
+    public Action? OnQuit { get; set; }
+
+    public TrayController()
+    {
+        var menu = new Forms.ContextMenuStrip();
+        var free = new Forms.ToolStripMenuItem("Réviser maintenant (sans verrou)");
+        free.Click += (_, _) => OnStartFree?.Invoke();
+        var planning = new Forms.ToolStripMenuItem("Ouvrir mon planning");
+        planning.Click += (_, _) => OnOpenPlanning?.Invoke();
+        var refresh = new Forms.ToolStripMenuItem("Actualiser le planning");
+        refresh.Click += (_, _) => OnRefresh?.Invoke();
+        var settings = new Forms.ToolStripMenuItem("Paramètres…");
+        settings.Click += (_, _) => OnSettings?.Invoke();
+        _autostart.Click += (_, _) =>
+        {
+            try
+            {
+                Autostart.Set(_autostart.Checked);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Démarrage automatique impossible", ex);
+                _autostart.Checked = Autostart.IsEnabled();
+            }
+        };
+        _quit.Click += (_, _) => OnQuit?.Invoke();
+
+        menu.Items.AddRange(new Forms.ToolStripItem[]
+        {
+            _next, _status, new Forms.ToolStripSeparator(), free, planning, refresh, new Forms.ToolStripSeparator(), settings, _autostart, _quit
+        });
+        menu.Opening += (_, _) =>
+        {
+            _next.Text = NextSessionText();
+            _status.Text = StatusText();
+            _autostart.Checked = Autostart.IsEnabled();
+            _quit.Enabled = !IsLocked(); // pas de sortie pendant un verrou
+            free.Enabled = !IsLocked();
+        };
+
+        _icon = new Forms.NotifyIcon { Icon = MakeIcon(), Text = "Nemo — révision espacée", Visible = true, ContextMenuStrip = menu };
+        _icon.DoubleClick += (_, _) => OnOpenPlanning?.Invoke();
+    }
+
+    public void Notify(string title, string text)
+    {
+        try
+        {
+            _icon.ShowBalloonTip(8000, title, text, Forms.ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Notification impossible : " + ex.Message);
+        }
+    }
+
+    public void Dispose()
+    {
+        _icon.Visible = false;
+        _icon.Dispose();
+    }
+
+    private static Icon MakeIcon()
+    {
+        using var bmp = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            using var fill = new SolidBrush(Color.FromArgb(0x2F, 0x6F, 0xEB));
+            g.FillEllipse(fill, 1, 1, 30, 30);
+            using var font = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            g.DrawString("N", font, Brushes.White, new RectangleF(0, 1, 32, 32), format);
+        }
+        return Icon.FromHandle(bmp.GetHicon());
+    }
+}

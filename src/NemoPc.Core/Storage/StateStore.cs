@@ -1,0 +1,71 @@
+using System.Text.Json;
+
+namespace NemoPc.Core.Storage;
+
+/// <summary>
+/// Ce que l'app retient d'un lancement à l'autre : quelles sessions sont déjà traitées (terminées ou terminées par
+/// l'heure) et quelles sont déjà annoncées. Sans ça, redémarrer l'app en pleine session la reverrouillerait
+/// indéfiniment, ou refairait la notification de chaque session.
+/// </summary>
+public sealed class StateStore
+{
+    private static readonly TimeSpan Retention = TimeSpan.FromDays(7);
+    private readonly string _path;
+    private readonly object _gate = new();
+    private State _state;
+
+    public StateStore(string path)
+    {
+        _path = path;
+        _state = Load(path);
+    }
+
+    public IReadOnlySet<string> Handled { get { lock (_gate) return _state.Handled.Keys.ToHashSet(); } }
+    public IReadOnlySet<string> Warned { get { lock (_gate) return _state.Warned.Keys.ToHashSet(); } }
+
+    public void MarkHandled(string sessionId, DateTimeOffset now) => Mutate(s => s.Handled[sessionId] = now, now);
+    public void MarkWarned(string sessionId, DateTimeOffset now) => Mutate(s => s.Warned[sessionId] = now, now);
+
+    private void Mutate(Action<State> change, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            change(_state);
+            Prune(_state, now);
+            Save();
+        }
+    }
+
+    private static void Prune(State state, DateTimeOffset now)
+    {
+        foreach (var dict in new[] { state.Handled, state.Warned })
+            foreach (var old in dict.Where(kv => now - kv.Value > Retention).Select(kv => kv.Key).ToList())
+                dict.Remove(old);
+    }
+
+    private void Save()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
+        var temp = _path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(_state));
+        File.Move(temp, _path, overwrite: true);
+    }
+
+    private static State Load(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? JsonSerializer.Deserialize<State>(File.ReadAllText(path)) ?? new State() : new State();
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            return new State(); // fichier abîmé : on repart de zéro plutôt que de planter au démarrage
+        }
+    }
+
+    private sealed class State
+    {
+        public Dictionary<string, DateTimeOffset> Handled { get; set; } = new();
+        public Dictionary<string, DateTimeOffset> Warned { get; set; } = new();
+    }
+}
