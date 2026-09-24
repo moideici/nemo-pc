@@ -82,3 +82,21 @@ public sealed record RecentExercisesResponse
 {
     public List<RecentExercise> Exercises { get; init; } = new();
 }
+
+/// <summary>Pourquoi on (re)construit une session avec Claude — détermine le texte du prompt pré-rempli
+/// (voir <c>ClaudeBuildPrompt</c>, côté app).</summary>
+public enum BuildReason
+{
+    /// <summary>Créneau programmé (verrou) : session complète en 5 parties.</summary>
+    Scheduled,
+    /// <summary>« Réviser maintenant » → « Session complète » : même structure que Scheduled, sans verrou.</summary>
+    FreeNormal,
+    /// <summary>Arrêt anticipé pendant un verrou → « Nouvelle série ».</summary>
+    EarlyStopRestart,
+    /// <summary>Session finie pendant un verrou → « Réitérer ».</summary>
+    CompletionRestart,
+    /// <summary>« Réviser maintenant » → « Revoir aujourd'hui ».</summary>
+    ReviewToday,
+    /// <summary>« Réviser maintenant » → « Approfondir ».</summary>
+    DeepDive
+}

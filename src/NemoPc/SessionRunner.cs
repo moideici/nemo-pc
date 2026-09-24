@@ -60,6 +60,7 @@ internal sealed class SessionRunner
         _tray.OnStartFree = reason => _ = StartFreeSessionAsync(reason);
         _tray.OnOpenPlanning = OpenPlanning;
         _tray.OnConnectClaude = () => _ = ConnectClaudeAsync();
+        _tray.OnLastExercise = () => _ = OpenLastExerciseAsync();
     }
 
     public bool IsLocked => _lock.IsLocked;
@@ -106,7 +107,8 @@ internal sealed class SessionRunner
                     () => _ = BeginSessionAsync(resumable.Session, resumable.ExerciseUrl));
                 break;
             case SessionScheduler.ResumeDecision.Neutral:
-                var choice = new ResumeChoiceWindow(resumable);
+                var description = string.IsNullOrEmpty(resumable.Session.Start) ? "Ta session de révision" : $"Ta session de révision ({resumable.Session.Start})";
+                var choice = new ResumeChoiceWindow(description);
                 choice.ShowDialog();
                 if (choice.Choice == ResumeChoice.Resume)
                 {
@@ -213,19 +215,24 @@ internal sealed class SessionRunner
     }
 
     /// <summary>Poll le serveur jusqu'à ce qu'un exercice publié depuis <paramref name="since"/> apparaisse
-    /// (Claude, via le MCP nemo, a fini de construire la session) — ou que le verrou se termine.</summary>
-    private async Task<string?> WaitForBuiltExerciseAsync(DateTimeOffset since, CancellationToken ct)
+    /// (Claude, via le MCP nemo, a fini de construire la session) — ou que le verrou se termine.
+    /// <paramref name="onStatus"/> est appelé à chaque tentative : message d'erreur si le serveur ne répond pas,
+    /// null dès qu'une tentative réussit (même sans rien trouver encore) — pour un indicateur visible (item 8)
+    /// plutôt qu'un simple <see cref="Log.Warn"/>.</summary>
+    private async Task<string?> WaitForBuiltExerciseAsync(DateTimeOffset since, Action<string?> onStatus, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 var recent = await _api.GetRecentExercisesAsync(since, ct);
+                onStatus(null);
                 if (recent.Count > 0) return recent[0].ExerciseUrl;
             }
             catch (NemoApiException ex)
             {
                 Log.Warn("Vérification de la session en construction impossible (nouvel essai) : " + ex.Message);
+                onStatus(ex.Message);
             }
             try
             {
@@ -247,35 +254,142 @@ internal sealed class SessionRunner
     /// « Réviser maintenant » : Claude construit une session (comme pour un créneau programmé, voir
     /// <see cref="ClaudeBuildPrompt"/>), mais dans une fenêtre ordinaire, sans aucun verrou — fermable à tout
     /// moment. <paramref name="reason"/> choisit le prompt (session complète / revoir aujourd'hui / approfondir).
+    /// Si une session libre récente (&lt; 2 h) a été interrompue (fenêtre fermée par erreur, crash), propose de la
+    /// reprendre plutôt que de repartir de zéro.
     /// </summary>
     public async Task StartFreeSessionAsync(BuildReason reason)
     {
+        if (_state.LoadFreeResumable() is { } resumable && DateTimeOffset.Now - resumable.SavedAt < TimeSpan.FromHours(2))
+        {
+            var choice = new ResumeChoiceWindow("Ta session de révision libre en cours", freshLabel: "Nouvelle session");
+            choice.ShowDialog();
+            if (choice.Choice == ResumeChoice.None) return;
+            if (choice.Choice == ResumeChoice.Resume)
+            {
+                await RunFreeWindowAsync(resumable.Reason, resumable.ExerciseUrl);
+                return;
+            }
+            _state.ClearFreeResumable();
+        }
+        await RunFreeWindowAsync(reason, resumeUrl: null);
+    }
+
+    private async Task RunFreeWindowAsync(BuildReason reason, string? resumeUrl)
+    {
         var window = new LockWindow(locked: false, "Nemo — révision") { AllowClose = true };
         var cts = new CancellationTokenSource();
-        window.Closed += (_, _) => cts.Cancel(); // ferme la fenêtre pendant la construction -> arrête le poll, pas d'erreur
-        try
+        var hasExercise = resumeUrl is not null;
+        var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
+
+        window.Closing += (_, e) =>
         {
-            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
-            await window.InitializeAsync("claude.ai");
+            if (hasExercise) return; // l'exercice affiché est déjà mémorisé (resumable) : fermer est sans risque
+            if (System.Windows.MessageBox.Show(window,
+                    "La construction avec Claude est encore en cours : fermer maintenant l'abandonne (tu pourras reprendre au prochain « Réviser maintenant »).",
+                    "Fermer Nemo ?", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes)
+                e.Cancel = true;
+        };
+        window.Closed += (_, _) => cts.Cancel();
+
+        async Task EnterBuildAsync(BuildReason r)
+        {
+            hasExercise = false;
+            onRestart = () => _ = EnterBuildAsync(r); // "ça n'avance pas, relancer" pendant CETTE construction
+            window.SetAllowedHost("claude.ai");
+            window.ShowNotice("Ouverture de Claude pour préparer ta session…", "Relancer", false);
             window.Navigate("https://claude.ai/new");
 
             const int minutes = 30;
-            var prompt = ClaudeBuildPrompt.BuildPromptText(reason, minutes, DateTimeOffset.Now.AddMinutes(minutes));
+            var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes));
             _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
 
-            var url = await WaitForBuiltExerciseAsync(DateTimeOffset.Now, cts.Token);
-            if (url is null) return;
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            timeoutCts.CancelAfter(TimeSpan.FromMinutes(10));
+            using var progress = new BuildProgressNotice(text => window.ShowNotice(text, "Relancer", false));
+            string? url;
+            try
+            {
+                url = await WaitForBuiltExerciseAsync(DateTimeOffset.Now, progress.ReportStatus, timeoutCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                if (cts.IsCancellationRequested) return; // fenêtre fermée : rien à faire
+                window.ShowNotice("Claude met du temps à répondre (10 min passées) — réessaie plus tard.", "Relancer", false);
+                return;
+            }
+            if (cts.IsCancellationRequested || url is null) return;
+
+            window.ShowNotice("", null, false);
+            hasExercise = true;
+            _state.SaveFreeResumable(new FreeResumable(r, url, DateTimeOffset.Now));
             window.SetAllowedHost(new Uri(url).Host);
             window.Navigate(url);
         }
-        catch (OperationCanceledException)
+
+        window.ResultPosted += completed =>
         {
-            // fenêtre fermée avant que Claude ait publié quelque chose : rien à faire
+            var restartReason = completed == false ? BuildReason.EarlyStopRestart : BuildReason.CompletionRestart;
+            onRestart = () => _ = EnterBuildAsync(restartReason);
+            window.ShowNotice(
+                completed == false ? "Série arrêtée — Réitérer, ou terminer ?" : "Terminé — bravo ! Réitérer, ou terminer ?",
+                "Réitérer", offerFinish: true);
+        };
+        window.RestartRequested += () => onRestart();
+        window.FinishRequested += () => { _state.ClearFreeResumable(); window.Close(); };
+
+        try
+        {
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
+            await window.InitializeAsync(resumeUrl is not null ? new Uri(resumeUrl).Host : "claude.ai");
+            if (resumeUrl is not null)
+            {
+                _state.SaveFreeResumable(new FreeResumable(reason, resumeUrl, DateTimeOffset.Now));
+                window.Navigate(resumeUrl);
+            }
+            else
+            {
+                await EnterBuildAsync(reason);
+            }
         }
         catch (Exception ex)
         {
             Log.Error("Session libre impossible", ex);
             _tray.Notify("Nemo", "Impossible de préparer une session : " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// « Dernier exercice » (menu tray) : rouvre directement le dernier exercice affiché — verrouillé (programmé) ou
+    /// libre, le plus récent des deux — dans une fenêtre ordinaire, sans verrou (ouvert à la main, pas question de
+    /// reverrouiller le PC pour ça). Utile si la fenêtre s'est fermée par erreur après publication, avant d'avoir fini.
+    /// </summary>
+    private async Task OpenLastExerciseAsync()
+    {
+        var locked = _state.LoadResumable();
+        var free = _state.LoadFreeResumable();
+        var url = (locked, free) switch
+        {
+            (null, null) => null,
+            (not null, null) => locked.ExerciseUrl,
+            (null, not null) => free.ExerciseUrl,
+            _ => locked.SavedAt >= free.SavedAt ? locked.ExerciseUrl : free.ExerciseUrl
+        };
+        if (url is null)
+        {
+            _tray.Notify("Nemo", "Aucun exercice récent à reprendre.");
+            return;
+        }
+        try
+        {
+            var window = new LockWindow(locked: false, "Nemo — révision") { AllowClose = true };
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
+            await window.InitializeAsync(new Uri(url).Host);
+            window.Navigate(url);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Ouverture du dernier exercice impossible", ex);
+            _tray.Notify("Nemo", "Impossible d'ouvrir le dernier exercice : " + ex.Message);
         }
     }
 

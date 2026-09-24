@@ -1,24 +1,8 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using NemoPc.Core.Models;
 
 namespace NemoPc;
-
-/// <summary>Pourquoi on (re)construit une session avec Claude — détermine le texte du prompt pré-rempli.</summary>
-internal enum BuildReason
-{
-    /// <summary>Créneau programmé (verrou) : session complète en 5 parties.</summary>
-    Scheduled,
-    /// <summary>« Réviser maintenant » → « Session complète » : même structure que Scheduled, sans verrou.</summary>
-    FreeNormal,
-    /// <summary>Arrêt anticipé pendant un verrou → « Nouvelle série ».</summary>
-    EarlyStopRestart,
-    /// <summary>Session finie pendant un verrou → « Réitérer ».</summary>
-    CompletionRestart,
-    /// <summary>« Réviser maintenant » → « Revoir aujourd'hui ».</summary>
-    ReviewToday,
-    /// <summary>« Réviser maintenant » → « Approfondir ».</summary>
-    DeepDive
-}
 
 /// <summary>
 /// Les prompts pré-remplis dans Claude (claude.ai) selon le contexte, et le script qui les insère dans l'éditeur

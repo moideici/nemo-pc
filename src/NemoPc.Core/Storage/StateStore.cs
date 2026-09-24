@@ -7,6 +7,10 @@ namespace NemoPc.Core.Storage;
 /// dessus après une mise en veille/fermeture, plutôt que d'en reconstruire un autre.</summary>
 public sealed record ResumableSession(PlanSession Session, string ExerciseUrl, DateTimeOffset SavedAt);
 
+/// <summary>Même chose que <see cref="ResumableSession"/>, mais pour une session « Réviser maintenant » (pas de
+/// <see cref="PlanSession"/> : ni créneau ni verrou).</summary>
+public sealed record FreeResumable(BuildReason Reason, string ExerciseUrl, DateTimeOffset SavedAt);
+
 /// <summary>
 /// Ce que l'app retient d'un lancement à l'autre : quelles sessions sont déjà traitées (terminées ou terminées par
 /// l'heure) et quelles sont déjà annoncées. Sans ça, redémarrer l'app en pleine session la reverrouillerait
@@ -34,6 +38,10 @@ public sealed class StateStore
     public ResumableSession? LoadResumable() { lock (_gate) return _state.Resumable; }
     public void SaveResumable(ResumableSession resumable) => Mutate(s => s.Resumable = resumable, DateTimeOffset.Now);
     public void ClearResumable() => Mutate(s => s.Resumable = null, DateTimeOffset.Now);
+
+    public FreeResumable? LoadFreeResumable() { lock (_gate) return _state.FreeResumable; }
+    public void SaveFreeResumable(FreeResumable resumable) => Mutate(s => s.FreeResumable = resumable, DateTimeOffset.Now);
+    public void ClearFreeResumable() => Mutate(s => s.FreeResumable = null, DateTimeOffset.Now);
 
     private void Mutate(Action<State> change, DateTimeOffset now)
     {
@@ -77,5 +85,6 @@ public sealed class StateStore
         public Dictionary<string, DateTimeOffset> Handled { get; set; } = new();
         public Dictionary<string, DateTimeOffset> Warned { get; set; } = new();
         public ResumableSession? Resumable { get; set; }
+        public FreeResumable? FreeResumable { get; set; }
     }
 }

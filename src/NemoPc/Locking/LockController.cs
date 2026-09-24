@@ -36,7 +36,7 @@ internal sealed class LockController
     /// <param name="devEscape">Esc x3 déverrouille : mode développement uniquement.</param>
     public async Task<LockEnd> RunAsync(
         LockSession session,
-        Func<DateTimeOffset, CancellationToken, Task<string?>> waitForBuiltExerciseAsync,
+        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> waitForBuiltExerciseAsync,
         Action<string> onExerciseReady,
         bool devEscape = false,
         string? resumeExerciseUrl = null,
@@ -87,23 +87,26 @@ internal sealed class LockController
             }
         }
 
+        var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
+
         async Task EnterBuildPhaseAsync(BuildReason reason)
         {
             if (done.Task.IsCompleted) return;
+            onRestart = () => _ = EnterBuildPhaseAsync(reason); // "ça n'avance pas, relancer" pendant CETTE construction
             main.SetAllowedHost("claude.ai");
-            main.ShowNotice("Ouverture de Claude pour préparer ta session…", null, false);
+            main.ShowNotice("Ouverture de Claude pour préparer ta session…", "Relancer", false);
             var since = DateTimeOffset.Now;
             await NavigateAndWaitLoadedAsync("https://claude.ai/new");
             if (done.Task.IsCompleted) return;
 
             var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt);
             _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
-            main.ShowNotice("", null, false);
 
+            using var progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false));
             string? url;
             try
             {
-                url = await waitForBuiltExerciseAsync(since, buildPhaseCts.Token);
+                url = await waitForBuiltExerciseAsync(since, progress.ReportStatus, buildPhaseCts.Token);
             }
             catch (OperationCanceledException)
             {
@@ -111,6 +114,7 @@ internal sealed class LockController
             }
             if (done.Task.IsCompleted || url is null) return;
 
+            main.ShowNotice("", null, false);
             onExerciseReady(url);
             main.SetAllowedHost(new Uri(url).Host);
             await NavigateAndWaitLoadedAsync(url);
@@ -134,23 +138,22 @@ internal sealed class LockController
         tick.Start();
         focus.Start();
 
-        var restartReason = BuildReason.EarlyStopRestart;
         main.ResultPosted += completed =>
         {
             if (session.Ended != LockEnd.None) return;
             var end = session.OnResultPosted(completed);
             if (end == LockEnd.Completed)
             {
-                restartReason = BuildReason.CompletionRestart;
+                onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.CompletionRestart);
                 main.ShowNotice("Session terminée — bravo ! Nouvelle série, ou on s'arrête là ?", "Réitérer", offerFinish: true);
             }
             else
             {
-                restartReason = BuildReason.EarlyStopRestart;
+                onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
                 main.ShowNotice($"Série arrêtée avant la fin : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", "Nouvelle série", offerFinish: false);
             }
         };
-        main.RestartRequested += () => _ = EnterBuildPhaseAsync(restartReason);
+        main.RestartRequested += () => onRestart();
         main.FinishRequested += End;
         main.LoadFailed += () =>
         {

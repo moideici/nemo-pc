@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using NemoPc.Core.Models;
 using Forms = System.Windows.Forms;
 
 namespace NemoPc;
@@ -21,6 +22,7 @@ internal sealed class TrayController : IDisposable
     public Action? OnRefresh { get; set; }
     public Action? OnSettings { get; set; }
     public Action? OnConnectClaude { get; set; }
+    public Action? OnLastExercise { get; set; }
     public Action? OnQuit { get; set; }
 
     public TrayController()
@@ -40,6 +42,8 @@ internal sealed class TrayController : IDisposable
         refresh.Click += (_, _) => OnRefresh?.Invoke();
         var connectClaude = new Forms.ToolStripMenuItem("Se connecter à Claude…");
         connectClaude.Click += (_, _) => OnConnectClaude?.Invoke();
+        var lastExercise = new Forms.ToolStripMenuItem("Dernier exercice");
+        lastExercise.Click += (_, _) => OnLastExercise?.Invoke();
         var settings = new Forms.ToolStripMenuItem("Paramètres…");
         settings.Click += (_, _) => OnSettings?.Invoke();
         _autostart.Click += (_, _) =>
@@ -58,7 +62,7 @@ internal sealed class TrayController : IDisposable
 
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            _next, _status, new Forms.ToolStripSeparator(), free, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _quit
+            _next, _status, new Forms.ToolStripSeparator(), free, lastExercise, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _quit
         });
         menu.Opening += (_, _) =>
         {
@@ -67,6 +71,7 @@ internal sealed class TrayController : IDisposable
             _autostart.Checked = Autostart.IsEnabled();
             _quit.Enabled = !IsLocked(); // pas de sortie pendant un verrou
             free.Enabled = !IsLocked();
+            lastExercise.Enabled = !IsLocked();
         };
 
         _icon = new Forms.NotifyIcon { Icon = MakeIcon(), Text = "Nemo — révision espacée", Visible = true, ContextMenuStrip = menu };
