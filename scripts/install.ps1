@@ -25,6 +25,18 @@ dotnet publish "$root\src\NemoPc\NemoPc.csproj" -c Release -r win-x64 --self-con
 if ($LASTEXITCODE -ne 0) { throw 'La compilation a échoué.' }
 
 Write-Host "Installé : $InstallDir\NemoPc.exe"
+
+$startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+$shortcutPath = Join-Path $startMenuDir 'Nemo PC.lnk'
+$wshell = New-Object -ComObject WScript.Shell
+$shortcut = $wshell.CreateShortcut($shortcutPath)
+$shortcut.TargetPath = "$InstallDir\NemoPc.exe"
+$shortcut.WorkingDirectory = $InstallDir
+$shortcut.IconLocation = "$InstallDir\NemoPc.exe,0"
+$shortcut.Description = 'Nemo - révision espacée'
+$shortcut.Save()
+Write-Host "Raccourci menu Démarrer : $shortcutPath"
+
 if (-not $NoStart) {
     Start-Process -FilePath "$InstallDir\NemoPc.exe"
     Write-Host "Lancé. Au premier démarrage, l'app demande l'adresse du serveur et ton jeton, puis active le démarrage avec Windows."

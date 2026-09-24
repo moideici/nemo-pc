@@ -11,6 +11,7 @@
     <RootNamespace>NemoPc</RootNamespace>
     <AssemblyName>NemoPc</AssemblyName>
     <Version>0.1.0</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- WFO0003 : conseil WinForms sur le DPI, sans objet ici (le manifeste est requis pour WPF per-monitor). -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>

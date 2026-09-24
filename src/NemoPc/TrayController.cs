@@ -82,8 +82,24 @@ internal sealed class TrayController : IDisposable
         _icon.Dispose();
     }
 
+    /// <summary>Icône de l'exe (app.ico, embarquée à la compilation) pour que la barre des tâches et le
+    /// raccourci du menu Démarrer montrent la même icône ; repli généré si l'exe n'en a pas.</summary>
     private static Icon MakeIcon()
     {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (exe is not null)
+            {
+                var icon = Icon.ExtractAssociatedIcon(exe);
+                if (icon is not null) return icon;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Icône de l'exe illisible, repli sur l'icône générée : " + ex.Message);
+        }
+
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {
