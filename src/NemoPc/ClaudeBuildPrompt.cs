@@ -39,27 +39,39 @@ internal static class ClaudeBuildPrompt
 
     private const string PublishSession = "Utilise le MCP nemo (suggest_focus, l'agenda, les devoirs...) pour construire tout ça, puis publish_session en UN SEUL appel (pas une proposition à valider) dès que c'est prêt.";
     private const string PublishSimple = "Utilise le MCP nemo, puis publish_exercise ou publish_session en UN SEUL appel dès que c'est prêt.";
+
+    /// <summary>
+    /// Deux erreurs de contenu constatées en usage réel : (1) un exercice de maths qui reprend tel quel l'exemple
+    /// chiffré du cours n'entraîne rien, juste du recopiage ; (2) une frise chronologique qui ne garde qu'un
+    /// sous-ensemble de dates choisi arbitrairement laisse des dates à apprendre hors de la révision.
+    /// </summary>
+    private const string QualityNotes =
+        "Attention qualité : pour les maths (et toute matière à valeurs numériques), ne réutilise JAMAIS les " +
+        "nombres de l'exemple du cours — génère de vraies valeurs différentes (suggest_variation si besoin), " +
+        "sinon ce n'est pas un entraînement. Pour une frise chronologique (date-timeline), inclus TOUTES les " +
+        "dates que le cours indique comme à connaître, pas un sous-ensemble choisi arbitrairement.";
+
     private const string TrailingBlank = "\n\nPrécisions éventuelles : ";
 
     public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt) => reason switch
     {
         BuildReason.Scheduled =>
-            $"C'est l'heure de ma session de révision programmée (~{minutes} min, jusqu'à {endsAt.ToLocalTime():HH:mm}).\n\n{FiveParts}\n\n{PublishSession}{TrailingBlank}",
+            $"C'est l'heure de ma session de révision programmée (~{minutes} min, jusqu'à {endsAt.ToLocalTime():HH:mm}).\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
 
         BuildReason.FreeNormal =>
-            $"Je veux faire une session de révision complète (~{minutes} min).\n\n{FiveParts}\n\n{PublishSession}{TrailingBlank}",
+            $"Je veux faire une session de révision complète (~{minutes} min).\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
 
         BuildReason.EarlyStopRestart =>
             "J'ai arrêté la série en cours avant la fin. Prépare-moi quelque chose de plus facile/accessible pour la suite.\n\n" +
-            PublishSimple + "\n\nCe qui n'allait pas (si je veux préciser) : ",
+            PublishSimple + "\n\n" + QualityNotes + "\n\nCe qui n'allait pas (si je veux préciser) : ",
 
         BuildReason.CompletionRestart =>
             "J'ai terminé la session, je veux continuer. Cette fois va plus loin : plus approfondi, des exemples plus variés, " +
-            "et concentre-toi sur ce que j'ai raté ou eu du mal.\n\n" + PublishSimple + TrailingBlank,
+            "et concentre-toi sur ce que j'ai raté ou eu du mal.\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
 
         BuildReason.ReviewToday =>
             "Je veux juste revoir ce qu'on a fait aujourd'hui. Une révision synthétique par matière vue aujourd'hui, " +
-            "focus sur les notions du jour, rien de plus.\n\n" + PublishSimple + TrailingBlank,
+            "focus sur les notions du jour, rien de plus.\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
 
         BuildReason.DeepDive =>
             "Je veux approfondir.\n\n" +
@@ -69,6 +81,7 @@ internal static class ClaudeBuildPrompt
             "3. Des flashcards\n" +
             "4. Un QCM (blind ou pas, à toi de juger)\n\n" +
             "Utilise le MCP nemo, puis publish_session en UN SEUL appel dès que c'est prêt (toutes les étapes dans une seule session, dans l'ordre).\n\n" +
+            QualityNotes + "\n\n" +
             "Matière(s)/points si j'ai une préférence (sinon tu proposes toi-même à partir de mes lacunes récentes) : ",
 
         _ => throw new ArgumentOutOfRangeException(nameof(reason))
