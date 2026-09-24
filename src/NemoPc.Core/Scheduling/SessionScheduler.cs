@@ -1,8 +1,21 @@
 using NemoPc.Core.Models;
+using NemoPc.Core.Storage;
 
 namespace NemoPc.Core.Scheduling;
 
-public enum ActionKind { None, Warn, Start }
+public enum ActionKind
+{
+    None,
+    Warn,
+    /// <summary>Verrouille tout de suite : le préavis a eu lieu (PC resté allumé), comportement inchangé.</summary>
+    Start,
+    /// <summary>
+    /// Un créneau est actif mais n'a JAMAIS été averti (le PC dormait pendant les 2 minutes de préavis, ou l'app
+    /// vient de démarrer en plein dedans) : ne pas verrouiller directement, juste proposer (notification) —
+    /// sinon rouvrir l'écran pourrait déclencher un verrou surprise.
+    /// </summary>
+    OfferStart
+}
 
 /// <summary>Ce que l'app doit faire MAINTENANT : rien, prévenir, ou démarrer (et verrouiller) une session.</summary>
 public sealed record SchedulerAction(ActionKind Kind, PlanSession? Session = null)
@@ -47,7 +60,7 @@ public static class SessionScheduler
         var pending = plan.AllSessions.Where(s => !handled.Contains(s.Id)).ToList();
 
         var active = pending.FirstOrDefault(s => s.StartsAt <= now && now < s.EndsAt - options.MinRemainingToStart);
-        if (active is not null) return new SchedulerAction(ActionKind.Start, active);
+        if (active is not null) return new SchedulerAction(warned.Contains(active.Id) ? ActionKind.Start : ActionKind.OfferStart, active);
 
         var upcoming = pending.FirstOrDefault(s => s.StartsAt > now && s.StartsAt - now <= options.WarnLead && !warned.Contains(s.Id));
         return upcoming is not null ? new SchedulerAction(ActionKind.Warn, upcoming) : SchedulerAction.Nothing;
@@ -56,4 +69,25 @@ public static class SessionScheduler
     /// <summary>La prochaine session pas encore traitée (pour le menu de la barre des tâches).</summary>
     public static PlanSession? Next(Plan? plan, DateTimeOffset now, IReadOnlySet<string> handled) =>
         plan?.AllSessions.FirstOrDefault(s => !handled.Contains(s.Id) && s.EndsAt > now);
+
+    public enum ResumeDecision
+    {
+        /// <summary>Encore dans le créneau d'origine : proposer de reprendre (notification), pas de fenêtre.</summary>
+        SameSlot,
+        /// <summary>Ni dans le créneau d'origine, ni dans un autre, même jour : proposer un vrai choix (fenêtre).</summary>
+        Neutral,
+        /// <summary>Créneau d'origine fini, OU un autre créneau est actif, OU jour différent : abandonner sans rien demander.</summary>
+        Stale
+    }
+
+    /// <summary>Que faire d'une session interrompue (PC endormi/app fermée en plein dedans) au réveil.</summary>
+    public static ResumeDecision DecideResume(ResumableSession resumable, Plan? plan, DateTimeOffset now, SchedulerOptions? options = null)
+    {
+        options ??= new SchedulerOptions();
+        var original = resumable.Session;
+        if (now >= original.StartsAt && now < original.EndsAt - options.MinRemainingToStart) return ResumeDecision.SameSlot;
+        if (plan is not null && plan.Reliable && plan.AllSessions.Any(s => s.Id != original.Id && s.StartsAt <= now && now < s.EndsAt))
+            return ResumeDecision.Stale;
+        return now.ToLocalTime().Date == resumable.SavedAt.ToLocalTime().Date ? ResumeDecision.Neutral : ResumeDecision.Stale;
+    }
 }

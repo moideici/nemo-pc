@@ -1,4 +1,5 @@
 using NemoPc.Core.Scheduling;
+using NemoPc.Core.Storage;
 using static NemoPc.Tests.TestData;
 
 namespace NemoPc.Tests;
@@ -18,18 +19,29 @@ public class SessionSchedulerTests
     }
 
     [Fact]
-    public void Une_session_commencee_demarre_le_verrou()
+    public void Une_session_commencee_et_deja_avertie_demarre_le_verrou()
     {
         var s = Session("s1", Now.AddMinutes(-1));
-        var action = Decide(PlanOf(true, s), Now);
+        var action = Decide(PlanOf(true, s), Now, warned: new HashSet<string> { "s1" });
         Assert.Equal(ActionKind.Start, action.Kind);
         Assert.Equal("s1", action.Session!.Id);
     }
 
     [Fact]
-    public void Pile_a_l_heure_de_debut_ca_demarre()
+    public void Pile_a_l_heure_de_debut_et_deja_avertie_ca_demarre()
     {
-        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, Session("s1", Now)), Now).Kind);
+        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, Session("s1", Now)), Now, warned: new HashSet<string> { "s1" }).Kind);
+    }
+
+    [Fact]
+    public void Une_session_active_jamais_avertie_propose_seulement_ne_verrouille_pas_direct()
+    {
+        // Le PC dormait pendant les 2 minutes de préavis (ou l'app vient de démarrer en plein dedans) :
+        // pas de verrou surprise au réveil, juste une proposition (notification cliquable côté SessionRunner).
+        var s = Session("s1", Now.AddMinutes(-1));
+        var action = Decide(PlanOf(true, s), Now);
+        Assert.Equal(ActionKind.OfferStart, action.Kind);
+        Assert.Equal("s1", action.Session!.Id);
     }
 
     [Fact]
@@ -51,7 +63,7 @@ public class SessionSchedulerTests
         var plan = PlanOf(true, Session("s1", Now.AddMinutes(-1)));
         var stale = Decide(plan, Now, obtainedAt: Now.AddHours(-25));
         Assert.Equal(ActionKind.None, stale.Kind);
-        var recent = Decide(plan, Now, obtainedAt: Now.AddHours(-23));
+        var recent = Decide(plan, Now, obtainedAt: Now.AddHours(-23), warned: new HashSet<string> { "s1" });
         Assert.Equal(ActionKind.Start, recent.Kind);
     }
 
@@ -82,8 +94,11 @@ public class SessionSchedulerTests
     [Fact]
     public void Un_creneau_avec_assez_de_temps_restant_est_rattrape_apres_un_demarrage_tardif()
     {
+        // Rattrapage jamais averti -> propose (OfferStart), ne verrouille pas tout seul (voir le test dédié
+        // ci-dessus) ; averti -> démarre comme d'habitude.
         var s = Session("s1", Now.AddMinutes(-20), minutes: 40);
-        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, s), Now).Kind);
+        Assert.Equal(ActionKind.OfferStart, Decide(PlanOf(true, s), Now).Kind);
+        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, s), Now, warned: new HashSet<string> { "s1" }).Kind);
     }
 
     [Fact]
@@ -111,6 +126,40 @@ public class SessionSchedulerTests
         var running = Session("s1", Now.AddMinutes(-5), minutes: 40);
         var next = Session("s2", Now.AddMinutes(1));
         Assert.Equal("s1", Decide(PlanOf(true, running, next), Now).Session!.Id);
+    }
+
+    [Fact]
+    public void DecideResume_encore_dans_le_creneau_d_origine_propose_de_reprendre()
+    {
+        var resumable = new ResumableSession(Session("s1", Now.AddMinutes(-10), minutes: 40), "https://nemo/exercise/abc", Now.AddMinutes(-10));
+        var decision = SessionScheduler.DecideResume(resumable, PlanOf(true, resumable.Session), Now);
+        Assert.Equal(SessionScheduler.ResumeDecision.SameSlot, decision);
+    }
+
+    [Fact]
+    public void DecideResume_creneau_d_origine_fini_sans_autre_creneau_actif_meme_jour_propose_un_choix()
+    {
+        var resumable = new ResumableSession(Session("s1", Now.AddHours(-2), minutes: 30), "https://nemo/exercise/abc", Now.AddHours(-2));
+        var decision = SessionScheduler.DecideResume(resumable, PlanOf(true, resumable.Session), Now);
+        Assert.Equal(SessionScheduler.ResumeDecision.Neutral, decision);
+    }
+
+    [Fact]
+    public void DecideResume_un_autre_creneau_est_actif_abandonne_sans_rien_demander()
+    {
+        var resumable = new ResumableSession(Session("s1", Now.AddHours(-2), minutes: 30), "https://nemo/exercise/abc", Now.AddHours(-2));
+        var other = Session("s2", Now.AddMinutes(-5), minutes: 40);
+        var decision = SessionScheduler.DecideResume(resumable, PlanOf(true, resumable.Session, other), Now);
+        Assert.Equal(SessionScheduler.ResumeDecision.Stale, decision);
+    }
+
+    [Fact]
+    public void DecideResume_jour_different_abandonne_sans_rien_demander()
+    {
+        var savedYesterday = Now.AddDays(-1);
+        var resumable = new ResumableSession(Session("s1", savedYesterday.AddMinutes(-10), minutes: 40), "https://nemo/exercise/abc", savedYesterday);
+        var decision = SessionScheduler.DecideResume(resumable, PlanOf(true, resumable.Session), Now);
+        Assert.Equal(SessionScheduler.ResumeDecision.Stale, decision);
     }
 
     [Fact]

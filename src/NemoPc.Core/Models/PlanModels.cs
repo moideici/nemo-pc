@@ -65,3 +65,20 @@ public sealed record StartedSession
     public int Minutes { get; init; }
     public int? Cards { get; init; }
 }
+
+/// <summary>Un exercice/parcours publié (par Claude, via le MCP nemo), tel que renvoyé par
+/// GET /api/exercises/recent — sert à détecter qu'une session construite en conversation est prête.</summary>
+public sealed record RecentExercise
+{
+    public string Id { get; init; } = "";
+    public string ExerciseUrl { get; init; } = "";
+    public string? Title { get; init; }
+    public string? Subject { get; init; }
+    public string? Type { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+}
+
+public sealed record RecentExercisesResponse
+{
+    public List<RecentExercise> Exercises { get; init; } = new();
+}

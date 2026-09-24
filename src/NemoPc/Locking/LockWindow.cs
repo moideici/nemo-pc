@@ -25,6 +25,7 @@ internal sealed class LockWindow : Window
     private readonly TextBlock _countdown = new();
     private readonly TextBlock _notice = new();
     private readonly Button _restart = new();
+    private readonly Button _finish = new();
     private Forms.Screen? _screen;
     private string _allowedHost = "";
     private int _loadFailures;
@@ -76,6 +77,13 @@ internal sealed class LockWindow : Window
         _restart.Click += (_, _) => RestartRequested?.Invoke();
         DockPanel.SetDock(_restart, Dock.Right);
 
+        _finish.Content = "Terminer la révision";
+        _finish.Visibility = Visibility.Collapsed;
+        _finish.Margin = new Thickness(8, 8, 8, 8);
+        _finish.Padding = new Thickness(14, 4, 14, 4);
+        _finish.Click += (_, _) => FinishRequested?.Invoke();
+        DockPanel.SetDock(_finish, Dock.Right);
+
         _notice.Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xC9, 0x4C));
         _notice.FontSize = 14;
         _notice.Margin = new Thickness(8, 10, 8, 10);
@@ -84,6 +92,7 @@ internal sealed class LockWindow : Window
 
         bar.Children.Add(_title);
         bar.Children.Add(_countdown);
+        bar.Children.Add(_finish);
         bar.Children.Add(_restart);
         bar.Children.Add(_notice);
         if (!locked) bar.Visibility = Visibility.Collapsed;
@@ -103,11 +112,21 @@ internal sealed class LockWindow : Window
     /// <summary>Vrai une fois la session finie : seul moment où la fenêtre a le droit de se fermer.</summary>
     public bool AllowClose { get; set; }
 
+    /// <summary>
+    /// Faux UNIQUEMENT pour la fenêtre de connexion à Claude (hors verrou, une fois) : un login claude.ai passe
+    /// souvent par un domaine tiers (Google, Microsoft…) que le filtre d'hôte bloquerait sinon. Vrai partout
+    /// ailleurs, y compris pendant le verrou : la navigation y reste toujours limitée à un seul hôte à la fois.
+    /// </summary>
+    public bool RestrictNavigation { get; set; } = true;
+
     /// <summary>La page a posté un résultat. Paramètre : false = arrêt avant la fin, sinon fini (voir WebShim).</summary>
     public event Action<bool?>? ResultPosted;
     public event Action? RestartRequested;
+    public event Action? FinishRequested;
     /// <summary>La page reste inaccessible après plusieurs essais (serveur en panne, hors ligne).</summary>
     public event Action? LoadFailed;
+    /// <summary>Une navigation vient de charger avec succès (après les éventuels essais internes).</summary>
+    public event Action? PageLoaded;
 
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
@@ -129,8 +148,10 @@ internal sealed class LockWindow : Window
         core.NewWindowRequested += (_, e) => e.Handled = true; // aucune nouvelle fenêtre : ce serait une porte de sortie
         core.NavigationStarting += (_, e) =>
         {
-            // Le verrou n'affiche QUE nemo : un lien externe (ou une redirection) ferait de cette fenêtre un navigateur.
-            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && uri.Scheme != "about" && !string.Equals(uri.Host, _allowedHost, StringComparison.OrdinalIgnoreCase))
+            // La fenêtre n'affiche QU'UN SEUL hôte à la fois (nemo, ou claude.ai pendant la construction) : un lien
+            // externe (ou une redirection) en ferait sinon un navigateur ordinaire. RestrictNavigation=false
+            // uniquement pour la connexion Claude hors verrou (le login passe souvent par un domaine tiers).
+            if (RestrictNavigation && Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && uri.Scheme != "about" && !string.Equals(uri.Host, _allowedHost, StringComparison.OrdinalIgnoreCase))
             {
                 Log.Warn($"Navigation bloquée vers {uri.Host}");
                 e.Cancel = true;
@@ -143,6 +164,10 @@ internal sealed class LockWindow : Window
             Dispatcher.BeginInvoke(() => _web.Reload());
         };
     }
+
+    /// <summary>Change l'hôte autorisé (bascule entre la phase Claude et la phase exercice, par ex.) : à appeler
+    /// AVANT <see cref="Navigate"/> vers ce nouvel hôte.</summary>
+    public void SetAllowedHost(string host) => _allowedHost = host;
 
     public void PlaceOn(Forms.Screen screen)
     {
@@ -170,10 +195,15 @@ internal sealed class LockWindow : Window
         _countdown.Text = $"jusqu'à {endsAt.ToLocalTime():HH:mm}  ·  reste {(int)remaining.TotalMinutes:00}:{remaining.Seconds:00}";
     }
 
-    public void ShowNotice(string text, bool offerRestart)
+    /// <param name="restartLabel">Texte du bouton restart, ou null pour le cacher (« Nouvelle série » pendant la
+    /// construction/un arrêt anticipé, « Réitérer » après une session finie).</param>
+    /// <param name="offerFinish">Affiche « Terminer la révision » — uniquement après une vraie fin de session.</param>
+    public void ShowNotice(string text, string? restartLabel, bool offerFinish)
     {
         _notice.Text = text;
-        _restart.Visibility = offerRestart ? Visibility.Visible : Visibility.Collapsed;
+        _restart.Content = restartLabel ?? "Nouvelle série";
+        _restart.Visibility = restartLabel is null ? Visibility.Collapsed : Visibility.Visible;
+        _finish.Visibility = offerFinish ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public Task<string> RunScriptAsync(string script) => _web.CoreWebView2.ExecuteScriptAsync(script);
@@ -202,6 +232,7 @@ internal sealed class LockWindow : Window
         if (e.IsSuccess)
         {
             _loadFailures = 0;
+            PageLoaded?.Invoke();
             return;
         }
         _loadFailures++;

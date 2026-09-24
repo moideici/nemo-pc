@@ -42,6 +42,15 @@ public sealed class NemoApiClient
         return SendAsync<StartedSession>(request, Plan.Json, ct);
     }
 
+    /// <summary>Exercices/parcours publiés depuis <paramref name="since"/> — pour détecter qu'une session
+    /// construite via une conversation Claude (MCP nemo) est prête, sans lire l'écran affiché.</summary>
+    public async Task<IReadOnlyList<RecentExercise>> GetRecentExercisesAsync(DateTimeOffset since, CancellationToken ct = default)
+    {
+        var url = $"{_config.ServerUrl}/api/exercises/recent?since={Uri.EscapeDataString(since.ToUniversalTime().ToString("O"))}";
+        var response = await SendAsync<RecentExercisesResponse>(new HttpRequestMessage(HttpMethod.Get, url), Plan.Json, ct);
+        return response.Exercises;
+    }
+
     private async Task<T> SendAsync<T>(HttpRequestMessage request, JsonSerializerOptions json, CancellationToken ct)
     {
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);

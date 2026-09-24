@@ -20,6 +20,7 @@ internal sealed class TrayController : IDisposable
     public Action? OnOpenPlanning { get; set; }
     public Action? OnRefresh { get; set; }
     public Action? OnSettings { get; set; }
+    public Action? OnConnectClaude { get; set; }
     public Action? OnQuit { get; set; }
 
     public TrayController()
@@ -31,6 +32,8 @@ internal sealed class TrayController : IDisposable
         planning.Click += (_, _) => OnOpenPlanning?.Invoke();
         var refresh = new Forms.ToolStripMenuItem("Actualiser le planning");
         refresh.Click += (_, _) => OnRefresh?.Invoke();
+        var connectClaude = new Forms.ToolStripMenuItem("Se connecter à Claude…");
+        connectClaude.Click += (_, _) => OnConnectClaude?.Invoke();
         var settings = new Forms.ToolStripMenuItem("Paramètres…");
         settings.Click += (_, _) => OnSettings?.Invoke();
         _autostart.Click += (_, _) =>
@@ -49,7 +52,7 @@ internal sealed class TrayController : IDisposable
 
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            _next, _status, new Forms.ToolStripSeparator(), free, planning, refresh, new Forms.ToolStripSeparator(), settings, _autostart, _quit
+            _next, _status, new Forms.ToolStripSeparator(), free, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _quit
         });
         menu.Opening += (_, _) =>
         {
@@ -62,13 +65,37 @@ internal sealed class TrayController : IDisposable
 
         _icon = new Forms.NotifyIcon { Icon = MakeIcon(), Text = "Nemo — révision espacée", Visible = true, ContextMenuStrip = menu };
         _icon.DoubleClick += (_, _) => OnOpenPlanning?.Invoke();
+        _icon.BalloonTipClicked += (_, _) =>
+        {
+            var handler = _onNextBalloonClicked;
+            _onNextBalloonClicked = null; // one-shot : un clic plus tard sur une notif ordinaire ne redéclenche rien
+            handler?.Invoke();
+        };
     }
+
+    private Action? _onNextBalloonClicked;
 
     public void Notify(string title, string text)
     {
+        _onNextBalloonClicked = null;
         try
         {
             _icon.ShowBalloonTip(8000, title, text, Forms.ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Notification impossible : " + ex.Message);
+        }
+    }
+
+    /// <summary>Notification qui, cliquée, déclenche <paramref name="onClick"/> — pour proposer de reprendre une
+    /// session sans verrouiller tout de suite (voir <see cref="SessionRunner"/>).</summary>
+    public void NotifyActionable(string title, string text, Action onClick)
+    {
+        _onNextBalloonClicked = onClick;
+        try
+        {
+            _icon.ShowBalloonTip(0, title, text, Forms.ToolTipIcon.Info);
         }
         catch (Exception ex)
         {

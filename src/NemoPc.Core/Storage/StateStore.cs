@@ -1,6 +1,11 @@
 using System.Text.Json;
+using NemoPc.Core.Models;
 
 namespace NemoPc.Core.Storage;
+
+/// <summary>Le dernier exercice affiché (construit par Claude, ou repris) : de quoi reprendre le PC verrouillé
+/// dessus après une mise en veille/fermeture, plutôt que d'en reconstruire un autre.</summary>
+public sealed record ResumableSession(PlanSession Session, string ExerciseUrl, DateTimeOffset SavedAt);
 
 /// <summary>
 /// Ce que l'app retient d'un lancement à l'autre : quelles sessions sont déjà traitées (terminées ou terminées par
@@ -25,6 +30,10 @@ public sealed class StateStore
 
     public void MarkHandled(string sessionId, DateTimeOffset now) => Mutate(s => s.Handled[sessionId] = now, now);
     public void MarkWarned(string sessionId, DateTimeOffset now) => Mutate(s => s.Warned[sessionId] = now, now);
+
+    public ResumableSession? LoadResumable() { lock (_gate) return _state.Resumable; }
+    public void SaveResumable(ResumableSession resumable) => Mutate(s => s.Resumable = resumable, DateTimeOffset.Now);
+    public void ClearResumable() => Mutate(s => s.Resumable = null, DateTimeOffset.Now);
 
     private void Mutate(Action<State> change, DateTimeOffset now)
     {
@@ -67,5 +76,6 @@ public sealed class StateStore
     {
         public Dictionary<string, DateTimeOffset> Handled { get; set; } = new();
         public Dictionary<string, DateTimeOffset> Warned { get; set; } = new();
+        public ResumableSession? Resumable { get; set; }
     }
 }

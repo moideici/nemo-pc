@@ -2,28 +2,40 @@
 
 App Windows de révision espacée : elle lit ton **planning** sur le serveur
 [nemo-https](../nemo-https) (emploi du temps EcoleDirecte − tes plages indisponibles → créneaux de révision), et
-**à l'heure d'une session, elle verrouille le PC** sur la page de révision — façon contrôle parental — jusqu'à ce que
-tu aies fini la session (ou que le créneau se termine).
+**à l'heure d'une session, elle verrouille le PC** — façon contrôle parental — jusqu'à ce que tu aies fini la
+session (ou que le créneau se termine).
 
-Les exercices sont exactement ceux du téléphone : l'app affiche les pages web de nemo dans WebView2. Le « cœur
-natif » (planificateur, verrou, démarrage auto) est en C#.
+La session elle-même est construite par **Claude** (via le connecteur MCP `nemo`), pas générée à froid : le verrou
+s'ouvre sur une conversation Claude en plein écran (dans le même WebView2), avec un prompt pré-rempli — tu peux
+ajouter des précisions puis valider. Une fois que Claude a publié un exercice/parcours, l'app bascule automatiquement
+dessus (toujours verrouillé). Les exercices sont exactement ceux du téléphone. Le « cœur natif » (planificateur,
+verrou, démarrage auto) est en C#.
 
 ## Comment ça marche
 
 ```
-nemo-https (serveur)             nemo-pc (ce PC)
-  /api/plan  ───────────────►  planning (cache disque, hors ligne 24 h)
-  /api/plan/start ◄──────────  à l'heure d'une session : "prépare-moi 30 min"
-                                 └► notions dues (Leitner) ou parcours généré
-                               verrou plein écran → page de la session (WebView2)
-  /api/exercise/:id/result ◄── la page envoie le résultat ─► pont WebView2 ─► déverrouillage
+nemo-https (serveur)                      nemo-pc (ce PC)
+  /api/plan  ────────────────────────►  planning (cache disque, hors ligne 24 h)
+                                        à l'heure d'une session :
+                                        verrou plein écran → claude.ai/new (prompt pré-rempli)
+                                        toi + Claude (MCP nemo) construisez la session
+  /api/exercises/recent?since= ◄──────  poll jusqu'à ce que Claude ait publié quelque chose
+                                        bascule → page de l'exercice (toujours verrouillé)
+  /api/exercise/:id/result ◄──────────  la page envoie le résultat ─► déverrouillage
 ```
 
 - **Prévenu 2 min avant** (notification de la barre des tâches), puis verrou plein écran sur **tous** les écrans.
-- **Déverrouillage** : dès que la session est **terminée**, ou à l'**heure de fin du créneau**. Arrêter en cours de route
-  (« Terminer maintenant ») ne déverrouille pas : un bouton « Nouvelle série » relance de quoi réviser.
+- **Fin de session** : un vrai choix (non bloquant) — **Réitérer** (Claude repart de zéro sur une nouvelle session)
+  ou **Terminer la révision** (déverrouille). Arrêter en cours de route (« Terminer maintenant ») ne déverrouille
+  pas tant que la session n'est pas allée à son terme une première fois : un bouton « Nouvelle série » relance la
+  construction avec Claude.
+- **PC réveillé pendant un créneau** (mise en veille, ou l'app vient de démarrer) : jamais de verrou surprise — une
+  notification « Reprendre » ; le verrou ne se déclenche que si tu cliques dessus. Interrompu en cours de route
+  (session déjà construite) : reprise sur le même exercice si le créneau est toujours d'actualité, sinon (heure
+  neutre) une fenêtre propose de reprendre ou de repartir de zéro ; un nouveau créneau actif abandonne l'ancien sans
+  rien demander.
 - **Icône de la barre des tâches** : prochaine session, état de la connexion, « Réviser maintenant (sans verrou) »,
-  ouvrir le planning, paramètres, démarrage avec Windows.
+  ouvrir le planning, **« Se connecter à Claude… »** (une fois, voir Installer), paramètres, démarrage avec Windows.
 
 ## Garde-fous (pour ne jamais t'enfermer)
 
@@ -56,6 +68,16 @@ démarrage, elle demande l'adresse du serveur et **ton jeton** (celui d'un profi
 EcoleDirecte pour que les cours soient pris en compte), puis active le démarrage avec Windows (décochable dans le
 menu). Le jeton est chiffré sur le disque avec DPAPI (compte Windows). Prérequis : Windows 11 (WebView2 inclus) et le
 runtime .NET 9 Desktop.
+
+**Avant la première session verrouillée**, deux choses à faire une fois (menu de la barre des tâches, « Se
+connecter à Claude… ») :
+1. Te connecter à claude.ai dans la fenêtre qui s'ouvre — la session est conservée ensuite (même profil WebView2
+   que le verrou).
+2. Si ce n'est pas déjà fait sur ce compte claude.ai, ajouter le connecteur MCP `nemo` (Réglages → Connecteurs) :
+   les instructions prêtes à l'emploi sont sur `<serveur>/agent-setup/prompt.md?key=<ton jeton>`.
+
+Sans ça, le verrou s'ouvre quand même sur claude.ai, mais Claude ne peut pas construire de session (pas connecté,
+ou pas d'accès à tes données).
 
 Fichiers de l'app : `%LOCALAPPDATA%\NemoPc` (`config.json`, `state.json`, `plan-cache.json`, `nemo-pc.log`).
 

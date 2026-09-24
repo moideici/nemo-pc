@@ -1,5 +1,6 @@
 using System.Windows.Threading;
 using NemoPc.Core.Locking;
+using NemoPc.Core.Models;
 using Forms = System.Windows.Forms;
 
 namespace NemoPc.Locking;
@@ -7,6 +8,10 @@ namespace NemoPc.Locking;
 /// <summary>
 /// Orchestre UN verrouillage à l'écran : fenêtre de révision + caches sur les autres écrans, compte à rebours,
 /// maintien au premier plan, et fin par <see cref="LockSession"/> (session terminée ou heure de fin du créneau).
+/// Deux phases dans la même fenêtre verrouillée : construction (Claude, via le MCP nemo, prépare la session) puis
+/// exercice (la page publiée) — <see cref="EnterBuildPhaseAsync"/> est le seul chemin qui (re)lance la première,
+/// que ce soit au tout début, après un arrêt anticipé (« Nouvelle série ») ou après une session finie
+/// (« Réitérer ») : plus aucune génération à froid dans le flux verrouillé.
 /// À utiliser depuis le thread de l'interface.
 /// </summary>
 internal sealed class LockController
@@ -14,20 +19,38 @@ internal sealed class LockController
     /// <summary>WebView2 doit être prêt dans ce délai, sinon on libère le PC (jamais un écran noir qui attend).</summary>
     private static readonly TimeSpan InitTimeout = TimeSpan.FromSeconds(20);
 
+    /// <summary>Une navigation (claude.ai ou la page d'exercice) doit charger dans ce délai ; au-delà, on tente
+    /// quand même la suite (l'injection du prompt reboucle déjà si l'éditeur n'est pas encore là) plutôt que de
+    /// bloquer indéfiniment — un vrai échec de chargement est de toute façon rattrapé par <c>LoadFailed</c>.</summary>
+    private static readonly TimeSpan NavigationTimeout = TimeSpan.FromSeconds(15);
+
     public bool IsLocked { get; private set; }
 
-    /// <param name="restartSession">Relance une série (après un arrêt volontaire) : renvoie la nouvelle URL, ou null.</param>
+    /// <param name="session">La session programmée (bornes du verrou).</param>
+    /// <param name="waitForBuiltExerciseAsync">Attend qu'un exercice/parcours ait été publié depuis l'instant
+    /// donné (poll du serveur nemo) ; renvoie son URL, ou null si annulé.</param>
+    /// <param name="onExerciseReady">Appelé dès qu'un exercice devient l'exercice affiché (construit ou repris) —
+    /// pour que l'appelant puisse le mémoriser (reprise après veille).</param>
+    /// <param name="resumeExerciseUrl">Si fourni, saute la phase de construction et verrouille directement dessus
+    /// (reprise d'une session interrompue).</param>
     /// <param name="devEscape">Esc x3 déverrouille : mode développement uniquement.</param>
-    public async Task<LockEnd> RunAsync(LockSession session, string exerciseUrl, Func<Task<string?>> restartSession, bool devEscape = false, Func<LockWindow, Task>? afterLoad = null)
+    public async Task<LockEnd> RunAsync(
+        LockSession session,
+        Func<PlanSession, DateTimeOffset, CancellationToken, Task<string?>> waitForBuiltExerciseAsync,
+        Action<string> onExerciseReady,
+        bool devEscape = false,
+        string? resumeExerciseUrl = null,
+        Func<LockWindow, Task>? afterLoad = null)
     {
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
-        var uri = new Uri(exerciseUrl);
+        var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host : "claude.ai";
         var main = new LockWindow(locked: true, "Session de révision");
         var covers = new List<CoverWindow>();
         var done = new TaskCompletionSource<LockEnd>();
+        var buildPhaseCts = new CancellationTokenSource();
 
         var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var focus = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -35,6 +58,7 @@ internal sealed class LockController
         void End()
         {
             if (done.Task.IsCompleted) return;
+            buildPhaseCts.Cancel();
             tick.Stop();
             focus.Stop();
             main.AllowClose = true;
@@ -44,6 +68,51 @@ internal sealed class LockController
             IsLocked = false;
             Log.Info($"Verrou terminé : {session.Ended}.");
             done.TrySetResult(session.Ended);
+        }
+
+        /// <summary>Navigue et attend le chargement (ou le délai, ou la fin du verrou) — jamais un blocage indéfini.</summary>
+        async Task NavigateAndWaitLoadedAsync(string url)
+        {
+            var loaded = new TaskCompletionSource();
+            void OnLoaded() => loaded.TrySetResult();
+            main.PageLoaded += OnLoaded;
+            try
+            {
+                main.Navigate(url);
+                await Task.WhenAny(loaded.Task, done.Task, Task.Delay(NavigationTimeout));
+            }
+            finally
+            {
+                main.PageLoaded -= OnLoaded;
+            }
+        }
+
+        async Task EnterBuildPhaseAsync()
+        {
+            if (done.Task.IsCompleted) return;
+            main.SetAllowedHost("claude.ai");
+            main.ShowNotice("Ouverture de Claude pour préparer ta session…", null, false);
+            var since = DateTimeOffset.Now;
+            await NavigateAndWaitLoadedAsync("https://claude.ai/new");
+            if (done.Task.IsCompleted) return;
+
+            _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(ClaudeBuildPrompt.BuildPromptText(session.Session)));
+            main.ShowNotice("", null, false);
+
+            string? url;
+            try
+            {
+                url = await waitForBuiltExerciseAsync(session.Session, since, buildPhaseCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return; // fin de créneau pendant la construction : End() a déjà été déclenché par le tick
+            }
+            if (done.Task.IsCompleted || url is null) return;
+
+            onExerciseReady(url);
+            main.SetAllowedHost(new Uri(url).Host);
+            await NavigateAndWaitLoadedAsync(url);
         }
 
         // Les minuteurs partent AVANT tout le reste : quoi qu'il arrive ensuite (WebView2 qui traîne, page qui
@@ -69,35 +138,15 @@ internal sealed class LockController
             if (session.Ended != LockEnd.None) return;
             var end = session.OnResultPosted(completed);
             if (end == LockEnd.Completed)
-            {
-                main.ShowNotice("Session terminée — bravo ! Le PC se déverrouille.", offerRestart: false);
-                var release = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
-                release.Tick += (_, _) =>
-                {
-                    release.Stop();
-                    End();
-                };
-                release.Start();
-            }
+                main.ShowNotice("Session terminée — bravo ! Nouvelle série, ou on s'arrête là ?", "Réitérer", offerFinish: true);
             else
-            {
-                main.ShowNotice($"Série arrêtée avant la fin : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", offerRestart: true);
-            }
+                main.ShowNotice($"Série arrêtée avant la fin : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", "Nouvelle série", offerFinish: false);
         };
-        main.RestartRequested += async () =>
-        {
-            main.ShowNotice("Préparation d'une nouvelle série…", offerRestart: false);
-            var url = await restartSession();
-            if (url is null) main.ShowNotice("Impossible de préparer une série pour l'instant — réessaie.", offerRestart: true);
-            else
-            {
-                main.ShowNotice("", offerRestart: false);
-                main.Navigate(url);
-            }
-        };
+        main.RestartRequested += () => _ = EnterBuildPhaseAsync();
+        main.FinishRequested += End;
         main.LoadFailed += () =>
         {
-            Log.Warn("Page de révision inaccessible : le PC est libéré.");
+            Log.Warn("Page inaccessible : le PC est libéré.");
             session.Abort();
             End();
         };
@@ -125,7 +174,7 @@ internal sealed class LockController
 
         try
         {
-            var init = main.InitializeAsync(uri.Host);
+            var init = main.InitializeAsync(initialHost);
             if (await Task.WhenAny(init, Task.Delay(InitTimeout)) != init) throw new TimeoutException($"WebView2 pas prêt après {InitTimeout.TotalSeconds:0} s.");
             await init; // relance l'exception éventuelle
         }
@@ -137,7 +186,15 @@ internal sealed class LockController
             throw; // jamais de verrou sans page à afficher
         }
 
-        main.Navigate(exerciseUrl);
+        if (resumeExerciseUrl is not null)
+        {
+            onExerciseReady(resumeExerciseUrl);
+            main.Navigate(resumeExerciseUrl);
+        }
+        else
+        {
+            _ = EnterBuildPhaseAsync();
+        }
         if (afterLoad is not null) _ = afterLoad(main);
 
         return await done.Task;

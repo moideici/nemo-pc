@@ -126,9 +126,10 @@ public partial class App : System.Windows.Application
         Log.Info($"TEST : verrou de {seconds} s sur {url}.");
         var end = await new LockController().RunAsync(
             lockSession,
-            url,
-            () => Task.FromResult<string?>(url),
+            waitForBuiltExerciseAsync: (_, _, _) => Task.FromResult<string?>(url), // pas exercicé : resumeExerciseUrl saute la construction
+            onExerciseReady: _ => { },
             devEscape: options.Dev,
+            resumeExerciseUrl: url,
             afterLoad: options.SelfCompleteMs is { } ms ? window => SelfCompleteAsync(window, ms) : null);
         Log.Info($"TEST : terminé ({end}).");
         Shutdown(end == LockEnd.None ? 1 : 0);
