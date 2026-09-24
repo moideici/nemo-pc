@@ -16,7 +16,7 @@ internal sealed class TrayController : IDisposable
     public Func<string> NextSessionText { get; set; } = () => "";
     public Func<string> StatusText { get; set; } = () => "";
     public Func<bool> IsLocked { get; set; } = () => false;
-    public Action? OnStartFree { get; set; }
+    public Action<BuildReason>? OnStartFree { get; set; }
     public Action? OnOpenPlanning { get; set; }
     public Action? OnRefresh { get; set; }
     public Action? OnSettings { get; set; }
@@ -27,7 +27,13 @@ internal sealed class TrayController : IDisposable
     {
         var menu = new Forms.ContextMenuStrip();
         var free = new Forms.ToolStripMenuItem("Réviser maintenant (sans verrou)");
-        free.Click += (_, _) => OnStartFree?.Invoke();
+        var freeNormal = new Forms.ToolStripMenuItem("Session complète");
+        var freeReview = new Forms.ToolStripMenuItem("Revoir aujourd'hui");
+        var freeDeepDive = new Forms.ToolStripMenuItem("Approfondir");
+        freeNormal.Click += (_, _) => OnStartFree?.Invoke(BuildReason.FreeNormal);
+        freeReview.Click += (_, _) => OnStartFree?.Invoke(BuildReason.ReviewToday);
+        freeDeepDive.Click += (_, _) => OnStartFree?.Invoke(BuildReason.DeepDive);
+        free.DropDownItems.AddRange(new Forms.ToolStripItem[] { freeNormal, freeReview, freeDeepDive });
         var planning = new Forms.ToolStripMenuItem("Ouvrir mon planning");
         planning.Click += (_, _) => OnOpenPlanning?.Invoke();
         var refresh = new Forms.ToolStripMenuItem("Actualiser le planning");

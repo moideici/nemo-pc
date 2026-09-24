@@ -57,7 +57,7 @@ internal sealed class SessionRunner
         _tray.StatusText = StatusText;
         _tray.IsLocked = () => _lock.IsLocked;
         _tray.OnRefresh = () => _ = RefreshPlanAsync();
-        _tray.OnStartFree = () => _ = StartFreeSessionAsync();
+        _tray.OnStartFree = reason => _ = StartFreeSessionAsync(reason);
         _tray.OnOpenPlanning = OpenPlanning;
         _tray.OnConnectClaude = () => _ = ConnectClaudeAsync();
     }
@@ -214,7 +214,7 @@ internal sealed class SessionRunner
 
     /// <summary>Poll le serveur jusqu'à ce qu'un exercice publié depuis <paramref name="since"/> apparaisse
     /// (Claude, via le MCP nemo, a fini de construire la session) — ou que le verrou se termine.</summary>
-    private async Task<string?> WaitForBuiltExerciseAsync(PlanSession session, DateTimeOffset since, CancellationToken ct)
+    private async Task<string?> WaitForBuiltExerciseAsync(DateTimeOffset since, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -243,17 +243,34 @@ internal sealed class SessionRunner
     /// une mise en veille/fermeture.</summary>
     private void OnExerciseReady(PlanSession session, string exerciseUrl) => _state.SaveResumable(new ResumableSession(session, exerciseUrl, DateTimeOffset.Now));
 
-    /// <summary>« Réviser maintenant » : une session dans une fenêtre ordinaire, sans aucun verrou.</summary>
-    public async Task StartFreeSessionAsync()
+    /// <summary>
+    /// « Réviser maintenant » : Claude construit une session (comme pour un créneau programmé, voir
+    /// <see cref="ClaudeBuildPrompt"/>), mais dans une fenêtre ordinaire, sans aucun verrou — fermable à tout
+    /// moment. <paramref name="reason"/> choisit le prompt (session complète / revoir aujourd'hui / approfondir).
+    /// </summary>
+    public async Task StartFreeSessionAsync(BuildReason reason)
     {
+        var window = new LockWindow(locked: false, "Nemo — révision") { AllowClose = true };
+        var cts = new CancellationTokenSource();
+        window.Closed += (_, _) => cts.Cancel(); // ferme la fenêtre pendant la construction -> arrête le poll, pas d'erreur
         try
         {
-            var started = await _api.StartSessionAsync(30);
-            var window = new LockWindow(locked: false, "Nemo — révision");
-            await window.InitializeAsync(new Uri(started.ExerciseUrl).Host);
-            window.AllowClose = true;
-            window.Show();
-            window.Navigate(started.ExerciseUrl);
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
+            await window.InitializeAsync("claude.ai");
+            window.Navigate("https://claude.ai/new");
+
+            const int minutes = 30;
+            var prompt = ClaudeBuildPrompt.BuildPromptText(reason, minutes, DateTimeOffset.Now.AddMinutes(minutes));
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
+
+            var url = await WaitForBuiltExerciseAsync(DateTimeOffset.Now, cts.Token);
+            if (url is null) return;
+            window.SetAllowedHost(new Uri(url).Host);
+            window.Navigate(url);
+        }
+        catch (OperationCanceledException)
+        {
+            // fenêtre fermée avant que Claude ait publié quelque chose : rien à faire
         }
         catch (Exception ex)
         {
@@ -272,10 +289,9 @@ internal sealed class SessionRunner
     {
         try
         {
-            var window = new LockWindow(locked: false, "Nemo — connexion à Claude") { RestrictNavigation = false };
+            var window = new LockWindow(locked: false, "Nemo — connexion à Claude") { RestrictNavigation = false, AllowClose = true };
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
             await window.InitializeAsync("claude.ai");
-            window.AllowClose = true;
-            window.Show();
             window.Navigate("https://claude.ai");
         }
         catch (Exception ex)
