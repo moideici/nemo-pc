@@ -21,8 +21,28 @@ internal static class ClaudeBuildPrompt
         "4. Une partie pour chaque autre matière (pas de devoir précis pour demain) — plus légère, QCM blind en priorité (tu peux t'en écarter si ça se justifie).\n" +
         "5. Une mise en pratique pour finir.";
 
-    private const string PublishSession = "Utilise le MCP nemo (suggest_focus, l'agenda, les devoirs...) pour construire tout ça, puis publish_session en UN SEUL appel (pas une proposition à valider) dès que c'est prêt.";
-    private const string PublishSimple = "Utilise le MCP nemo, puis publish_exercise ou publish_session en UN SEUL appel dès que c'est prêt.";
+    /// <summary>
+    /// Constaté en usage réel : même en listant plusieurs « parties » (une par matière...), Claude appelle
+    /// parfois <c>publish_exercise</c> une fois PAR partie au lieu d'un seul <c>publish_session</c> avec une
+    /// étape par partie. Or nemo-pc bascule sur le TOUT PREMIER contenu publié et arrête d'écouter la
+    /// conversation — tout ce qui est publié après devient invisible pour l'élève (une seule matière vue sur
+    /// les N prévues). D'où la consigne martelée, avec la raison, dans les deux variantes ci-dessous.
+    /// </summary>
+    private const string PublishSession =
+        "IMPORTANT, à respecter à la lettre : Nemo PC bascule sur le TOUT PREMIER contenu publié dans cette " +
+        "conversation et arrête aussitôt d'écouter la suite — tout ce que tu publierais après devient invisible, " +
+        "perdu pour de bon. Donc quel que soit le nombre de parties/matières ci-dessus (1, 3, ou 8), UN SEUL " +
+        "appel de publication à la toute fin : publish_session, avec une étape (item) par partie dans le tableau " +
+        "items, dans l'ordre. JAMAIS plusieurs publish_exercise (un par matière, par exemple) : la première " +
+        "efface les suivantes aux yeux de l'élève. Utilise le MCP nemo (suggest_focus, l'agenda, les devoirs...) " +
+        "pour préparer le contenu de chaque étape AVANT cet unique appel.";
+
+    private const string PublishSimple =
+        "IMPORTANT, à respecter à la lettre : Nemo PC bascule sur le TOUT PREMIER contenu publié dans cette " +
+        "conversation et arrête aussitôt d'écouter la suite — tout ce qui serait publié après devient invisible. " +
+        "Utilise le MCP nemo, puis UN SEUL appel de publication à la fin : publish_exercise s'il n'y a vraiment " +
+        "qu'une seule partie, sinon publish_session avec une étape par partie (jamais plusieurs appels, jamais " +
+        "un publish_exercise par matière).";
 
     /// <summary>
     /// Deux erreurs de contenu constatées en usage réel : (1) un exercice de maths qui reprend tel quel l'exemple
