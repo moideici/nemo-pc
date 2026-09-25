@@ -11,6 +11,11 @@ public sealed record ResumableSession(PlanSession Session, string ExerciseUrl, D
 /// <see cref="PlanSession"/> : ni créneau ni verrou).</summary>
 public sealed record FreeResumable(BuildReason Reason, string ExerciseUrl, DateTimeOffset SavedAt);
 
+/// <summary>Un exercice construit en trop (pré-construction en arrière-plan divergée par une personnalisation,
+/// voir SessionRunner) : gardé de côté au lieu d'être jeté, pour servir à UNE AUTRE session du même jour plutôt
+/// que d'en reconstruire une pour rien.</summary>
+public sealed record SpareExercise(string ExerciseUrl, DateTimeOffset SavedAt);
+
 /// <summary>
 /// Ce que l'app retient d'un lancement à l'autre : quelles sessions sont déjà traitées (terminées ou terminées par
 /// l'heure) et quelles sont déjà annoncées. Sans ça, redémarrer l'app en pleine session la reverrouillerait
@@ -42,6 +47,10 @@ public sealed class StateStore
     public FreeResumable? LoadFreeResumable() { lock (_gate) return _state.FreeResumable; }
     public void SaveFreeResumable(FreeResumable resumable) => Mutate(s => s.FreeResumable = resumable, DateTimeOffset.Now);
     public void ClearFreeResumable() => Mutate(s => s.FreeResumable = null, DateTimeOffset.Now);
+
+    public SpareExercise? LoadSpareExercise() { lock (_gate) return _state.Spare; }
+    public void SaveSpareExercise(SpareExercise spare) => Mutate(s => s.Spare = spare, DateTimeOffset.Now);
+    public void ClearSpareExercise() => Mutate(s => s.Spare = null, DateTimeOffset.Now);
 
     private void Mutate(Action<State> change, DateTimeOffset now)
     {
@@ -86,5 +95,6 @@ public sealed class StateStore
         public Dictionary<string, DateTimeOffset> Warned { get; set; } = new();
         public ResumableSession? Resumable { get; set; }
         public FreeResumable? FreeResumable { get; set; }
+        public SpareExercise? Spare { get; set; }
     }
 }

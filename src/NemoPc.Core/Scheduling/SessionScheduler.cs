@@ -10,9 +10,9 @@ public enum ActionKind
     /// <summary>Verrouille tout de suite : le préavis a eu lieu (PC resté allumé), comportement inchangé.</summary>
     Start,
     /// <summary>
-    /// Un créneau est actif mais n'a JAMAIS été averti (le PC dormait pendant les 2 minutes de préavis, ou l'app
-    /// vient de démarrer en plein dedans) : ne pas verrouiller directement, juste proposer (notification) —
-    /// sinon rouvrir l'écran pourrait déclencher un verrou surprise.
+    /// Un créneau est actif mais n'a JAMAIS été averti (le PC dormait pendant le préavis, ou l'app vient de
+    /// démarrer en plein dedans) : ne pas verrouiller directement, juste proposer (notification) — sinon rouvrir
+    /// l'écran pourrait déclencher un verrou surprise.
     /// </summary>
     OfferStart
 }
@@ -25,8 +25,9 @@ public sealed record SchedulerAction(ActionKind Kind, PlanSession? Session = nul
 
 public sealed record SchedulerOptions
 {
-    /// <summary>Préviens ce délai avant le début d'une session.</summary>
-    public TimeSpan WarnLead { get; init; } = TimeSpan.FromMinutes(2);
+    /// <summary>Préviens ce délai avant le début d'une session — déclenche aussi la pré-construction en
+    /// arrière-plan (voir SessionRunner) : assez de marge pour qu'elle ait des chances d'être finie à l'heure.</summary>
+    public TimeSpan WarnLead { get; init; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Ne démarre pas une session (rattrapage après un PC éteint/en veille) s'il reste moins que ça avant sa fin :

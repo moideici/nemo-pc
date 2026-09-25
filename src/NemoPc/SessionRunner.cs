@@ -34,6 +34,15 @@ internal sealed class SessionRunner
     /// une notification à chaque tick de 15 s tant que ce n'est pas cliqué. Volontairement en mémoire seulement :
     /// au pire, un redémarrage de l'app la re-propose une fois, ce qui est très bien.</summary>
     private readonly HashSet<string> _offered = new();
+    /// <summary>Pré-construction en arrière-plan (~5 min avant un créneau, voir StartBackgroundPreWarm) : pour QUELLE
+    /// session, et la tâche en cours (ou déjà terminée). En mémoire seulement — un redémarrage repart simplement
+    /// sans pré-construction pour cette fois, sans conséquence (BeginSessionAsync retombe sur le chemin normal).</summary>
+    private PlanSession? _pendingBuildSession;
+    private Task<string?>? _pendingBuild;
+    private CancellationTokenSource? _pendingBuildCts;
+    /// <summary>Résultat d'une personnalisation (clic sur la notif de pré-construction, précisions ajoutées) :
+    /// prioritaire sur la pré-construction silencieuse pour LA session concernée.</summary>
+    private readonly Dictionary<string, string> _customizedForSession = new();
     private readonly DispatcherTimer _schedulerTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromMinutes(5) };
     private Plan? _plan;
@@ -155,15 +164,19 @@ internal sealed class SessionRunner
         {
             case ActionKind.Warn:
                 _state.MarkWarned(action.Session!.Id, now);
-                _tray.Notify("Session de révision dans 2 minutes", $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, le PC se verrouille jusqu'à {action.Session.EndsAt.ToLocalTime():HH:mm}. Enregistre ton travail.");
+                StartBackgroundPreWarm(action.Session);
+                _tray.NotifyActionable("Ta session de révision se prépare",
+                    $"En arrière-plan, jusqu'à {action.Session.StartsAt.ToLocalTime():HH:mm}. Clique pour ajouter des précisions avant qu'elle démarre.",
+                    () => _ = CustomizeUpcomingSessionAsync(action.Session));
                 break;
             case ActionKind.Start:
                 if (_nextAttempt.TryGetValue(action.Session!.Id, out var retryAt) && now < retryAt) return;
                 await BeginSessionAsync(action.Session);
                 break;
             case ActionKind.OfferStart:
-                // Jamais averti (le PC dormait pendant les 2 minutes de préavis) : pas de verrou surprise, juste
-                // une notification cliquable — une seule fois tant qu'elle n'est pas cliquée.
+                // Jamais averti (le PC dormait pendant le préavis) : pas de verrou surprise, juste une notification
+                // cliquable — une seule fois tant qu'elle n'est pas cliquée. Pas de pré-construction possible ici
+                // (on le découvre a posteriori), donc pas de repli sur du prêt : le clic construit normalement.
                 if (_offered.Add(action.Session!.Id))
                 {
                     var offered = action.Session;
@@ -180,9 +193,26 @@ internal sealed class SessionRunner
         _starting = true;
         try
         {
+            // Priorité : reprise explicite (paramètre) > personnalisation (notif de pré-construction cliquée,
+            // précisions ajoutées) > pré-construction silencieuse (prête ou encore en cours) > rien (construction
+            // normale, verrou direct sur claude.ai — créneau jamais annoncé à temps, voir OfferStart).
+            Func<Task<string?>>? pendingBuild = null;
+            if (resumeExerciseUrl is null && _customizedForSession.Remove(session.Id, out var customUrl))
+            {
+                resumeExerciseUrl = customUrl;
+            }
+            else if (resumeExerciseUrl is null && _pendingBuildSession?.Id == session.Id && _pendingBuild is { } bg)
+            {
+                if (bg.IsCompletedSuccessfully && bg.Result is { } readyUrl) resumeExerciseUrl = readyUrl;
+                else pendingBuild = () => bg;
+            }
+            _pendingBuildSession = null;
+            _pendingBuild = null;
+
             var lockSession = new LockSession(session, DateTimeOffset.Now);
             _tray.Notify("Session de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
-            var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape, resumeExerciseUrl);
+            var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
+                resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting");
 
             _state.MarkHandled(session.Id, DateTimeOffset.Now);
             _state.ClearResumable();
@@ -211,6 +241,80 @@ internal sealed class SessionRunner
         finally
         {
             _starting = false;
+        }
+    }
+
+    /// <summary>Borne absolue d'une construction en arrière-plan (silencieuse) : sans ça, une conversation Claude
+    /// qui ne répond jamais laisserait une tâche tourner indéfiniment en mémoire.</summary>
+    private static readonly TimeSpan BackgroundBuildTimeout = TimeSpan.FromMinutes(20);
+
+    /// <summary>
+    /// Lance la construction de <paramref name="session"/> EN ARRIÈRE-PLAN, sans verrou ni fenêtre visible (voir
+    /// <see cref="BackgroundBuilder"/>) : à l'heure du créneau, <see cref="BeginSessionAsync"/> la retrouve déjà
+    /// prête la plupart du temps. Si une réserve du jour existe (construite en trop pour une autre session,
+    /// voir <see cref="CustomizeUpcomingSessionAsync"/>), la consomme directement au lieu d'en refaire une.
+    /// </summary>
+    private void StartBackgroundPreWarm(PlanSession session)
+    {
+        if (_pendingBuildSession?.Id == session.Id) return; // déjà lancée pour cette session
+        _pendingBuildCts?.Cancel();
+
+        if (_state.LoadSpareExercise() is { } spare && spare.SavedAt.ToLocalTime().Date == DateTimeOffset.Now.ToLocalTime().Date)
+        {
+            _state.ClearSpareExercise();
+            _pendingBuildSession = session;
+            _pendingBuildCts = null;
+            _pendingBuild = Task.FromResult<string?>(spare.ExerciseUrl);
+            Log.Info($"Session {session.Id} : réserve du jour réutilisée au lieu d'une nouvelle construction.");
+            return;
+        }
+
+        var cts = new CancellationTokenSource(BackgroundBuildTimeout);
+        _pendingBuildCts = cts;
+        _pendingBuildSession = session;
+        _pendingBuild = new BackgroundBuilder().BuildAsync(BuildReason.Scheduled, session.Minutes, session.EndsAt, WaitForBuiltExerciseAsync, cts.Token);
+    }
+
+    /// <summary>
+    /// Notification de pré-construction cliquée : ouvre Claude au premier plan (fenêtre ordinaire, pas de verrou)
+    /// pour ajouter des précisions avant l'heure. La construction silencieuse déjà lancée pour CETTE session n'est
+    /// PAS annulée : une fois finie, elle est gardée de côté comme réserve pour une AUTRE session du même jour
+    /// (voir <see cref="StartBackgroundPreWarm"/>) plutôt que jetée.
+    /// </summary>
+    private async Task CustomizeUpcomingSessionAsync(PlanSession session)
+    {
+        if (_pendingBuildSession?.Id == session.Id && _pendingBuild is { } divergedBuild)
+        {
+            _pendingBuildSession = null;
+            _pendingBuild = null;
+            _ = divergedBuild.ContinueWith(t =>
+            {
+                if (t.Result is { } url) _state.SaveSpareExercise(new SpareExercise(url, DateTimeOffset.Now));
+            }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        var window = new LockWindow(locked: false, "Nemo — session de révision") { AllowClose = true };
+        var cts = new CancellationTokenSource();
+        window.Closed += (_, _) => cts.Cancel();
+        try
+        {
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
+            await window.InitializeAsync("claude.ai");
+            window.Navigate("https://claude.ai/new");
+            var prompt = ClaudeBuildPrompt.BuildPromptText(BuildReason.Scheduled, session.Minutes, session.EndsAt);
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
+
+            var url = await WaitForBuiltExerciseAsync(DateTimeOffset.Now, _ => { }, cts.Token);
+            if (url is null) return;
+            _customizedForSession[session.Id] = url;
+            window.SetAllowedHost(new Uri(url).Host);
+            window.Navigate(url);
+            _tray.Notify("Nemo", "Session personnalisée prête — elle se lancera à l'heure prévue.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Personnalisation de la session impossible", ex);
+            _tray.Notify("Nemo", "Impossible de personnaliser la session : " + ex.Message);
         }
     }
 

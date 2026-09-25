@@ -102,9 +102,9 @@ public class SessionSchedulerTests
     }
 
     [Fact]
-    public void On_previent_deux_minutes_avant_le_debut()
+    public void On_previent_cinq_minutes_avant_le_debut()
     {
-        var s = Session("s1", Now.AddMinutes(2));
+        var s = Session("s1", Now.AddMinutes(5));
         var action = Decide(PlanOf(true, s), Now);
         Assert.Equal(ActionKind.Warn, action.Kind);
         Assert.Equal("s1", action.Session!.Id);
@@ -113,7 +113,7 @@ public class SessionSchedulerTests
     [Fact]
     public void On_ne_previent_pas_trop_tot_ni_deux_fois()
     {
-        var s = Session("s1", Now.AddMinutes(3));
+        var s = Session("s1", Now.AddMinutes(6));
         Assert.Equal(ActionKind.None, Decide(PlanOf(true, s), Now).Kind);
 
         var soon = Session("s2", Now.AddMinutes(1));

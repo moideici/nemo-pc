@@ -33,6 +33,10 @@ internal sealed class LockController
     /// pour que l'appelant puisse le mémoriser (reprise après veille).</param>
     /// <param name="resumeExerciseUrl">Si fourni, saute la phase de construction et verrouille directement dessus
     /// (reprise d'une session interrompue).</param>
+    /// <param name="pendingBuild">Si fourni (et <paramref name="resumeExerciseUrl"/> absent), une construction a
+    /// déjà été lancée EN ARRIÈRE-PLAN avant le verrou (pré-construction ~5 min avant, voir SessionRunner) :
+    /// affiche <paramref name="waitingPageUrl"/> le temps de l'attendre, au lieu de (re)passer par claude.ai.
+    /// Si elle échoue/est annulée, repli sur la phase de construction normale.</param>
     /// <param name="devEscape">Esc x3 déverrouille : mode développement uniquement.</param>
     public async Task<LockEnd> RunAsync(
         LockSession session,
@@ -40,13 +44,17 @@ internal sealed class LockController
         Action<string> onExerciseReady,
         bool devEscape = false,
         string? resumeExerciseUrl = null,
+        Func<Task<string?>>? pendingBuild = null,
+        string? waitingPageUrl = null,
         Func<LockWindow, Task>? afterLoad = null)
     {
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
-        var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host : "claude.ai";
+        var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host
+            : pendingBuild is not null && waitingPageUrl is not null ? new Uri(waitingPageUrl).Host
+            : "claude.ai";
         var main = new LockWindow(locked: true, "Session de révision");
         var covers = new List<CoverWindow>();
         var done = new TaskCompletionSource<LockEnd>();
@@ -115,6 +123,35 @@ internal sealed class LockController
             if (done.Task.IsCompleted || url is null) return;
 
             main.ShowNotice("", null, false);
+            onExerciseReady(url);
+            main.SetAllowedHost(new Uri(url).Host);
+            await NavigateAndWaitLoadedAsync(url);
+        }
+
+        async Task AwaitPendingBuildAsync(Func<Task<string?>> pending)
+        {
+            if (done.Task.IsCompleted || waitingPageUrl is null) return;
+            main.SetAllowedHost(new Uri(waitingPageUrl).Host);
+            await NavigateAndWaitLoadedAsync(waitingPageUrl);
+            if (done.Task.IsCompleted) return;
+
+            string? url;
+            try
+            {
+                url = await pending();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Warn("Construction en arrière-plan en échec, repli sur la construction normale : " + ex.Message);
+                url = null;
+            }
+            if (done.Task.IsCompleted) return;
+            if (url is null)
+            {
+                _ = EnterBuildPhaseAsync(BuildReason.Scheduled); // pas de construction prête : comportement normal
+                return;
+            }
+
             onExerciseReady(url);
             main.SetAllowedHost(new Uri(url).Host);
             await NavigateAndWaitLoadedAsync(url);
@@ -201,6 +238,10 @@ internal sealed class LockController
         {
             onExerciseReady(resumeExerciseUrl);
             main.Navigate(resumeExerciseUrl);
+        }
+        else if (pendingBuild is not null)
+        {
+            _ = AwaitPendingBuildAsync(pendingBuild);
         }
         else
         {
