@@ -83,6 +83,25 @@ public sealed record RecentExercisesResponse
     public List<RecentExercise> Exercises { get; init; } = new();
 }
 
+/// <summary>Les plafonds internes du client, tels que corrigeables sur /planning (voir studyPlan.js
+/// normalizeSettings côté nemo-https) — seuls les champs qui concernent nemo-pc, les autres réglages
+/// (durée des sessions, plages libres…) ne servent qu'au planificateur serveur.</summary>
+public sealed record PlanClientSettings
+{
+    public int WarnLeadMinutes { get; init; }
+    public int MinRemainingToStartMinutes { get; init; }
+    public int LockMaxDurationMinutes { get; init; }
+    public int PlanTrustMaxAgeHours { get; init; }
+    public int TimetableReliableMaxAgeHours { get; init; }
+}
+
+/// <summary>Résultat de GET /api/plan/config — seul <see cref="Settings"/> intéresse nemo-pc (les plages
+/// indisponibles et sessions placées à la main sont déjà reflétées dans <see cref="Plan"/>).</summary>
+public sealed record PlanConfig
+{
+    public PlanClientSettings Settings { get; init; } = new();
+}
+
 /// <summary>Pourquoi on (re)construit une session avec Claude — détermine le texte du prompt pré-rempli
 /// (voir <c>ClaudeBuildPrompt</c>, côté app).</summary>
 public enum BuildReason

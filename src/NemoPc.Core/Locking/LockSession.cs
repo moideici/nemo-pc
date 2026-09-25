@@ -13,14 +13,17 @@ public enum LockEnd { None, Completed, SlotEnded, Failed }
 /// </summary>
 public sealed class LockSession
 {
-    /// <summary>Plafond absolu, même si le serveur annonçait un créneau plus long.</summary>
+    /// <summary>Plafond absolu par défaut, même si le serveur annonçait un créneau plus long — repli si le
+    /// planning (settings.lockMaxDurationMinutes, voir <c>NemoApiClient.GetPlanConfigAsync</c>) est indisponible.</summary>
     public static readonly TimeSpan MaxDuration = TimeSpan.FromMinutes(95);
 
-    public LockSession(PlanSession session, DateTimeOffset startedAt)
+    /// <param name="maxDuration">Plafond effectif pour CETTE session (repli sur <see cref="MaxDuration"/> si absent) —
+    /// jamais plus que la borne de sécurité serveur (voir <c>normalizeSettings</c> côté nemo-https, [30, 180] min).</param>
+    public LockSession(PlanSession session, DateTimeOffset startedAt, TimeSpan? maxDuration = null)
     {
         Session = session;
         StartedAt = startedAt;
-        EndsAt = Min(session.EndsAt, startedAt + MaxDuration);
+        EndsAt = Min(session.EndsAt, startedAt + (maxDuration ?? MaxDuration));
     }
 
     public PlanSession Session { get; }

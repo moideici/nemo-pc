@@ -48,6 +48,10 @@ internal sealed class SessionRunner
     private Plan? _plan;
     private DateTimeOffset _planObtainedAt;
     private string _lastPlanError = "";
+    /// <summary>Plafonds internes (préavis, plafond de verrou, âges de confiance…) — corrigeables sur /planning
+    /// (voir RefreshPlanConfigAsync). Repli sur les défauts codés en dur tant qu'aucun fetch n'a réussi.</summary>
+    private SchedulerOptions _schedulerOptions = new();
+    private TimeSpan _lockMaxDuration = LockSession.MaxDuration;
     private bool _starting;
 
     public SessionRunner(AppConfig config, TrayController tray, bool devEscape)
@@ -109,7 +113,7 @@ internal sealed class SessionRunner
     private void ReconcileAfterWake()
     {
         if (_lock.IsLocked || _state.LoadResumable() is not { } resumable) return;
-        switch (SessionScheduler.DecideResume(resumable, _plan, DateTimeOffset.Now))
+        switch (SessionScheduler.DecideResume(resumable, _plan, DateTimeOffset.Now, _schedulerOptions))
         {
             case SessionScheduler.ResumeDecision.SameSlot:
                 _tray.NotifyActionable("Reprendre ta session de révision ?", "Elle a été interrompue (PC en veille). Clique pour la reprendre.",
@@ -154,6 +158,32 @@ internal sealed class SessionRunner
             Log.Warn("Planning non rafraîchi : " + ex.Message);
         }
         await RefreshReserveExerciseAsync();
+        await RefreshPlanConfigAsync();
+    }
+
+    /// <summary>
+    /// Les plafonds internes (partie E2 du plan robustesse) sont corrigeables sur /planning au lieu d'être figés
+    /// dans le code : lus ici à chaque rafraîchissement de planning, avec repli silencieux sur les défauts codés
+    /// en dur si le serveur ne répond pas (jamais de comportement dégradé faute d'un fetch).
+    /// </summary>
+    private async Task RefreshPlanConfigAsync()
+    {
+        try
+        {
+            var config = await _api.GetPlanConfigAsync();
+            var s = config.Settings;
+            _schedulerOptions = new SchedulerOptions
+            {
+                WarnLead = TimeSpan.FromMinutes(s.WarnLeadMinutes),
+                MinRemainingToStart = TimeSpan.FromMinutes(s.MinRemainingToStartMinutes),
+                MaxPlanAge = TimeSpan.FromHours(s.PlanTrustMaxAgeHours)
+            };
+            _lockMaxDuration = TimeSpan.FromMinutes(s.LockMaxDurationMinutes);
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Réglages du planning non rafraîchis, plafonds par défaut conservés : " + ex.Message);
+        }
     }
 
     private static readonly TimeSpan ReserveRefreshInterval = TimeSpan.FromDays(1);
@@ -173,7 +203,10 @@ internal sealed class SessionRunner
         string url;
         try
         {
-            var started = await _api.StartSessionAsync(20);
+            // noAi : jamais de repli sur l'IA pour ce simple filet de secours en tâche de fond (voir NemoApiClient) —
+            // si rien n'est dû, on retente au prochain rafraîchissement plutôt que de consommer le quota quotidien.
+            var started = await _api.StartSessionAsync(20, noAi: true);
+            if (started.Kind == "none" || string.IsNullOrEmpty(started.ExerciseUrl)) return;
             url = started.ExerciseUrl;
         }
         catch (NemoApiException ex)
@@ -216,7 +249,7 @@ internal sealed class SessionRunner
     {
         if (_lock.IsLocked || _starting) return;
         var now = DateTimeOffset.Now;
-        var action = SessionScheduler.Decide(_plan, _planObtainedAt, now, _state.Handled, _state.Warned);
+        var action = SessionScheduler.Decide(_plan, _planObtainedAt, now, _state.Handled, _state.Warned, _schedulerOptions);
         switch (action.Kind)
         {
             case ActionKind.Warn:
@@ -269,7 +302,7 @@ internal sealed class SessionRunner
             var reserve = _state.LoadReserveExercise();
             var reserveUrl = reserve is not null && DateTimeOffset.Now - reserve.CachedAt < ReserveMaxAge ? reserve.ExerciseUrl : null;
 
-            var lockSession = new LockSession(session, DateTimeOffset.Now);
+            var lockSession = new LockSession(session, DateTimeOffset.Now, _lockMaxDuration);
             _tray.Notify("Session de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
                 resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl);

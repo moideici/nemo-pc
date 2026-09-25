@@ -29,15 +29,21 @@ public sealed class NemoApiClient
     public Task<Plan> GetPlanAsync(int days, CancellationToken ct = default) =>
         SendAsync<Plan>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/plan?days={days}"), Plan.Json, ct);
 
+    /// <summary>Les plafonds internes corrigeables sur /planning (préavis, plafond de verrou, âges de confiance…).</summary>
+    public Task<PlanConfig> GetPlanConfigAsync(CancellationToken ct = default) =>
+        SendAsync<PlanConfig>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/plan/config"), Plan.Json, ct);
+
     /// <summary>
     /// Démarre une session de <paramref name="minutes"/> minutes MAINTENANT : notions dues (sans IA) ou parcours
     /// généré. Peut prendre plusieurs dizaines de secondes quand l'IA génère.
     /// </summary>
-    public Task<StartedSession> StartSessionAsync(int minutes, CancellationToken ct = default)
+    /// <param name="noAi">Si vrai, jamais de repli sur l'IA quand rien n'est dû (<c>StartedSession.Kind == "none"</c>
+    /// sans <c>ExerciseUrl</c>) — pour un appel en arrière-plan qui ne doit jamais consommer le quota quotidien.</param>
+    public Task<StartedSession> StartSessionAsync(int minutes, bool noAi = false, CancellationToken ct = default)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/plan/start")
         {
-            Content = JsonContent.Create(new { minutes })
+            Content = JsonContent.Create(new { minutes, noAi })
         };
         return SendAsync<StartedSession>(request, Plan.Json, ct);
     }
