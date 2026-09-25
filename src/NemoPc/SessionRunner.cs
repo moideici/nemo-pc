@@ -214,36 +214,52 @@ internal sealed class SessionRunner
         }
     }
 
-    /// <summary>Poll le serveur jusqu'à ce qu'un exercice publié depuis <paramref name="since"/> apparaisse
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>Le temps mort à observer après la DERNIÈRE nouvelle publication vue avant de considérer que
+    /// Claude a fini — pas le premier exercice trouvé directement : malgré la consigne (voir
+    /// <see cref="ClaudeBuildPrompt"/>), Claude publie parfois plusieurs exercices coup sur coup (un par
+    /// matière) au lieu d'un seul ; prendre le tout premier revient alors à montrer la mauvaise matière et
+    /// perdre les suivantes. Reprend l'idée « attendre que Claude ait fini, prendre le dernier lien ».</summary>
+    private static readonly TimeSpan SettleDelay = TimeSpan.FromSeconds(10);
+
+    /// <summary>Poll le serveur jusqu'à ce qu'un exercice publié depuis <paramref name="since"/> se stabilise
     /// (Claude, via le MCP nemo, a fini de construire la session) — ou que le verrou se termine.
     /// <paramref name="onStatus"/> est appelé à chaque tentative : message d'erreur si le serveur ne répond pas,
     /// null dès qu'une tentative réussit (même sans rien trouver encore) — pour un indicateur visible (item 8)
     /// plutôt qu'un simple <see cref="Log.Warn"/>.</summary>
     private async Task<string?> WaitForBuiltExerciseAsync(DateTimeOffset since, Action<string?> onStatus, CancellationToken ct)
     {
+        RecentExercise? latest = null;
+        var quietUntil = DateTimeOffset.MaxValue;
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 var recent = await _api.GetRecentExercisesAsync(since, ct);
                 onStatus(null);
-                if (recent.Count > 0) return recent[0].ExerciseUrl;
+                if (recent.Count > 0 && (latest is null || recent[0].CreatedAt > latest.CreatedAt))
+                {
+                    latest = recent[0]; // le plus recent depuis `since` (voir recentExercisesSince, trie desc)
+                    quietUntil = DateTimeOffset.Now + SettleDelay; // repousse a chaque nouvelle publication vue
+                }
             }
             catch (NemoApiException ex)
             {
                 Log.Warn("Vérification de la session en construction impossible (nouvel essai) : " + ex.Message);
                 onStatus(ex.Message);
             }
+            if (latest is not null && DateTimeOffset.Now >= quietUntil) return latest.ExerciseUrl;
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                await Task.Delay(PollInterval, ct);
             }
             catch (OperationCanceledException)
             {
                 break;
             }
         }
-        return null;
+        return latest?.ExerciseUrl; // annule (fin de creneau/fermeture) : au moins remonter ce qu'on a deja trouve
     }
 
     /// <summary>Mémorise le dernier exercice affiché (construit ou repris), pour pouvoir reprendre dessus après
