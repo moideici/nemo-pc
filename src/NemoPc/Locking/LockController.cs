@@ -37,6 +37,10 @@ internal sealed class LockController
     /// déjà été lancée EN ARRIÈRE-PLAN avant le verrou (pré-construction ~5 min avant, voir SessionRunner) :
     /// affiche <paramref name="waitingPageUrl"/> le temps de l'attendre, au lieu de (re)passer par claude.ai.
     /// Si elle échoue/est annulée, repli sur la phase de construction normale.</param>
+    /// <param name="reserveExerciseUrl">Filet de secours hors ligne (voir SessionRunner.RefreshReserveExerciseAsync) :
+    /// utilisé SEULEMENT si la construction échoue totalement (page Claude injoignable dès le départ, ou aucun
+    /// exercice jamais publié) et qu'aucun exercice n'a encore été affiché — jamais à la place d'une construction
+    /// qui aboutit normalement.</param>
     /// <param name="devEscape">Esc x3 déverrouille : mode développement uniquement.</param>
     public async Task<LockEnd> RunAsync(
         LockSession session,
@@ -46,6 +50,7 @@ internal sealed class LockController
         string? resumeExerciseUrl = null,
         Func<Task<string?>>? pendingBuild = null,
         string? waitingPageUrl = null,
+        string? reserveExerciseUrl = null,
         Func<LockWindow, Task>? afterLoad = null)
     {
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
@@ -59,6 +64,29 @@ internal sealed class LockController
         var covers = new List<CoverWindow>();
         var done = new TaskCompletionSource<LockEnd>();
         var buildPhaseCts = new CancellationTokenSource();
+        var exerciseShown = false;
+        var triedReserve = false;
+
+        void OnReady(string url)
+        {
+            exerciseShown = true;
+            onExerciseReady(url);
+        }
+
+        /// <summary>Bascule sur la réserve hors ligne si la construction échoue totalement — jamais si un exercice
+        /// a déjà été affiché une fois (un incident réseau après coup est déjà couvert par le service worker de
+        /// nemo-https, pas par la réserve), et une seule fois par verrou (pas de boucle si la réserve elle-même
+        /// est injoignable).</summary>
+        bool TryFallbackToReserve()
+        {
+            if (reserveExerciseUrl is null || triedReserve || exerciseShown || done.Task.IsCompleted) return false;
+            triedReserve = true;
+            Log.Warn("Construction impossible : repli sur la réserve hors ligne.");
+            OnReady(reserveExerciseUrl);
+            main.SetAllowedHost(new Uri(reserveExerciseUrl).Host);
+            _ = NavigateAndWaitLoadedAsync(reserveExerciseUrl);
+            return true;
+        }
 
         var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var focus = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -120,10 +148,15 @@ internal sealed class LockController
             {
                 return; // fin de créneau pendant la construction : End() a déjà été déclenché par le tick
             }
-            if (done.Task.IsCompleted || url is null) return;
+            if (done.Task.IsCompleted) return;
+            if (url is null)
+            {
+                TryFallbackToReserve(); // rien n'a jamais pu être publié : le bouton "Relancer" reste sinon la seule option
+                return;
+            }
 
             main.ShowNotice("", null, false);
-            onExerciseReady(url);
+            OnReady(url);
             main.SetAllowedHost(new Uri(url).Host);
             await NavigateAndWaitLoadedAsync(url);
         }
@@ -152,7 +185,7 @@ internal sealed class LockController
                 return;
             }
 
-            onExerciseReady(url);
+            OnReady(url);
             main.SetAllowedHost(new Uri(url).Host);
             await NavigateAndWaitLoadedAsync(url);
         }
@@ -194,6 +227,7 @@ internal sealed class LockController
         main.FinishRequested += End;
         main.LoadFailed += () =>
         {
+            if (TryFallbackToReserve()) return;
             Log.Warn("Page inaccessible : le PC est libéré.");
             session.Abort();
             End();
@@ -236,7 +270,7 @@ internal sealed class LockController
 
         if (resumeExerciseUrl is not null)
         {
-            onExerciseReady(resumeExerciseUrl);
+            OnReady(resumeExerciseUrl);
             main.Navigate(resumeExerciseUrl);
         }
         else if (pendingBuild is not null)

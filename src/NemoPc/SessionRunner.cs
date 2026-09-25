@@ -153,6 +153,63 @@ internal sealed class SessionRunner
             _lastPlanError = ex.Message;
             Log.Warn("Planning non rafraîchi : " + ex.Message);
         }
+        await RefreshReserveExerciseAsync();
+    }
+
+    private static readonly TimeSpan ReserveRefreshInterval = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// Filet de secours hors ligne (partie D) : rafraîchit, au plus 1x/jour, un exercice du chemin FROID (cartes
+    /// dues, sans IA — <see cref="NemoApiClient.StartSessionAsync"/>, rapide et fiable) et le pré-visite dans une
+    /// fenêtre WebView2 hors écran pour que le service worker de nemo-https le mette en cache. Contrairement à la
+    /// pré-construction Claude (voir <see cref="StartBackgroundPreWarm"/>), découplé de toute session précise :
+    /// sert uniquement si une construction Claude échoue totalement (voir <see cref="LockController"/>).
+    /// </summary>
+    private async Task RefreshReserveExerciseAsync()
+    {
+        var existing = _state.LoadReserveExercise();
+        if (existing is not null && DateTimeOffset.Now - existing.CachedAt < ReserveRefreshInterval) return;
+
+        string url;
+        try
+        {
+            var started = await _api.StartSessionAsync(20);
+            url = started.ExerciseUrl;
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Réserve hors ligne non rafraîchie : " + ex.Message);
+            return;
+        }
+
+        var window = new LockWindow(locked: false, "Nemo — mise en cache")
+        {
+            AllowClose = true,
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -32000,
+            Top = -32000,
+            ShowInTaskbar = false
+        };
+        try
+        {
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée (même hors écran)
+            await window.InitializeAsync(new Uri(url).Host);
+            var loaded = new TaskCompletionSource();
+            window.PageLoaded += () => loaded.TrySetResult();
+            window.Navigate(url);
+            await Task.WhenAny(loaded.Task, Task.Delay(TimeSpan.FromSeconds(15)));
+            _state.SaveReserveExercise(new ReserveExercise(url, DateTimeOffset.Now));
+            Log.Info("Réserve hors ligne rafraîchie.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Mise en cache de la réserve hors ligne impossible : " + ex.Message);
+        }
+        finally
+        {
+            window.AllowClose = true;
+            window.Close();
+        }
     }
 
     private async Task TickAsync()
@@ -209,10 +266,13 @@ internal sealed class SessionRunner
             _pendingBuildSession = null;
             _pendingBuild = null;
 
+            var reserve = _state.LoadReserveExercise();
+            var reserveUrl = reserve is not null && DateTimeOffset.Now - reserve.CachedAt < ReserveMaxAge ? reserve.ExerciseUrl : null;
+
             var lockSession = new LockSession(session, DateTimeOffset.Now);
             _tray.Notify("Session de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
-                resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting");
+                resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl);
 
             _state.MarkHandled(session.Id, DateTimeOffset.Now);
             _state.ClearResumable();
@@ -247,6 +307,10 @@ internal sealed class SessionRunner
     /// <summary>Borne absolue d'une construction en arrière-plan (silencieuse) : sans ça, une conversation Claude
     /// qui ne répond jamais laisserait une tâche tourner indéfiniment en mémoire.</summary>
     private static readonly TimeSpan BackgroundBuildTimeout = TimeSpan.FromMinutes(20);
+
+    /// <summary>Une réserve hors ligne plus vieille que ça n'est plus utilisée (cartes probablement plus dues
+    /// telles quelles) : mieux vaut alors abandonner le verrou que montrer un contenu trop périmé.</summary>
+    private static readonly TimeSpan ReserveMaxAge = TimeSpan.FromDays(7);
 
     /// <summary>
     /// Lance la construction de <paramref name="session"/> EN ARRIÈRE-PLAN, sans verrou ni fenêtre visible (voir

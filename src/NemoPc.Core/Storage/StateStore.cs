@@ -17,6 +17,14 @@ public sealed record FreeResumable(BuildReason Reason, string ExerciseUrl, DateT
 public sealed record SpareExercise(string ExerciseUrl, DateTimeOffset SavedAt);
 
 /// <summary>
+/// Le filet de secours hors ligne : un exercice du chemin froid (cartes dues, sans IA — voir
+/// <c>RefreshReserveExerciseAsync</c>), pré-visité pour que le service worker de nemo-https le mette en cache.
+/// Utilisé SEULEMENT si la construction d'une session (Claude) échoue totalement sans rien avoir publié — jamais
+/// à la place d'une vraie session normalement construite.
+/// </summary>
+public sealed record ReserveExercise(string ExerciseUrl, DateTimeOffset CachedAt);
+
+/// <summary>
 /// Ce que l'app retient d'un lancement à l'autre : quelles sessions sont déjà traitées (terminées ou terminées par
 /// l'heure) et quelles sont déjà annoncées. Sans ça, redémarrer l'app en pleine session la reverrouillerait
 /// indéfiniment, ou refairait la notification de chaque session.
@@ -51,6 +59,9 @@ public sealed class StateStore
     public SpareExercise? LoadSpareExercise() { lock (_gate) return _state.Spare; }
     public void SaveSpareExercise(SpareExercise spare) => Mutate(s => s.Spare = spare, DateTimeOffset.Now);
     public void ClearSpareExercise() => Mutate(s => s.Spare = null, DateTimeOffset.Now);
+
+    public ReserveExercise? LoadReserveExercise() { lock (_gate) return _state.Reserve; }
+    public void SaveReserveExercise(ReserveExercise reserve) => Mutate(s => s.Reserve = reserve, DateTimeOffset.Now);
 
     private void Mutate(Action<State> change, DateTimeOffset now)
     {
@@ -96,5 +107,6 @@ public sealed class StateStore
         public ResumableSession? Resumable { get; set; }
         public FreeResumable? FreeResumable { get; set; }
         public SpareExercise? Spare { get; set; }
+        public ReserveExercise? Reserve { get; set; }
     }
 }
