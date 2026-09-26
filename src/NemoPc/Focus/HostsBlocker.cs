@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace NemoPc.Focus;
 
@@ -188,10 +189,40 @@ internal static class HostsBlocker
 
             WriteHostsWithRetry(lines);
             Log.Info($"Fichier hosts mis à jour : {domains.Count} domaine(s) bloqué(s).");
+            SetSecureDnsBlocked(domains.Count > 0);
         }
         catch (Exception ex)
         {
             Log.Error("Mise à jour du fichier hosts impossible", ex);
+        }
+    }
+
+    // Chrome et Edge activent par défaut le DNS sécurisé (DNS-over-HTTPS), qui court-circuite entièrement
+    // le fichier hosts pour la résolution réelle des pages (confirmé : Resolve-DnsName respecte hosts,
+    // le navigateur non) — le fichier hosts seul ne bloque donc rien tant que cette stratégie n'est pas
+    // désactivée, comme le font les vrais logiciels de contrôle parental. Pas de sauvegarde/restauration
+    // d'une éventuelle valeur préexistante : PC personnel mono-utilisateur, confirmé sans stratégie DoH
+    // déjà en place avant nemo-pc.
+    private static readonly (string Name, string RegistryPath)[] DohPolicyPaths =
+    {
+        ("Edge", @"SOFTWARE\Policies\Microsoft\Edge"),
+        ("Chrome", @"SOFTWARE\Policies\Google\Chrome"),
+    };
+
+    private static void SetSecureDnsBlocked(bool blocked)
+    {
+        foreach (var (name, path) in DohPolicyPaths)
+        {
+            try
+            {
+                using var key = Registry.LocalMachine.CreateSubKey(path);
+                if (blocked) key.SetValue("DnsOverHttpsMode", "off", RegistryValueKind.String);
+                else key.DeleteValue("DnsOverHttpsMode", throwOnMissingValue: false);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"DNS sécurisé ({name}) non modifié : {ex.Message}");
+            }
         }
     }
 
