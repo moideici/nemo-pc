@@ -28,6 +28,7 @@ internal sealed class FocusRunner
     private readonly TrayController _tray;
     private readonly Func<bool> _isLocked;
     private readonly ProcessWatchdog _watchdog = new();
+    private readonly LocalBlocklistServer _blocklistServer = new();
     private readonly DispatcherTimer _configTimer = new() { Interval = ConfigRefreshInterval };
     private readonly DispatcherTimer _modeTimer = new() { Interval = ModeCheckInterval };
     private readonly DispatcherTimer _enforceTimer = new() { Interval = EnforceInterval };
@@ -55,6 +56,7 @@ internal sealed class FocusRunner
         _configTimer.Start();
         _modeTimer.Start();
         _enforceTimer.Start();
+        _blocklistServer.Start(CurrentBlockedDomains);
         _ = RefreshConfigAsync();
     }
 
@@ -63,12 +65,21 @@ internal sealed class FocusRunner
         _configTimer.Stop();
         _modeTimer.Stop();
         _enforceTimer.Stop();
+        _blocklistServer.Stop();
         // Jamais laisser un blocage de sites actif une fois le surveillant arrêté (l'app peut mettre du
         // temps à relever de Windows — jamais un vrai enfermement, même de ce côté-là) : synchrone, on
         // attend que ce soit vraiment levé avant de continuer à fermer l'app.
         if (_hostsBlockedActive) HostsBlocker.RequestApply(Array.Empty<string>());
         _http.Dispose();
     }
+
+    /// <summary>Même condition que <see cref="SyncHosts"/> (mode exclusion actif ET pas de bypass en cours),
+    /// utilisée par <see cref="LocalBlocklistServer"/> pour l'extension Zen — lue à la demande à chaque
+    /// requête HTTP, pas besoin d'être notifiée des transitions comme HostsBlocker.RequestApply.</summary>
+    private IReadOnlyList<string> CurrentBlockedDomains() =>
+        _activeMode == "exclusion" && _bypassUntil is null
+            ? _config.Rules.Exclusion.Select(r => r.Value).ToList()
+            : Array.Empty<string>();
 
     private async Task RefreshConfigAsync()
     {

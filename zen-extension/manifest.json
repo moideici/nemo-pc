@@ -1,0 +1,20 @@
+{
+  "manifest_version": 2,
+  "name": "Nemo Focus Blocker",
+  "version": "1.0.0",
+  "description": "Bloque les sites listés par Nemo PC pendant le mode exclusion du mode concentration.",
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "<all_urls>",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "nemo-focus-blocker@moideici.tech"
+    }
+  }
+}
