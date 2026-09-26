@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 
@@ -6,15 +7,22 @@ namespace NemoPc.Focus;
 /// <summary>
 /// Mode exclusion (« maison ») : bloque des domaines via le fichier hosts
 /// (<c>C:\Windows\System32\drivers\etc\hosts</c>), qui demande les droits admin — nemo-pc tourne
-/// sans élévation (voir app.manifest). Contournement classique : une tâche planifiée SECONDE
-/// (<see cref="TaskName"/>), enregistrée en <c>RunLevel=HighestAvailable</c>, installée par UNE
-/// élévation UAC ponctuelle (<see cref="TryCreateElevatedTask"/>) au premier besoin réel ; ensuite,
-/// <c>schtasks /run</c> la déclenche sans reprompt (Task Scheduler gère l'élévation lui-même).
+/// sans élévation (voir app.manifest).
 ///
-/// Flux : le process normal écrit la liste de domaines voulue dans <see cref="AppPaths.HostsDomains"/>
-/// puis déclenche la tâche ; la tâche relance NemoPc.exe avec <c>--apply-hosts</c> (voir App.xaml.cs),
-/// qui tourne alors élevé et appelle <see cref="ApplyElevated"/> — lit ce fichier, réécrit UNIQUEMENT
-/// le bloc délimité par des marqueurs dans hosts, jamais le reste.
+/// Mécanisme (constaté en pratique — voir historique) : un déclenchement à la demande via
+/// <c>schtasks /run</c> sur une tâche « Interactive » reste parfois bloqué en file d'attente sans
+/// jamais s'exécuter, ce qui rendait le blocage totalement silencieux (aucune erreur, juste rien qui
+/// se passe). À la place, même principe que les vrais logiciels de contrôle parental : un SURVEILLANT
+/// ÉLEVÉ PERMANENT (<see cref="RunWatchElevated"/>), démarré une fois puis relancé automatiquement à
+/// chaque connexion Windows (tâche planifiée <see cref="TaskName"/>, déclencheur « à la connexion »,
+/// jamais de <c>schtasks /run</c> à la demande). Le process normal (non élevé) n'a plus qu'à écrire la
+/// liste de domaines voulue dans un fichier ; le surveillant la reprend tout seul par surveillance de
+/// fichier.
+///
+/// Une SEULE élévation UAC, au tout premier besoin réel (<see cref="EnsureWatcherRunning"/>) : lance
+/// --hosts-setup, qui applique immédiatement, enregistre la tâche de connexion (pour les prochaines
+/// sessions) ET démarre le surveillant pour la session en cours — tout en une fois, sans dépendre de
+/// <c>schtasks /run</c> ensuite.
 /// </summary>
 internal static class HostsBlocker
 {
@@ -23,27 +31,24 @@ internal static class HostsBlocker
     private const string EndMarker = "# NEMO-FOCUS-END";
     private static readonly string HostsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts");
 
-    /// <summary>null = jamais tenté cette session, true = tâche disponible, false = élévation refusée/impossible
+    /// <summary>null = jamais tenté cette session, true = surveillant actif, false = élévation refusée/impossible
     /// (compte non admin, UAC annulé…) — ne redemande alors plus jusqu'au prochain lancement de l'app, pour ne
     /// jamais spammer une invite UAC toutes les 15 s.</summary>
-    private static bool? _taskAvailable;
+    private static bool? _watcherStarted;
 
-    /// <summary>Appelé depuis FocusRunner (process normal, pas élevé) : demande d'appliquer EXACTEMENT cette
-    /// liste de domaines (liste vide = tout débloquer). Jamais bloquant pour l'appelant au-delà de l'attente du
-    /// process schtasks lui-même — à lancer depuis une tâche de fond (Task.Run), jamais sur le thread UI.</summary>
+    // ---- Process normal (non élevé) : appelé par FocusRunner ----
+
+    /// <summary>Demande d'appliquer EXACTEMENT cette liste de domaines (liste vide = tout débloquer). Écrit la
+    /// demande puis s'assure que le surveillant tourne — jamais bloquant longtemps pour l'appelant au-delà de
+    /// l'éventuelle invite UAC (une seule fois) ; à lancer depuis une tâche de fond (Task.Run), jamais sur le
+    /// thread UI.</summary>
     public static void RequestApply(IReadOnlyList<string> domains)
     {
-        if (_taskAvailable == false) return;
+        if (_watcherStarted == false) return;
         try
         {
             WriteDomainsFile(domains);
-            if (_taskAvailable != true)
-            {
-                _taskAvailable = TaskExists() || TryCreateElevatedTask();
-                if (_taskAvailable != true) return;
-            }
-            var (exitCode, _) = RunSchtasks($"/Run /TN \"{TaskName}\"");
-            if (exitCode != 0) Log.Warn("Mode exclusion : déclenchement du blocage des sites en échec.");
+            if (_watcherStarted != true) _watcherStarted = EnsureWatcherRunning();
         }
         catch (Exception ex)
         {
@@ -59,30 +64,52 @@ internal static class HostsBlocker
         File.Move(temp, AppPaths.HostsDomains, overwrite: true);
     }
 
-    private static bool TaskExists() => RunSchtasks($"/Query /TN \"{TaskName}\"").ExitCode == 0;
-
-    private static bool TryCreateElevatedTask()
+    private static bool EnsureWatcherRunning()
     {
         var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Chemin de l'application inconnu.");
-        // /SC ONCE avec une date passee (/SD) : la tache n'a jamais de declenchement naturel, seulement
-        // /Run a la demande — mais /RL HIGHEST exige quand meme un type de planification a la creation.
-        var args = $"/Create /TN \"{TaskName}\" /TR \"\\\"{exe}\\\" --apply-hosts\" /SC ONCE /ST 00:00 /SD 01/01/2020 /RL HIGHEST /F";
         try
         {
-            using var process = Process.Start(new ProcessStartInfo("schtasks.exe", args) { UseShellExecute = true, Verb = "runas" });
+            using var process = Process.Start(new ProcessStartInfo(exe, "--hosts-setup") { UseShellExecute = true, Verb = "runas" });
             process?.WaitForExit();
-            var created = process?.ExitCode == 0;
-            Log.Info(created
-                ? "Tâche élevée 'NemoPcHostsHelper' installée : blocage de sites disponible."
-                : "Installation de la tâche élevée 'NemoPcHostsHelper' en échec.");
-            return created;
+            var ok = process?.ExitCode == 0;
+            Log.Info(ok ? "Blocage de sites activé." : "Installation du blocage de sites en échec.");
+            return ok;
         }
-        catch (System.ComponentModel.Win32Exception ex)
+        catch (Win32Exception ex)
         {
             // Elevation UAC refusee/annulee, ou compte non administrateur.
             Log.Warn("Élévation pour le blocage de sites refusée ou impossible : " + ex.Message);
             return false;
         }
+    }
+
+    // ---- --hosts-setup (élevé, one-shot, appelé par Program.cs) ----
+
+    /// <summary>Enregistre la tâche « à la connexion » pour les prochaines sessions, puis démarre le surveillant
+    /// pour la session en cours (détaché, jamais attendu — --hosts-watch tourne indéfiniment). Rapide : ne fait
+    /// QUE la mise en place, jamais l'attente du surveillant lui-même.</summary>
+    public static void RunSetupElevated()
+    {
+        try
+        {
+            RegisterLogonTask();
+            var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Chemin de l'application inconnu.");
+            Process.Start(new ProcessStartInfo(exe, "--hosts-watch") { UseShellExecute = false, CreateNoWindow = true });
+            Log.Info("Surveillant de blocage de sites démarré pour cette session.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Configuration du blocage de sites impossible", ex);
+        }
+    }
+
+    private static void RegisterLogonTask()
+    {
+        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Chemin de l'application inconnu.");
+        // Deja elevé ici (--hosts-setup lancé via Verb=runas) : ce schtasks n'a pas besoin d'élévation propre.
+        var args = $"/Create /TN \"{TaskName}\" /TR \"\\\"{exe}\\\" --hosts-watch\" /SC ONLOGON /RL HIGHEST /F";
+        var (exitCode, output) = RunSchtasks(args);
+        if (exitCode != 0) Log.Warn("Enregistrement de la tâche de connexion (blocage de sites) en échec : " + output);
     }
 
     private static (int ExitCode, string Output) RunSchtasks(string arguments)
@@ -99,10 +126,45 @@ internal static class HostsBlocker
         return (process.ExitCode, output);
     }
 
-    /// <summary>Le seul code qui tourne ÉLEVÉ (invoqué via --apply-hosts par la tâche planifiée) : lit la liste
-    /// de domaines voulue, réécrit UNIQUEMENT le bloc délimité par des marqueurs dans le fichier hosts — jamais
-    /// une seule autre ligne. Ne lève jamais (appelé depuis App.xaml.cs juste avant un Shutdown immédiat).</summary>
-    public static void ApplyElevated()
+    // ---- --hosts-watch (élevé, permanent — lancé par RunSetupElevated ou au logon suivant) ----
+
+    /// <summary>Tourne ÉLEVÉ en tâche de fond en continu : applique la liste de domaines actuelle tout de suite,
+    /// puis réagit à chaque changement du fichier de demande — jamais besoin de redéclencher quoi que ce soit
+    /// depuis le process normal après le premier démarrage. Mutex nommé : évite d'empiler plusieurs surveillants
+    /// si --hosts-setup est relancé (redémarrage de l'app) alors qu'un surveillant d'une session précédente
+    /// tourne déjà.</summary>
+    public static void RunWatchElevated()
+    {
+        using var mutex = new Mutex(true, "NemoPcHostsWatcher-" + Environment.UserName, out var first);
+        if (!first)
+        {
+            Log.Info("Surveillant de blocage de sites déjà actif, celui-ci se ferme.");
+            return;
+        }
+
+        ApplyFromRequestFile();
+
+        Directory.CreateDirectory(AppPaths.DataDir);
+        using var watcher = new FileSystemWatcher(AppPaths.DataDir, Path.GetFileName(AppPaths.HostsDomains)) { EnableRaisingEvents = true };
+        var gate = new SemaphoreSlim(1);
+        void Debounced(object? _, FileSystemEventArgs __)
+        {
+            if (!gate.Wait(0)) return;
+            try
+            {
+                Thread.Sleep(300); // laisse le temps a l'ecriture (fichier temporaire + move) de se terminer
+                ApplyFromRequestFile();
+            }
+            finally { gate.Release(); }
+        }
+        watcher.Changed += Debounced;
+        watcher.Created += Debounced;
+
+        Log.Info("Surveillant de blocage de sites actif.");
+        Thread.Sleep(Timeout.Infinite); // tourne jusqu'a la fin de session (Windows termine le process a la deconnexion)
+    }
+
+    private static void ApplyFromRequestFile()
     {
         try
         {

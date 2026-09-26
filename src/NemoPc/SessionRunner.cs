@@ -23,6 +23,11 @@ internal sealed class SessionRunner
     private readonly AppConfig _config;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly NemoApiClient _api;
+    /// <summary>Client dédié, délai plus long : SEULEMENT pour RefreshReserveExerciseAsync, qui peut retomber sur
+    /// une génération IA (voir plus bas) — largement au-delà des 20 s du client partagé, utilisé au plus 1x/jour
+    /// donc sans impact sur la réactivité du reste de l'app.</summary>
+    private readonly HttpClient _reserveHttp = new() { Timeout = TimeSpan.FromSeconds(90) };
+    private readonly NemoApiClient _reserveApi;
     private readonly PlanCache _cache = new(AppPaths.PlanCache);
     private readonly StateStore _state = new(AppPaths.State);
     private readonly TrayController _tray;
@@ -60,6 +65,7 @@ internal sealed class SessionRunner
         _tray = tray;
         _devEscape = devEscape;
         _api = new NemoApiClient(_http, config);
+        _reserveApi = new NemoApiClient(_reserveHttp, config);
         if (_cache.Load() is { } cached)
         {
             _plan = cached.Plan;
@@ -96,6 +102,7 @@ internal sealed class SessionRunner
         _schedulerTimer.Stop();
         _refreshTimer.Stop();
         _http.Dispose();
+        _reserveHttp.Dispose();
     }
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
@@ -203,9 +210,12 @@ internal sealed class SessionRunner
         string url;
         try
         {
-            // noAi : jamais de repli sur l'IA pour ce simple filet de secours en tâche de fond (voir NemoApiClient) —
-            // si rien n'est dû, on retente au prochain rafraîchissement plutôt que de consommer le quota quotidien.
-            var started = await _api.StartSessionAsync(20, noAi: true);
+            // SANS noAi : contrairement à un essai précédent, on ACCEPTE ici le repli IA si rien n'est dû — sinon
+            // la réserve ne se constitue JAMAIS pour un compte qui n'a quasiment pas de cartes en retard (constaté
+            // en pratique : aucune réserve en plusieurs jours, le filet de secours était donc vide pile quand le
+            // réseau a manqué). Le coût reste borné : au plus 1 génération IA par jour grâce au throttle ci-dessus,
+            // largement acceptable pour un vrai filet de secours plutôt qu'un qui ne se déclenche jamais.
+            var started = await _reserveApi.StartSessionAsync(20);
             if (started.Kind == "none" || string.IsNullOrEmpty(started.ExerciseUrl)) return;
             url = started.ExerciseUrl;
         }
