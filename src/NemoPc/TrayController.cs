@@ -11,18 +11,25 @@ internal sealed class TrayController : IDisposable
     private readonly Forms.NotifyIcon _icon;
     private readonly Forms.ToolStripMenuItem _next = new() { Enabled = false };
     private readonly Forms.ToolStripMenuItem _status = new() { Enabled = false };
+    private readonly Forms.ToolStripMenuItem _focusStatus = new() { Enabled = false, Visible = false };
+    private readonly Forms.ToolStripMenuItem _bypass = new() { Visible = false };
     private readonly Forms.ToolStripMenuItem _autostart = new("Démarrer avec Windows") { CheckOnClick = true };
     private readonly Forms.ToolStripMenuItem _quit = new("Quitter");
 
     public Func<string> NextSessionText { get; set; } = () => "";
     public Func<string> StatusText { get; set; } = () => "";
     public Func<bool> IsLocked { get; set; } = () => false;
+    /// <summary>Texte du mode concentration actif ("" = aucun, masque aussi le bypass — voir FocusRunner).</summary>
+    public Func<string> FocusStatusText { get; set; } = () => "";
+    /// <summary>Libellé du bypass ("Bypass 5 min (N restants)" / "Bypass épuisés — revient demain") et s'il est cliquable.</summary>
+    public Func<(string Text, bool Enabled)> BypassState { get; set; } = () => ("", false);
     public Action<BuildReason>? OnStartFree { get; set; }
     public Action? OnOpenPlanning { get; set; }
     public Action? OnRefresh { get; set; }
     public Action? OnSettings { get; set; }
     public Action? OnConnectClaude { get; set; }
     public Action? OnLastExercise { get; set; }
+    public Action? OnBypass { get; set; }
     public Action? OnQuit { get; set; }
 
     public TrayController()
@@ -59,10 +66,11 @@ internal sealed class TrayController : IDisposable
             }
         };
         _quit.Click += (_, _) => OnQuit?.Invoke();
+        _bypass.Click += (_, _) => OnBypass?.Invoke();
 
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            _next, _status, new Forms.ToolStripSeparator(), free, lastExercise, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _quit
+            _next, _status, _focusStatus, _bypass, new Forms.ToolStripSeparator(), free, lastExercise, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _quit
         });
         menu.Opening += (_, _) =>
         {
@@ -72,6 +80,14 @@ internal sealed class TrayController : IDisposable
             _quit.Enabled = !IsLocked(); // pas de sortie pendant un verrou
             free.Enabled = !IsLocked();
             lastExercise.Enabled = !IsLocked();
+
+            var focusText = FocusStatusText();
+            _focusStatus.Visible = focusText.Length > 0;
+            _focusStatus.Text = focusText;
+            var (bypassText, bypassEnabled) = BypassState();
+            _bypass.Visible = _focusStatus.Visible;
+            _bypass.Text = bypassText;
+            _bypass.Enabled = bypassEnabled;
         };
 
         _icon = new Forms.NotifyIcon { Icon = MakeIcon(), Text = "Nemo — révision espacée", Visible = true, ContextMenuStrip = menu };

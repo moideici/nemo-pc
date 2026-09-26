@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
 using NemoPc.Core.Storage;
+using NemoPc.Focus;
 using NemoPc.Locking;
 
 namespace NemoPc;
@@ -32,6 +33,7 @@ public partial class App : System.Windows.Application
     private Mutex? _singleInstance;
     private TrayController? _tray;
     private SessionRunner? _runner;
+    private FocusRunner? _focus;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -84,6 +86,7 @@ public partial class App : System.Windows.Application
 
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
+        _focus = new FocusRunner(config, _tray, () => _runner.IsLocked);
         _tray.OnSettings = () =>
         {
             var dialog = new SettingsWindow(config);
@@ -97,11 +100,13 @@ public partial class App : System.Windows.Application
         {
             if (_runner.IsLocked) return;
             _runner.Stop();
+            _focus.Stop();
             _tray.Dispose();
             Shutdown();
         };
 
         _runner.Start();
+        _focus.Start();
         if (firstRun && !options.Dev)
         {
             try

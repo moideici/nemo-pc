@@ -1,0 +1,146 @@
+using System.Windows.Threading;
+using NemoPc.Core.Api;
+using NemoPc.Core.Focus;
+using NemoPc.Core.Storage;
+
+namespace NemoPc.Focus;
+
+/// <summary>
+/// Mode concentration : lit les créneaux/règles du serveur (voir /focus), applique le mode
+/// inclusion actif (surveillant de processus, voir <see cref="ProcessWatchdog"/>) et gère les
+/// 2 bypass/jour. Le mode exclusion (blocage de sites, fichier hosts) n'est PAS encore appliqué
+/// ici — phase séparée du plan, qui demande une élévation ; son créneau est détecté et affiché
+/// dans le menu, mais rien n'est bloqué pour l'instant.
+/// Ne fait RIEN pendant qu'un verrou de révision est actif (<paramref name="isLocked"/> dans le
+/// constructeur) : jamais de conflit entre ce surveillant et le WebView2 du verrou.
+/// </summary>
+internal sealed class FocusRunner
+{
+    private static readonly TimeSpan ConfigRefreshInterval = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ModeCheckInterval = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan EnforceInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan BypassDuration = TimeSpan.FromMinutes(5);
+
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly NemoApiClient _api;
+    /// <summary>Fichier dédié (AppPaths.FocusState), PAS celui de SessionRunner : deux StateStore sur le même
+    /// fichier écraseraient silencieusement les changements l'un de l'autre.</summary>
+    private readonly StateStore _state = new(AppPaths.FocusState);
+    private readonly TrayController _tray;
+    private readonly Func<bool> _isLocked;
+    private readonly ProcessWatchdog _watchdog = new();
+    private readonly DispatcherTimer _configTimer = new() { Interval = ConfigRefreshInterval };
+    private readonly DispatcherTimer _modeTimer = new() { Interval = ModeCheckInterval };
+    private readonly DispatcherTimer _enforceTimer = new() { Interval = EnforceInterval };
+
+    private FocusConfig _config = new();
+    private string? _activeMode;
+    private DateTimeOffset? _bypassUntil;
+
+    public FocusRunner(AppConfig config, TrayController tray, Func<bool> isLocked)
+    {
+        _api = new NemoApiClient(_http, config);
+        _tray = tray;
+        _isLocked = isLocked;
+        _tray.OnBypass = UseBypass;
+        _tray.FocusStatusText = FocusStatusText;
+        _tray.BypassState = BypassState;
+    }
+
+    public void Start()
+    {
+        _configTimer.Tick += (_, _) => _ = RefreshConfigAsync();
+        _modeTimer.Tick += (_, _) => Tick();
+        _enforceTimer.Tick += (_, _) => Enforce();
+        _configTimer.Start();
+        _modeTimer.Start();
+        _enforceTimer.Start();
+        _ = RefreshConfigAsync();
+    }
+
+    public void Stop()
+    {
+        _configTimer.Stop();
+        _modeTimer.Stop();
+        _enforceTimer.Stop();
+        _http.Dispose();
+    }
+
+    private async Task RefreshConfigAsync()
+    {
+        try
+        {
+            _config = await _api.GetFocusConfigAsync();
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Configuration du mode concentration non rafraîchie : " + ex.Message);
+        }
+    }
+
+    /// <summary>Détecte les changements de mode (pour les notifications) — l'application effective se fait
+    /// séparément dans <see cref="Enforce"/>, à un rythme plus soutenu.</summary>
+    private void Tick()
+    {
+        if (_isLocked())
+        {
+            _activeMode = null; // un verrou de révision prime toujours
+            return;
+        }
+        var mode = FocusPlan.ActiveMode(_config.Zones, DateTimeOffset.Now);
+        if (mode == _activeMode) return;
+
+        var previous = _activeMode;
+        _activeMode = mode;
+        if (mode == "inclusion" && previous != "inclusion")
+        {
+            Log.Info("Mode inclusion démarré.");
+            _tray.Notify("Mode concentration", "Mode inclusion (école) actif : seules les apps autorisées restent ouvertes.");
+        }
+        else if (mode == "exclusion" && previous != "exclusion")
+        {
+            Log.Info("Mode exclusion démarré (blocage de sites pas encore appliqué — voir le plan).");
+            _tray.Notify("Mode concentration", "Mode exclusion (maison) actif.");
+        }
+    }
+
+    private void Enforce()
+    {
+        if (_isLocked()) return;
+        if (_bypassUntil is { } until)
+        {
+            if (DateTimeOffset.Now < until) return;
+            _bypassUntil = null;
+            _tray.Notify("Mode concentration", "Le bypass est terminé, les règles reprennent.");
+        }
+        if (_activeMode != "inclusion") return;
+        _watchdog.Enforce(_config.Rules.Inclusion.Select(r => r.Value).ToList());
+    }
+
+    private void UseBypass()
+    {
+        if (_activeMode is null || _bypassUntil is not null) return;
+        if (!_state.TryUseFocusBypass(DateTimeOffset.Now))
+        {
+            _tray.Notify("Mode concentration", "Plus de bypass pour aujourd'hui — revient demain.");
+            return;
+        }
+        _bypassUntil = DateTimeOffset.Now + BypassDuration;
+        _tray.Notify("Mode concentration", $"Bypass activé pour {BypassDuration.TotalMinutes:0} min.");
+    }
+
+    private string FocusStatusText()
+    {
+        if (_activeMode is null) return "";
+        var label = _activeMode == "inclusion" ? "Mode inclusion (école)" : "Mode exclusion (maison)";
+        return _bypassUntil is { } until ? $"{label} — bypass jusqu'à {until.ToLocalTime():HH:mm}" : $"{label} actif";
+    }
+
+    private (string Text, bool Enabled) BypassState()
+    {
+        if (_activeMode is null) return ("", false);
+        if (_bypassUntil is not null) return ("Bypass en cours…", false);
+        var remaining = _state.FocusBypassRemaining(DateTimeOffset.Now);
+        return remaining > 0 ? ($"Bypass 5 min ({remaining} restant{(remaining > 1 ? "s" : "")})", true) : ("Bypass épuisés — revient demain", false);
+    }
+}

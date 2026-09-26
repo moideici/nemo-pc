@@ -9,6 +9,10 @@ internal static class AppPaths
 
     public static string Config => Path.Combine(DataDir, "config.json");
     public static string State => Path.Combine(DataDir, "state.json");
+    /// <summary>Fichier séparé de <see cref="State"/> (pas partagé avec SessionRunner) : deux StateStore sur le
+    /// même fichier écraseraient silencieusement les changements l'un de l'autre (chacun garde sa propre copie
+    /// en mémoire) — voir FocusRunner.</summary>
+    public static string FocusState => Path.Combine(DataDir, "focus-state.json");
     public static string PlanCache => Path.Combine(DataDir, "plan-cache.json");
     public static string LogFile => Path.Combine(DataDir, "nemo-pc.log");
     public static string WebViewData => Path.Combine(DataDir, "webview");

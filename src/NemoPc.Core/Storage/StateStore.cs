@@ -24,6 +24,10 @@ public sealed record SpareExercise(string ExerciseUrl, DateTimeOffset SavedAt);
 /// </summary>
 public sealed record ReserveExercise(string ExerciseUrl, DateTimeOffset CachedAt);
 
+/// <summary>2 bypass de 5 min par jour pour une urgence pendant un mode concentration (voir FocusRunner) —
+/// se rechargent chaque jour. <see cref="Date"/> (jour LOCAL, "yyyy-MM-dd") détecte le changement de jour.</summary>
+public sealed record FocusBypassState(string Date, int Used);
+
 /// <summary>
 /// Ce que l'app retient d'un lancement à l'autre : quelles sessions sont déjà traitées (terminées ou terminées par
 /// l'heure) et quelles sont déjà annoncées. Sans ça, redémarrer l'app en pleine session la reverrouillerait
@@ -62,6 +66,35 @@ public sealed class StateStore
 
     public ReserveExercise? LoadReserveExercise() { lock (_gate) return _state.Reserve; }
     public void SaveReserveExercise(ReserveExercise reserve) => Mutate(s => s.Reserve = reserve, DateTimeOffset.Now);
+
+    private const int MaxFocusBypassPerDay = 2;
+
+    /// <summary>Bypass restants aujourd'hui (sans en consommer) — pour l'affichage tray.</summary>
+    public int FocusBypassRemaining(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            var today = now.ToString("yyyy-MM-dd");
+            var used = _state.FocusBypass?.Date == today ? _state.FocusBypass.Used : 0;
+            return Math.Max(0, MaxFocusBypassPerDay - used);
+        }
+    }
+
+    /// <summary>Consomme un bypass s'il en reste aujourd'hui (le compteur d'un autre jour repart de zéro).
+    /// Renvoie faux si déjà épuisés.</summary>
+    public bool TryUseFocusBypass(DateTimeOffset now)
+    {
+        var today = now.ToString("yyyy-MM-dd");
+        var success = false;
+        Mutate(s =>
+        {
+            var used = s.FocusBypass?.Date == today ? s.FocusBypass.Used : 0;
+            if (used >= MaxFocusBypassPerDay) return;
+            s.FocusBypass = new FocusBypassState(today, used + 1);
+            success = true;
+        }, now);
+        return success;
+    }
 
     private void Mutate(Action<State> change, DateTimeOffset now)
     {
@@ -108,5 +141,6 @@ public sealed class StateStore
         public FreeResumable? FreeResumable { get; set; }
         public SpareExercise? Spare { get; set; }
         public ReserveExercise? Reserve { get; set; }
+        public FocusBypassState? FocusBypass { get; set; }
     }
 }

@@ -33,6 +33,10 @@ public sealed class NemoApiClient
     public Task<PlanConfig> GetPlanConfigAsync(CancellationToken ct = default) =>
         SendAsync<PlanConfig>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/plan/config"), Plan.Json, ct);
 
+    /// <summary>Règles et créneaux du mode concentration (voir /focus, focusPlan.js côté nemo-https).</summary>
+    public Task<Core.Focus.FocusConfig> GetFocusConfigAsync(CancellationToken ct = default) =>
+        SendAsync<Core.Focus.FocusConfig>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/focus/config"), Plan.Json, ct);
+
     /// <summary>
     /// Démarre une session de <paramref name="minutes"/> minutes MAINTENANT : notions dues (sans IA) ou parcours
     /// généré. Peut prendre plusieurs dizaines de secondes quand l'IA génère.
