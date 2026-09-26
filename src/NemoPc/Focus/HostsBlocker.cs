@@ -159,6 +159,11 @@ internal static class HostsBlocker
         }
         watcher.Changed += Debounced;
         watcher.Created += Debounced;
+        // WriteDomainsFile ecrit un .tmp puis fait un File.Move (ecriture atomique, pour ne jamais lire un
+        // fichier a moitie ecrit) : ca declenche un evenement Renamed, PAS Changed/Created — sans cet
+        // abonnement le tout premier chargement (fait directement par ApplyFromRequestFile ci-dessus)
+        // fonctionnait mais aucune mise a jour ulterieure n'etait jamais detectee.
+        watcher.Renamed += Debounced;
 
         Log.Info("Surveillant de blocage de sites actif.");
         Thread.Sleep(Timeout.Infinite); // tourne jusqu'a la fin de session (Windows termine le process a la deconnexion)
