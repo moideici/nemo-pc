@@ -31,6 +31,7 @@ internal static class HostsBlocker
     private const string StartMarker = "# NEMO-FOCUS-START";
     private const string EndMarker = "# NEMO-FOCUS-END";
     private static readonly string HostsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts");
+    private static readonly string LockPath = Path.Combine(AppPaths.DataDir, "hosts-watch.lock");
 
     /// <summary>null = jamais tenté cette session, true = surveillant actif, false = élévation refusée/impossible
     /// (compte non admin, UAC annulé…) — ne redemande alors plus jusqu'au prochain lancement de l'app, pour ne
@@ -49,11 +50,32 @@ internal static class HostsBlocker
         try
         {
             WriteDomainsFile(domains);
-            if (_watcherStarted != true) _watcherStarted = EnsureWatcherRunning();
+            // Le surveillant élevé peut déjà tourner (démarré par la tâche de connexion, ou par un lancement
+            // précédent de l'app dans CETTE session Windows) alors que _watcherStarted vient d'être réinitialisé
+            // par le redémarrage de l'app — sans ce test, chaque redémarrage de nemo-pc redemanderait une
+            // élévation UAC pour rien.
+            if (_watcherStarted != true) _watcherStarted = IsWatcherAlreadyRunning() || EnsureWatcherRunning();
         }
         catch (Exception ex)
         {
             Log.Warn("Mode exclusion : blocage des sites impossible : " + ex.Message);
+        }
+    }
+
+    /// <summary>Teste, SANS droits admin, si le surveillant élevé tient déjà son verrou fichier — un verrou de
+    /// partage est appliqué par le système de fichiers indépendamment du niveau d'intégrité de l'appelant,
+    /// contrairement à un test direct sur le Mutex nommé (qui échouerait ici avec un accès refusé).</summary>
+    private static bool IsWatcherAlreadyRunning()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.DataDir);
+            using var probe = new FileStream(LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
         }
     }
 
@@ -143,9 +165,14 @@ internal static class HostsBlocker
             return;
         }
 
+        Directory.CreateDirectory(AppPaths.DataDir);
+        // Tenu ouvert (jamais "using") pour toute la durée de vie du process : c'est ce verrou que le process
+        // normal, non élevé, teste dans IsWatcherAlreadyRunning() pour savoir si un surveillant tourne déjà sans
+        // avoir besoin d'interroger un Mutex (accès refusé au travers de la frontière d'élévation).
+        var lockHandle = new FileStream(LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
         ApplyFromRequestFile();
 
-        Directory.CreateDirectory(AppPaths.DataDir);
         using var watcher = new FileSystemWatcher(AppPaths.DataDir, Path.GetFileName(AppPaths.HostsDomains)) { EnableRaisingEvents = true };
         var gate = new SemaphoreSlim(1);
         void Debounced(object? _, FileSystemEventArgs __)
