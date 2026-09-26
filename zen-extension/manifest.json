@@ -12,6 +12,10 @@
   "background": {
     "scripts": ["background.js"]
   },
+  "browser_action": {
+    "default_popup": "popup.html",
+    "default_title": "Nemo Focus Blocker"
+  },
   "browser_specific_settings": {
     "gecko": {
       "id": "nemo-focus-blocker@moideici.tech"
