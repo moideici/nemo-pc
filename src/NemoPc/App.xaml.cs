@@ -17,6 +17,8 @@ namespace NemoPc;
 ///   --test-lock N            verrouille N secondes sur --test-url, puis quitte
 ///   --test-url URL           page à afficher pendant le test
 ///   --self-complete MS       après MS ms, poste un résultat « terminé » depuis la page (teste le déverrouillage)
+/// « --apply-hosts » (interne, voir HostsBlocker) est intercepté encore plus tôt, dans Program.cs, avant
+/// toute initialisation WPF — jamais vu ici.
 /// </summary>
 internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs)
 {

@@ -12,6 +12,8 @@
     <AssemblyName>NemoPc</AssemblyName>
     <Version>0.1.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- Point d'entree personnalise (voir Program.cs) : intercepte l'option apply-hosts avant toute init WPF. -->
+    <StartupObject>NemoPc.Program</StartupObject>
     <!-- WFO0003 : conseil WinForms sur le DPI, sans objet ici (le manifeste est requis pour WPF per-monitor). -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>

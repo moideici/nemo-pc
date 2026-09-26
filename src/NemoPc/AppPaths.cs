@@ -13,6 +13,10 @@ internal static class AppPaths
     /// même fichier écraseraient silencieusement les changements l'un de l'autre (chacun garde sa propre copie
     /// en mémoire) — voir FocusRunner.</summary>
     public static string FocusState => Path.Combine(DataDir, "focus-state.json");
+    /// <summary>Domaines à bloquer, écrit par le process normal (droits utilisateur), lu par la tâche
+    /// planifiée élevée qui édite le fichier hosts — voir HostsBlocker. Pur relais entre les deux, pas un
+    /// état applicatif au sens de StateStore.</summary>
+    public static string HostsDomains => Path.Combine(DataDir, "hosts-domains.json");
     public static string PlanCache => Path.Combine(DataDir, "plan-cache.json");
     public static string LogFile => Path.Combine(DataDir, "nemo-pc.log");
     public static string WebViewData => Path.Combine(DataDir, "webview");

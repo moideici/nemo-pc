@@ -7,10 +7,9 @@ namespace NemoPc.Focus;
 
 /// <summary>
 /// Mode concentration : lit les créneaux/règles du serveur (voir /focus), applique le mode
-/// inclusion actif (surveillant de processus, voir <see cref="ProcessWatchdog"/>) et gère les
-/// 2 bypass/jour. Le mode exclusion (blocage de sites, fichier hosts) n'est PAS encore appliqué
-/// ici — phase séparée du plan, qui demande une élévation ; son créneau est détecté et affiché
-/// dans le menu, mais rien n'est bloqué pour l'instant.
+/// inclusion actif (surveillant de processus, voir <see cref="ProcessWatchdog"/>), le mode
+/// exclusion (blocage de sites via le fichier hosts, voir <see cref="HostsBlocker"/>) et gère les
+/// 2 bypass/jour.
 /// Ne fait RIEN pendant qu'un verrou de révision est actif (<paramref name="isLocked"/> dans le
 /// constructeur) : jamais de conflit entre ce surveillant et le WebView2 du verrou.
 /// </summary>
@@ -36,6 +35,7 @@ internal sealed class FocusRunner
     private FocusConfig _config = new();
     private string? _activeMode;
     private DateTimeOffset? _bypassUntil;
+    private bool _hostsBlockedActive;
 
     public FocusRunner(AppConfig config, TrayController tray, Func<bool> isLocked)
     {
@@ -63,6 +63,10 @@ internal sealed class FocusRunner
         _configTimer.Stop();
         _modeTimer.Stop();
         _enforceTimer.Stop();
+        // Jamais laisser un blocage de sites actif une fois le surveillant arrêté (l'app peut mettre du
+        // temps à relever de Windows — jamais un vrai enfermement, même de ce côté-là) : synchrone, on
+        // attend que ce soit vraiment levé avant de continuer à fermer l'app.
+        if (_hostsBlockedActive) HostsBlocker.RequestApply(Array.Empty<string>());
         _http.Dispose();
     }
 
@@ -85,23 +89,36 @@ internal sealed class FocusRunner
         if (_isLocked())
         {
             _activeMode = null; // un verrou de révision prime toujours
+            SyncHosts(false);
             return;
         }
         var mode = FocusPlan.ActiveMode(_config.Zones, DateTimeOffset.Now);
-        if (mode == _activeMode) return;
+        if (mode != _activeMode)
+        {
+            var previous = _activeMode;
+            _activeMode = mode;
+            if (mode == "inclusion" && previous != "inclusion")
+            {
+                Log.Info("Mode inclusion démarré.");
+                _tray.Notify("Mode concentration", "Mode inclusion (école) actif : seules les apps autorisées restent ouvertes.");
+            }
+            else if (mode == "exclusion" && previous != "exclusion")
+            {
+                Log.Info("Mode exclusion démarré.");
+                _tray.Notify("Mode concentration", "Mode exclusion (maison) actif : sites bloqués fermés.");
+            }
+        }
+        SyncHosts(mode == "exclusion" && _bypassUntil is null);
+    }
 
-        var previous = _activeMode;
-        _activeMode = mode;
-        if (mode == "inclusion" && previous != "inclusion")
-        {
-            Log.Info("Mode inclusion démarré.");
-            _tray.Notify("Mode concentration", "Mode inclusion (école) actif : seules les apps autorisées restent ouvertes.");
-        }
-        else if (mode == "exclusion" && previous != "exclusion")
-        {
-            Log.Info("Mode exclusion démarré (blocage de sites pas encore appliqué — voir le plan).");
-            _tray.Notify("Mode concentration", "Mode exclusion (maison) actif.");
-        }
+    /// <summary>N'applique/ne retire le blocage hosts QUE si l'état voulu change réellement — évite de
+    /// réécrire hosts (et de solliciter la tâche élevée) à chaque tick de 15 s pour rien.</summary>
+    private void SyncHosts(bool shouldBlock)
+    {
+        if (shouldBlock == _hostsBlockedActive) return;
+        _hostsBlockedActive = shouldBlock;
+        var domains = shouldBlock ? _config.Rules.Exclusion.Select(r => r.Value).ToList() : new List<string>();
+        _ = Task.Run(() => HostsBlocker.RequestApply(domains));
     }
 
     private void Enforce()
@@ -112,6 +129,7 @@ internal sealed class FocusRunner
             if (DateTimeOffset.Now < until) return;
             _bypassUntil = null;
             _tray.Notify("Mode concentration", "Le bypass est terminé, les règles reprennent.");
+            if (_activeMode == "exclusion") SyncHosts(true);
         }
         if (_activeMode != "inclusion") return;
         _watchdog.Enforce(_config.Rules.Inclusion.Select(r => r.Value).ToList());
@@ -127,6 +145,7 @@ internal sealed class FocusRunner
         }
         _bypassUntil = DateTimeOffset.Now + BypassDuration;
         _tray.Notify("Mode concentration", $"Bypass activé pour {BypassDuration.TotalMinutes:0} min.");
+        if (_activeMode == "exclusion") SyncHosts(false);
     }
 
     private string FocusStatusText()
