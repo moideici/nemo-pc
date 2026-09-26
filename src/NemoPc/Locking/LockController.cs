@@ -173,7 +173,11 @@ internal sealed class LockController
             {
                 url = await pending();
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            // Y COMPRIS OperationCanceledException (délai de 20 min dépassé, voir BackgroundBuildTimeout dans
+            // SessionRunner) : documenté plus haut ("si elle échoue/est annulée, repli sur la construction
+            // normale"), mais l'exclure ici laissait l'exception partir dans le vide (tâche jamais attendue) —
+            // l'écran d'attente restait bloqué indéfiniment, sans le bouton "Relancer" de la construction normale.
+            catch (Exception ex)
             {
                 Log.Warn("Construction en arrière-plan en échec, repli sur la construction normale : " + ex.Message);
                 url = null;
