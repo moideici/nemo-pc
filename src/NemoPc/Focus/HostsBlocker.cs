@@ -126,14 +126,61 @@ internal static class HostsBlocker
         }
     }
 
+    /// <summary>Enregistre via un fichier XML (pas une ligne de commande schtasks nue) : SEUL moyen de
+    /// desactiver les reglages par defaut de schtasks qui rendaient ce mecanisme inoperant sur un
+    /// PORTABLE non branche au demarrage — <c>DisallowStartIfOnBatteries=true</c> par defaut empechait
+    /// SILENCIEUSEMENT la tache de se declencher a la connexion (aucune erreur, juste rien), ramenant
+    /// le meme prompt UAC "reprenons du debut" a chaque redemarrage sur batterie que ce mecanisme est
+    /// justement cense eliminer apres la toute premiere fois (constate en pratique — voir
+    /// Autostart.cs, qui evite deja ce piege pour la tache "NemoPc"). Meme raisonnement pour
+    /// ExecutionTimeLimit (defaut schtasks : 72 h) — ce surveillant tourne indefiniment tant que la
+    /// session Windows est ouverte, jamais un maximum de 3 jours.</summary>
     private static void RegisterLogonTask()
     {
         var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Chemin de l'application inconnu.");
-        // Deja elevé ici (--hosts-setup lancé via Verb=runas) : ce schtasks n'a pas besoin d'élévation propre.
-        var args = $"/Create /TN \"{TaskName}\" /TR \"\\\"{exe}\\\" --hosts-watch\" /SC ONLOGON /RL HIGHEST /F";
-        var (exitCode, output) = RunSchtasks(args);
-        if (exitCode != 0) Log.Warn("Enregistrement de la tâche de connexion (blocage de sites) en échec : " + output);
+        var xmlPath = Path.Combine(Path.GetTempPath(), $"nemopc-hosts-task-{Guid.NewGuid():N}.xml");
+        File.WriteAllText(xmlPath, TaskXml(exe), System.Text.Encoding.Unicode);
+        try
+        {
+            // Deja elevé ici (--hosts-setup lancé via Verb=runas) : ce schtasks n'a pas besoin d'élévation propre.
+            var (exitCode, output) = RunSchtasks($"/Create /TN \"{TaskName}\" /XML \"{xmlPath}\" /F");
+            if (exitCode != 0) Log.Warn("Enregistrement de la tâche de connexion (blocage de sites) en échec : " + output);
+        }
+        finally
+        {
+            try { File.Delete(xmlPath); } catch (IOException) { /* fichier temporaire, tant pis */ }
+        }
     }
+
+    private static string TaskXml(string exePath) => $"""
+        <?xml version="1.0" encoding="UTF-16"?>
+        <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+          <Triggers>
+            <LogonTrigger>
+              <Enabled>true</Enabled>
+            </LogonTrigger>
+          </Triggers>
+          <Principals>
+            <Principal id="Author">
+              <LogonType>InteractiveToken</LogonType>
+              <RunLevel>HighestAvailable</RunLevel>
+            </Principal>
+          </Principals>
+          <Settings>
+            <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+            <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+            <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+            <StartWhenAvailable>true</StartWhenAvailable>
+            <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+          </Settings>
+          <Actions Context="Author">
+            <Exec>
+              <Command>{System.Security.SecurityElement.Escape(exePath)}</Command>
+              <Arguments>--hosts-watch</Arguments>
+            </Exec>
+          </Actions>
+        </Task>
+        """;
 
     private static (int ExitCode, string Output) RunSchtasks(string arguments)
     {
