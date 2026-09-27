@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Threading;
+using NemoPc.Core.Api;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
 using NemoPc.Core.Storage;
@@ -17,16 +18,23 @@ namespace NemoPc;
 ///   --test-lock N            verrouille N secondes sur --test-url, puis quitte
 ///   --test-url URL           page à afficher pendant le test
 ///   --self-complete MS       après MS ms, poste un résultat « terminé » depuis la page (teste le déverrouillage)
+///   --test-prewarm           construit une session EN ARRIERE-PLAN (comme StartBackgroundPreWarm, aucune
+///                            fenêtre visible, aucun verrou) sans toucher au planning/état réel — vérifie que
+///                            l'envoi automatique du message (voir ClaudeBuildPrompt) marche bien SANS
+///                            personne devant l'écran ; l'exercice obtenu est ensuite mis en réserve hors
+///                            ligne (voir --cache-reserve), jamais jeté
+///   --cache-reserve URL      pré-visite URL (service worker de nemo-https) et l'enregistre comme réserve
+///                            hors ligne — rejouable seul, sans reconstruire une session via --test-prewarm
 /// « --apply-hosts » (interne, voir HostsBlocker) est intercepté encore plus tôt, dans Program.cs, avant
 /// toute initialisation WPF — jamais vu ici.
 /// </summary>
-internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs)
+internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl)
 {
     public static Options Parse(string[] args)
     {
         string? Value(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         int? Int(string name) => int.TryParse(Value(name), out var n) ? n : null;
-        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"));
+        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"));
     }
 }
 
@@ -60,6 +68,8 @@ public partial class App : System.Windows.Application
         try
         {
             if (options.TestLockSeconds is { } seconds) await RunTestLockAsync(options, seconds);
+            else if (options.TestPrewarm) await RunTestPrewarmAsync();
+            else if (options.CacheReserveUrl is { } reserveUrl) await RunCacheReserveAsync(reserveUrl);
             else RunNormal(options);
         }
         catch (Exception ex)
@@ -140,6 +150,110 @@ public partial class App : System.Windows.Application
             afterLoad: options.SelfCompleteMs is { } ms ? window => SelfCompleteAsync(window, ms) : null);
         Log.Info($"TEST : terminé ({end}).");
         Shutdown(end == LockEnd.None ? 1 : 0);
+    }
+
+    /// <summary>
+    /// Outil de dev (voir --test-prewarm ci-dessus) : exerce EXACTEMENT le même chemin que
+    /// StartBackgroundPreWarm (BackgroundBuilder, fenêtre hors écran, aucun verrou) SANS toucher au
+    /// planning/état réel — pour vérifier que l'envoi automatique du message (voir
+    /// ClaudeBuildPrompt.FillComposerScript) marche bien SANS personne devant l'écran pour appuyer sur
+    /// Entrée, ni pour valider un appel d'outil MCP côté claude.ai. Réutilise la config déjà enregistrée
+    /// (même serveur/jeton que l'app normale) et le même profil WebView2 (déjà connecté à claude.ai) — seul
+    /// le planning/état réel n'est jamais lu ni écrit (l'exercice construit va en réserve hors ligne, voir
+    /// CacheAsReserveAsync, jamais dans Handled/Warned/Resumable).
+    /// </summary>
+    private async Task RunTestPrewarmAsync()
+    {
+        var store = new ConfigStore(AppPaths.Config, new DpapiProtector());
+        var config = store.Load() ?? throw new InvalidOperationException("Pas de configuration enregistrée.");
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        var api = new NemoApiClient(http, config);
+        var pollInterval = TimeSpan.FromSeconds(5);
+        var settleDelay = TimeSpan.FromSeconds(10);
+
+        // Meme logique que SessionRunner.WaitForBuiltExerciseAsync (dupliquee ici car privee — scaffold
+        // jetable, pas une raison de changer sa visibilite dans le code reel).
+        async Task<string?> WaitAsync(DateTimeOffset since, Action<string?> onStatus, CancellationToken ct)
+        {
+            RecentExercise? latest = null;
+            var quietUntil = DateTimeOffset.MaxValue;
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    var recent = await api.GetRecentExercisesAsync(since, ct);
+                    onStatus(null);
+                    if (recent.Count > 0 && (latest is null || recent[0].CreatedAt > latest.CreatedAt))
+                    {
+                        latest = recent[0];
+                        quietUntil = DateTimeOffset.Now + settleDelay;
+                        Log.Info($"TEST PREWARM : nouvelle publication vue ({recent[0].ExerciseUrl}), attente de stabilisation...");
+                    }
+                }
+                catch (NemoApiException ex)
+                {
+                    Log.Warn("TEST PREWARM : vérification impossible (nouvel essai) : " + ex.Message);
+                    onStatus(ex.Message);
+                }
+                if (latest is not null && DateTimeOffset.Now >= quietUntil) return latest.ExerciseUrl;
+                try { await Task.Delay(pollInterval, ct); } catch (OperationCanceledException) { break; }
+            }
+            return latest?.ExerciseUrl;
+        }
+
+        Log.Info("TEST PREWARM : démarrage (BackgroundBuilder, hors écran, comme un vrai préavis de 5 min)...");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+        var url = await new BackgroundBuilder().BuildAsync(BuildReason.Scheduled, 30, DateTimeOffset.Now.AddMinutes(30), WaitAsync, cts.Token);
+        Log.Info(url is not null ? $"TEST PREWARM : réussi -> {url}" : "TEST PREWARM : échec (aucun exercice construit dans le délai).");
+
+        if (url is not null) await CacheAsReserveAsync(url);
+        Shutdown(url is not null ? 0 : 1);
+    }
+
+    /// <summary>
+    /// Outil de dev (voir --cache-reserve/--test-prewarm ci-dessus) : pré-visite <paramref name="url"/>
+    /// (même mécanisme que RefreshReserveExerciseAsync, SessionRunner.cs) pour que le service worker de
+    /// nemo-https le mette en cache, puis l'enregistre comme réserve hors ligne réelle — une simple URL
+    /// stockée SANS pré-visite ne servirait à rien hors connexion (rien de mis en cache).
+    /// Séparé de RunTestPrewarmAsync pour pouvoir la rejouer sur une URL déjà construite sans refaire
+    /// construire une session entière par Claude (--cache-reserve URL, sans passer par --test-prewarm).
+    /// </summary>
+    private static async Task CacheAsReserveAsync(string url)
+    {
+        var cacheWindow = new LockWindow(locked: false, "Nemo — mise en cache")
+        {
+            AllowClose = true,
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -32000,
+            Top = -32000,
+            ShowInTaskbar = false
+        };
+        try
+        {
+            cacheWindow.Show();
+            await cacheWindow.InitializeAsync(new Uri(url).Host);
+            var loaded = new TaskCompletionSource();
+            cacheWindow.PageLoaded += () => loaded.TrySetResult();
+            cacheWindow.Navigate(url);
+            await Task.WhenAny(loaded.Task, Task.Delay(TimeSpan.FromSeconds(15)));
+            new StateStore(AppPaths.State).SaveReserveExercise(new ReserveExercise(url, DateTimeOffset.Now));
+            Log.Info($"CACHE RESERVE : {url} pré-visité et enregistré comme réserve hors ligne.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("CACHE RESERVE : mise en cache impossible : " + ex.Message);
+        }
+        finally
+        {
+            cacheWindow.AllowClose = true;
+            cacheWindow.Close();
+        }
+    }
+
+    private async Task RunCacheReserveAsync(string url)
+    {
+        await CacheAsReserveAsync(url);
+        Shutdown(0);
     }
 
     /// <summary>Test de bout en bout du déverrouillage : la page poste elle-même un résultat, via sa vraie fonction nemoPostResult.</summary>
