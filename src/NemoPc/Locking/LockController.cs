@@ -155,6 +155,13 @@ internal sealed class LockController
                 return;
             }
 
+            // Arrete le minuteur AVANT d'effacer le bandeau (pas apres, via le `using` en fin de methode) :
+            // sinon une derniere estampille toutes les 5 s pouvait retomber PENDANT le long
+            // NavigateAndWaitLoadedAsync ci-dessous (jusqu'a NavigationTimeout = 15 s) et reecrire "Claude
+            // prepare ta session… (m:ss)" PAR-DESSUS le bandeau tout juste vide — plus rien ne l'effacait
+            // ensuite, l'exercice restait fige derriere un bandeau perime alors qu'il etait deja pret et
+            // utilisable (constate en pratique : capture d'ecran montrant l'exercice charge sous le bandeau).
+            progress.Dispose();
             main.ShowNotice("", null, false);
             OnReady(url);
             main.SetAllowedHost(new Uri(url).Host);
@@ -164,7 +171,21 @@ internal sealed class LockController
         async Task AwaitPendingBuildAsync(Func<Task<string?>> pending)
         {
             if (done.Task.IsCompleted || waitingPageUrl is null) return;
+            // Contrairement à EnterBuildPhaseAsync (bouton "Relancer" visible dès le départ), cette construction
+            // démarrée AVANT le verrou (pré-construction silencieuse, voir SessionRunner.StartBackgroundPreWarm)
+            // n'offrait ICI aucun recours si elle restait bloquée sans jamais lever d'exception ni s'annuler
+            // (le seul filet, BackgroundBuildTimeout dans SessionRunner, est de 20 min) — constaté en pratique :
+            // écran d'attente figé, aucun bouton, rien à faire d'autre qu'attendre. `abandoned` évite qu'un
+            // résultat tardif de CETTE construction (si elle finit par aboutir après coup) n'écrase la
+            // construction fraîche démarrée par le clic sur "Relancer".
+            var abandoned = false;
+            onRestart = () =>
+            {
+                abandoned = true;
+                _ = EnterBuildPhaseAsync(BuildReason.Scheduled);
+            };
             main.SetAllowedHost(new Uri(waitingPageUrl).Host);
+            main.ShowNotice("Ta session se prépare en arrière-plan…", "Relancer", false);
             await NavigateAndWaitLoadedAsync(waitingPageUrl);
             if (done.Task.IsCompleted) return;
 
@@ -182,13 +203,14 @@ internal sealed class LockController
                 Log.Warn("Construction en arrière-plan en échec, repli sur la construction normale : " + ex.Message);
                 url = null;
             }
-            if (done.Task.IsCompleted) return;
+            if (done.Task.IsCompleted || abandoned) return;
             if (url is null)
             {
                 _ = EnterBuildPhaseAsync(BuildReason.Scheduled); // pas de construction prête : comportement normal
                 return;
             }
 
+            main.ShowNotice("", null, false);
             OnReady(url);
             main.SetAllowedHost(new Uri(url).Host);
             await NavigateAndWaitLoadedAsync(url);

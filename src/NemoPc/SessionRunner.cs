@@ -546,6 +546,11 @@ internal sealed class SessionRunner
             }
             if (cts.IsCancellationRequested || url is null) return;
 
+            // Arrete le minuteur AVANT d'effacer le bandeau (pas apres, via le `using` en fin de methode) —
+            // meme course que LockController.EnterBuildPhaseAsync, ici a fenetre bien plus etroite (pas
+            // d'await long juste apres) mais du meme ressort : une derniere estampille du minuteur ne doit
+            // jamais pouvoir reecrire le bandeau une fois l'exercice pret.
+            progress.Dispose();
             window.ShowNotice("", null, false);
             hasExercise = true;
             _state.SaveFreeResumable(new FreeResumable(r, url, DateTimeOffset.Now));
