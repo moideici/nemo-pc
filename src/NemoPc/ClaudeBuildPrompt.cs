@@ -93,11 +93,17 @@ internal static class ClaudeBuildPrompt
 
     /// <summary>
     /// Insère <paramref name="text"/> dans l'éditeur de message de la page (boucle courte : l'éditeur n'existe pas
-    /// encore juste après la navigation). `execCommand('insertText', ...)` plutôt qu'un `textContent =` direct :
-    /// c'est ce que l'éditeur (React) observe réellement comme une vraie saisie clavier — et ça place le curseur à
-    /// la fin du texte inséré (voir la ligne « Précisions » en fin de chaque prompt ci-dessus).
-    /// Best-effort : si l'éditeur n'apparaît jamais (page changée, pas connecté...), échoue silencieusement —
-    /// l'utilisateur tape alors lui-même, ce n'est jamais bloquant.
+    /// encore juste après la navigation), PUIS envoie le message — indispensable pour une session VRAIMENT sans
+    /// surveillance (verrou programmé, pré-construction en arrière-plan sans fenêtre visible, voir
+    /// SessionRunner.StartBackgroundPreWarm) : avant, seul le remplissage était automatisé, ce qui ne faisait
+    /// avancer la construction que si un humain était devant l'écran pour appuyer sur Entrée — jamais le cas
+    /// pour une pré-construction hors écran, et pas garanti non plus au moment exact du verrou.
+    /// `execCommand('insertText', ...)` plutôt qu'un `textContent =` direct : c'est ce que l'éditeur (React)
+    /// observe réellement comme une vraie saisie clavier — ça place le curseur à la fin du texte inséré (voir la
+    /// ligne « Précisions » en fin de chaque prompt ci-dessus) ET ça active le bouton d'envoi (désactivé tant que
+    /// le champ est vide) sans qu'on ait besoin de le forcer.
+    /// Best-effort partout : si un élément n'apparaît jamais (page changée, pas connecté...), échoue
+    /// silencieusement — l'utilisateur reprend la main lui-même, ce n'est jamais bloquant.
     /// </summary>
     public static string FillComposerScript(string text)
     {
@@ -113,10 +119,27 @@ internal static class ClaudeBuildPrompt
                     clearInterval(timer);
                     el.focus();
                     document.execCommand('insertText', false, text);
+                    // Marge le temps que React re-rende (bouton d'envoi desactive->active) avant de le chercher.
+                    setTimeout(sendMessage, 300);
                 } else if (tries > 40) {
                     clearInterval(timer);
                 }
             }, 250);
+
+            function sendMessage() {
+                var byLabel = Array.prototype.filter.call(document.querySelectorAll('button[aria-label]'), function (b) {
+                    var label = b.getAttribute('aria-label').toLowerCase();
+                    return label.indexOf('send') !== -1 || label.indexOf('envoyer') !== -1;
+                });
+                var btn = byLabel.find(function (b) { return !b.disabled; }) || byLabel[0];
+                if (btn) { btn.click(); return; }
+                // Repli : simule Entree (beaucoup d'editeurs de chat envoient sur Entree sans Maj).
+                var composer = document.querySelector('div[contenteditable="true"]');
+                if (!composer) return;
+                ['keydown', 'keypress', 'keyup'].forEach(function (type) {
+                    composer.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+                });
+            }
         })();
         """;
     }
