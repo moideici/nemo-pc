@@ -45,15 +45,23 @@ internal static class ClaudeBuildPrompt
         "un publish_exercise par matière).";
 
     /// <summary>
-    /// Deux erreurs de contenu constatées en usage réel : (1) un exercice de maths qui reprend tel quel l'exemple
-    /// chiffré du cours n'entraîne rien, juste du recopiage ; (2) une frise chronologique qui ne garde qu'un
-    /// sous-ensemble de dates choisi arbitrairement laisse des dates à apprendre hors de la révision.
+    /// Trois erreurs de contenu constatées en usage réel : (1) un exercice de maths qui reprend tel quel
+    /// l'exemple chiffré (voire la fonction elle-même) du cours n'entraîne rien, juste du recopiage ; (2) une
+    /// frise chronologique qui ne garde qu'un sous-ensemble de dates choisi arbitrairement laisse des dates à
+    /// apprendre hors de la révision ; (3) une étape pas-à-pas (stepwise) qui demande un calcul sur "la
+    /// fonction f"/"les valeurs précédentes" SANS les redonner — l'élève ne voit qu'UNE étape à la fois
+    /// (jamais l'historique des précédentes), donc une donnée définie plus tôt et jamais rappelée rend la
+    /// question tout simplement impossible à faire.
     /// </summary>
     private const string QualityNotes =
         "Attention qualité : pour les maths (et toute matière à valeurs numériques), ne réutilise JAMAIS les " +
-        "nombres de l'exemple du cours — génère de vraies valeurs différentes (suggest_variation si besoin), " +
-        "sinon ce n'est pas un entraînement. Pour une frise chronologique (date-timeline), inclus TOUTES les " +
-        "dates que le cours indique comme à connaître, pas un sous-ensemble choisi arbitrairement.";
+        "nombres NI la fonction/l'expression de l'exemple du cours — change LES DEUX, sinon ce n'est pas un " +
+        "entraînement mais du recopiage (suggest_variation si besoin). Pour une frise chronologique " +
+        "(date-timeline), inclus TOUTES les dates que le cours indique comme à connaître, pas un sous-ensemble " +
+        "choisi arbitrairement. CHAQUE question/étape doit être AUTO-SUFFISANTE : si elle porte sur une " +
+        "fonction/donnée que tu as introduite dans une étape précédente (courant en pas-à-pas, stepwise), " +
+        "RE-DONNE cette fonction/donnée dans l'énoncé de CETTE étape précise — jamais « la courbe de f » sans " +
+        "rappeler f(x) = …, jamais « avec les valeurs précédentes » sans les répéter.";
 
     private const string TrailingBlank = "\n\nPrécisions éventuelles : ";
 
