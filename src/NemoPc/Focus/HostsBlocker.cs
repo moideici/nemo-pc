@@ -43,10 +43,11 @@ internal static class HostsBlocker
     /// <summary>Demande d'appliquer EXACTEMENT cette liste de domaines (liste vide = tout débloquer). Écrit la
     /// demande puis s'assure que le surveillant tourne — jamais bloquant longtemps pour l'appelant au-delà de
     /// l'éventuelle invite UAC (une seule fois) ; à lancer depuis une tâche de fond (Task.Run), jamais sur le
-    /// thread UI.</summary>
-    public static void RequestApply(IReadOnlyList<string> domains)
+    /// thread UI. Renvoie si le surveillant est CONFIRMÉ actif (donc la demande vraiment appliquée) — voir
+    /// FocusRunner.SyncHosts, qui ne doit jamais croire l'etat corrige avant cette confirmation.</summary>
+    public static bool RequestApply(IReadOnlyList<string> domains)
     {
-        if (_watcherStarted == false) return;
+        if (_watcherStarted == false) return false;
         try
         {
             WriteDomainsFile(domains);
@@ -55,10 +56,12 @@ internal static class HostsBlocker
             // par le redémarrage de l'app — sans ce test, chaque redémarrage de nemo-pc redemanderait une
             // élévation UAC pour rien.
             if (_watcherStarted != true) _watcherStarted = IsWatcherAlreadyRunning() || EnsureWatcherRunning();
+            return _watcherStarted == true;
         }
         catch (Exception ex)
         {
             Log.Warn("Mode exclusion : blocage des sites impossible : " + ex.Message);
+            return false;
         }
     }
 

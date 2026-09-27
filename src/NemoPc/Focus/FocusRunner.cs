@@ -36,7 +36,14 @@ internal sealed class FocusRunner
     private FocusConfig _config = new();
     private string? _activeMode;
     private DateTimeOffset? _bypassUntil;
-    private bool _hostsBlockedActive;
+    /// <summary>null = etat REEL du fichier hosts inconnu (juste demarre, ou derniere tentative pas confirmee
+    /// reussie) — force un nouvel essai au prochain tick plutot que de rester bloque sur une croyance jamais
+    /// verifiee. Constate en pratique : une elevation UAC refusee/ratee marquait quand meme l'etat comme
+    /// "corrige" (mise a jour optimiste, AVANT le resultat de HostsBlocker.RequestApply) — le fichier hosts
+    /// restait bloque pour de bon, sans que l'app ne retente jamais, meme apres un redemarrage (le defaut
+    /// `false` matchait alors le "deja debloque" voulu, donc aucun nouvel essai n'etait declenche).</summary>
+    private bool? _hostsBlockedActive;
+    private bool _hostsSyncInFlight;
 
     public FocusRunner(AppConfig config, TrayController tray, Func<bool> isLocked)
     {
@@ -68,8 +75,9 @@ internal sealed class FocusRunner
         _blocklistServer.Stop();
         // Jamais laisser un blocage de sites actif une fois le surveillant arrêté (l'app peut mettre du
         // temps à relever de Windows — jamais un vrai enfermement, même de ce côté-là) : synchrone, on
-        // attend que ce soit vraiment levé avant de continuer à fermer l'app.
-        if (_hostsBlockedActive) HostsBlocker.RequestApply(Array.Empty<string>());
+        // attend que ce soit vraiment levé avant de continuer à fermer l'app. != false (pas juste "true") :
+        // un etat encore inconnu (null) doit aussi declencher la tentative, jamais juste l'ignorer.
+        if (_hostsBlockedActive != false) HostsBlocker.RequestApply(Array.Empty<string>());
         _http.Dispose();
     }
 
@@ -122,14 +130,21 @@ internal sealed class FocusRunner
         SyncHosts(mode == "exclusion" && _bypassUntil is null);
     }
 
-    /// <summary>N'applique/ne retire le blocage hosts QUE si l'état voulu change réellement — évite de
-    /// réécrire hosts (et de solliciter la tâche élevée) à chaque tick de 15 s pour rien.</summary>
+    /// <summary>N'applique/ne retire le blocage hosts QUE si l'état voulu diffère de l'état CONFIRMÉ (jamais
+    /// juste "demandé") — évite de réécrire hosts (et de solliciter la tâche élevée) à chaque tick de 15 s
+    /// pour rien, tout en garantissant qu'un échec (élévation refusée, hosts verrouillé...) soit retenté au
+    /// tick suivant plutôt que silencieusement oublié (voir _hostsBlockedActive). `_hostsSyncInFlight` évite
+    /// d'empiler plusieurs tentatives (et donc plusieurs invites UAC) tant que la précédente n'a pas répondu.</summary>
     private void SyncHosts(bool shouldBlock)
     {
-        if (shouldBlock == _hostsBlockedActive) return;
-        _hostsBlockedActive = shouldBlock;
+        if (_hostsSyncInFlight || shouldBlock == _hostsBlockedActive) return;
+        _hostsSyncInFlight = true;
         var domains = shouldBlock ? _config.Rules.Exclusion.Select(r => r.Value).ToList() : new List<string>();
-        _ = Task.Run(() => HostsBlocker.RequestApply(domains));
+        _ = Task.Run(() => HostsBlocker.RequestApply(domains)).ContinueWith(t =>
+        {
+            _hostsSyncInFlight = false;
+            _hostsBlockedActive = t.IsCompletedSuccessfully && t.Result ? shouldBlock : null;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     private void Enforce()
