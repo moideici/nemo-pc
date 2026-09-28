@@ -1,4 +1,5 @@
 using NemoPc.Core.Models;
+using System.Text.Json;
 
 namespace NemoPc.Tests;
 
@@ -8,6 +9,12 @@ public class ClaudeBuildPromptTests
 {
     private static readonly DateTimeOffset EndsAt = new(2026, 9, 28, 15, 55, 0, TimeSpan.Zero);
     private const string SubjectPhrase = "Travaille uniquement sur la matière : ";
+
+    /// <summary>L'appel du tool « brief » contient la matière ; la retirer redonne le texte sans matière (la consigne reste purement additive).</summary>
+    private static string StripSubjectArgs(string text, string subject) =>
+        text.Replace($",\"subject\":\"{subject}\"", "")
+            .Replace($"\"subject\":\"{subject}\"", "")
+            .Replace($"\"subjects\":[\"{subject}\"]", "");
 
     public static TheoryData<BuildReason> AllReasons()
     {
@@ -35,12 +42,14 @@ public class ClaudeBuildPromptTests
     {
         // Épingle l'endroit précis où la consigne de matière s'insère : sans matière, RIEN entre le contexte et les parties.
         var free = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 30, EndsAt);
-        Assert.StartsWith("Je veux faire une session de révision complète (~30 min).\n\nConstruis une session en au moins 5 parties, dans cet ordre :\n", free);
+        Assert.StartsWith("Je veux faire une session de révision complète (~30 min).\n\nCommence par appeler prepare_full_session({\"minutes\":30}) sur le MCP nemo : ", free);
+        Assert.Contains("\n\nConstruis une session en au moins 5 parties, dans cet ordre :\n", free);
         Assert.EndsWith("\n\nPrécisions éventuelles : ", free);
 
         var scheduled = ClaudeBuildPrompt.BuildPromptText(BuildReason.Scheduled, 40, EndsAt);
         Assert.StartsWith("C'est l'heure de ma session de révision programmée (~40 min, jusqu'à ", scheduled);
-        Assert.Contains($"jusqu'à {EndsAt.ToLocalTime():HH:mm}).\n\nConstruis une session en au moins 5 parties", scheduled);
+        Assert.Contains($"jusqu'à {EndsAt.ToLocalTime():HH:mm}).\n\nCommence par appeler prepare_full_session({{\"minutes\":40}})", scheduled);
+        Assert.Contains("\n\nConstruis une session en au moins 5 parties", scheduled);
         Assert.EndsWith("\n\nPrécisions éventuelles : ", scheduled);
     }
 
@@ -54,9 +63,54 @@ public class ClaudeBuildPromptTests
         Assert.Contains(SubjectPhrase + "Physique-Chimie.", withSubject);
         Assert.NotEqual(plain, withSubject);
         // retirer exactement la consigne redonne le texte d'avant : elle est purement additive
-        Assert.Equal(plain, withSubject.Replace(ClaudeBuildPrompt.SubjectInstruction("Physique-Chimie"), ""));
+        Assert.Equal(plain, StripSubjectArgs(withSubject.Replace(ClaudeBuildPrompt.SubjectInstruction("Physique-Chimie"), ""), "Physique-Chimie"));
         // et elle vient avant les consignes de construction, pas noyée après elles
         Assert.True(withSubject.IndexOf(SubjectPhrase, StringComparison.Ordinal) < withSubject.IndexOf("Attention qualité", StringComparison.Ordinal));
+        // et elle précède l'appel au tool brief, qui reçoit la même matière (le brief se restreint dès l'appel)
+        Assert.True(withSubject.IndexOf(SubjectPhrase, StringComparison.Ordinal) < withSubject.IndexOf("Commence par appeler", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(BuildReason.Scheduled, "prepare_full_session({\"minutes\":30})", "suggest_focus")]
+    [InlineData(BuildReason.FreeNormal, "prepare_full_session({\"minutes\":30})", "suggest_focus")]
+    [InlineData(BuildReason.EarlyStopRestart, "prepare_restart({\"mode\":\"easier\"})", "create_followup_exercise")]
+    [InlineData(BuildReason.CompletionRestart, "prepare_restart({\"mode\":\"deeper\"})", "create_followup_exercise")]
+    [InlineData(BuildReason.ReviewToday, "prepare_review_today({})", "list_recent_course_changes")]
+    [InlineData(BuildReason.DeepDive, "prepare_deep_dive({})", "get_grades")]
+    public void Chaque_prompt_demande_d_abord_le_tool_brief_qui_lui_correspond_avec_un_repli(BuildReason reason, string call, string fallback)
+    {
+        var text = ClaudeBuildPrompt.BuildPromptText(reason, 30, EndsAt);
+        Assert.Contains($"Commence par appeler {call} sur le MCP nemo", text);
+        Assert.Contains("Ne refais pas ces lectures à la main", text);
+        Assert.Contains("S'il est indisponible, repli : ", text);
+        Assert.Contains(fallback, text);
+        // l'ancienne consigne « fais tes propres appels » a disparu ; la règle du UN SEUL publish reste martelée
+        Assert.DoesNotContain("Utilise le MCP nemo", text);
+        Assert.Contains("UN SEUL", text);
+        // « approfondir » a sa propre consigne de publication (publish_session en un seul appel), sans le paragraphe d'explication
+        if (reason != BuildReason.DeepDive) Assert.Contains("Nemo PC bascule sur le TOUT PREMIER contenu publié", text);
+    }
+
+    [Theory]
+    [InlineData(BuildReason.Scheduled, "prepare_full_session({\"minutes\":30,\"subject\":\"Histoire-Géographie\"})")]
+    [InlineData(BuildReason.ReviewToday, "prepare_review_today({\"subject\":\"Histoire-Géographie\"})")]
+    [InlineData(BuildReason.DeepDive, "prepare_deep_dive({\"subjects\":[\"Histoire-Géographie\"]})")]
+    public void La_matiere_demandee_est_passee_au_tool_brief_accents_conserves(BuildReason reason, string call)
+    {
+        var text = ClaudeBuildPrompt.BuildPromptText(reason, 30, EndsAt, "  Histoire-Géographie ");
+        Assert.Contains($"Commence par appeler {call} sur le MCP nemo", text);
+    }
+
+    [Fact]
+    public void Un_nom_de_matiere_avec_des_guillemets_ne_casse_jamais_l_appel()
+    {
+        var call = ClaudeBuildPrompt.ToolCall("prepare_full_session", ("minutes", 45), ("subject", "Maths \"avancées\"\nligne 2"));
+        var json = call["prepare_full_session(".Length..^1];
+        var parsed = JsonDocument.Parse(json).RootElement; // du JSON valide, quelle que soit la matière
+        Assert.Equal(45, parsed.GetProperty("minutes").GetInt32());
+        Assert.Equal("Maths \"avancées\"\nligne 2", parsed.GetProperty("subject").GetString());
+        Assert.Contains("avancées", json); // pas de \u00E9 : lisible par Claude
+        Assert.Equal("prepare_x({})", ClaudeBuildPrompt.ToolCall("prepare_x", ("a", null)));
     }
 
     [Theory]

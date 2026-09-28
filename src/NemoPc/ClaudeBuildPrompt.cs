@@ -34,13 +34,35 @@ internal static class ClaudeBuildPrompt
         "perdu pour de bon. Donc quel que soit le nombre de parties/matières ci-dessus (1, 3, ou 8), UN SEUL " +
         "appel de publication à la toute fin : publish_session, avec une étape (item) par partie dans le tableau " +
         "items, dans l'ordre. JAMAIS plusieurs publish_exercise (un par matière, par exemple) : la première " +
-        "efface les suivantes aux yeux de l'élève. Utilise le MCP nemo (suggest_focus, l'agenda, les devoirs...) " +
-        "pour préparer le contenu de chaque étape AVANT cet unique appel.";
+        "efface les suivantes aux yeux de l'élève. Prépare le contenu de chaque étape AVANT cet unique appel.";
+
+    private static readonly JsonSerializerOptions CallJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>
+    /// L'appel du tool « brief » du MCP nemo, écrit tel que Claude doit le passer : <c>prepare_full_session({"minutes":45})</c>.
+    /// Un tool par scénario (voir nemo-https/src/mcp-briefing.js) remplace la dizaine d'appels que ces prompts faisaient
+    /// enchaîner à la main (agenda, devoirs, notes, cours, notions à revoir, erreurs...) : le dossier complet et le squelette de
+    /// la session arrivent en UNE réponse. Les arguments absents (null) sont omis ; les chaînes sont échappées (JSON), donc une
+    /// matière avec des guillemets ne casse jamais l'appel.
+    /// </summary>
+    internal static string ToolCall(string tool, params (string Key, object? Value)[] args)
+    {
+        var dict = new Dictionary<string, object?>();
+        foreach (var (key, value) in args)
+            if (value is not null) dict[key] = value;
+        return $"{tool}({JsonSerializer.Serialize(dict, CallJson)})";
+    }
+
+    private static string? Clean(string? subject) => string.IsNullOrWhiteSpace(subject) ? null : subject.Trim();
+
+    /// <summary>« Commence par appeler … » : l'appel unique qui prépare tout, puis le repli si le tool n'existe pas (serveur plus ancien).</summary>
+    private static string Prepare(string call, string what, string fallback) =>
+        $"Commence par appeler {call} sur le MCP nemo : {what} Ne refais pas ces lectures à la main. S'il est indisponible, repli : {fallback}.";
 
     private const string PublishSimple =
         "IMPORTANT, à respecter à la lettre : Nemo PC bascule sur le TOUT PREMIER contenu publié dans cette " +
         "conversation et arrête aussitôt d'écouter la suite — tout ce qui serait publié après devient invisible. " +
-        "Utilise le MCP nemo, puis UN SEUL appel de publication à la fin : publish_exercise s'il n'y a vraiment " +
+        "Prépare tout avec le MCP nemo, puis UN SEUL appel de publication à la fin : publish_exercise s'il n'y a vraiment " +
         "qu'une seule partie, sinon publish_session avec une étape par partie (jamais plusieurs appels, jamais " +
         "un publish_exercise par matière).";
 
@@ -78,38 +100,59 @@ internal static class ClaudeBuildPrompt
               "aucune autre, même si la liste ci-dessous parle de plusieurs matières (s'il n'y a rien de nouveau aujourd'hui pour elle, " +
               "prends ses derniers cours et mes lacunes récentes).";
 
+    private static string PrepareFullSession(int minutes, string? subject) =>
+        Prepare(ToolCall("prepare_full_session", ("minutes", minutes), ("subject", subject)),
+            "il rassemble en UN seul appel l'agenda du jour, les devoirs, les notes, le texte des cours concernés, mes notions à revoir et mes erreurs récentes, " +
+            "et te rend le squelette de la session (les parties ci-dessous, avec leurs sources déjà lues).",
+            "suggest_focus, l'agenda, les devoirs et les cours du MCP nemo");
+
+    private static string PrepareRestart(string mode) =>
+        Prepare(ToolCall("prepare_restart", ("mode", mode)),
+            "il te rend en un seul appel l'exercice que je viens de jouer, mes erreurs dessus et les cours de sa matière.",
+            "list_recent_exercises puis create_followup_exercise");
+
     /// <param name="subject">Matière demandée (« Commencer sur le PC » sur /planning) ; null = au choix de Claude.</param>
     public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null)
     {
         var only = SubjectInstruction(subject);
+        var name = Clean(subject);
         return reason switch
         {
             BuildReason.Scheduled =>
-                $"C'est l'heure de ma session de révision programmée (~{minutes} min, jusqu'à {endsAt.ToLocalTime():HH:mm}).{only}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
+                $"C'est l'heure de ma session de révision programmée (~{minutes} min, jusqu'à {endsAt.ToLocalTime():HH:mm}).{only}\n\n{PrepareFullSession(minutes, name)}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
 
             BuildReason.FreeNormal =>
-                $"Je veux faire une session de révision complète (~{minutes} min).{only}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
+                $"Je veux faire une session de révision complète (~{minutes} min).{only}\n\n{PrepareFullSession(minutes, name)}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
 
             BuildReason.EarlyStopRestart =>
                 "J'ai arrêté la série en cours avant la fin. Prépare-moi quelque chose de plus facile/accessible pour la suite." + only + "\n\n" +
+                PrepareRestart("easier") + "\n\n" +
                 PublishSimple + "\n\n" + QualityNotes + "\n\nCe qui n'allait pas (si je veux préciser) : ",
 
             BuildReason.CompletionRestart =>
                 "J'ai terminé la session, je veux continuer. Cette fois va plus loin : plus approfondi, des exemples plus variés, " +
-                "et concentre-toi sur ce que j'ai raté ou eu du mal." + only + "\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
+                "et concentre-toi sur ce que j'ai raté ou eu du mal." + only + "\n\n" + PrepareRestart("deeper") + "\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
 
             BuildReason.ReviewToday =>
                 "Je veux juste revoir ce qu'on a fait aujourd'hui. Une révision synthétique par matière vue aujourd'hui, " +
-                "focus sur les notions du jour, rien de plus." + only + "\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
+                "focus sur les notions du jour, rien de plus." + only + "\n\n" +
+                Prepare(ToolCall("prepare_review_today", ("subject", name)),
+                    "il te rend en un seul appel une partie par matière vue aujourd'hui (cours annulés ignorés), avec le texte des cours déjà lu.",
+                    "l'agenda, list_recent_course_changes et les cours du MCP nemo") +
+                "\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
 
             BuildReason.DeepDive =>
                 "Je veux approfondir." + only + "\n\n" +
+                Prepare(ToolCall("prepare_deep_dive", ("subjects", name is null ? null : new[] { name })),
+                    "il choisit, d'après mes notes, mes erreurs et mes notions à revoir, les matières qui en ont le plus besoin (passe `subjects` et `topic` si je précise quelque chose à la fin), " +
+                    "et te rend en un seul appel les parties de chacune, dans l'ordre ci-dessous, avec les cours déjà lus.",
+                    "suggest_focus, get_grades, list_homework et les cours du MCP nemo") + "\n\n" +
                 "Pour chaque matière, dans cet ordre, une matière ENTIÈRE avant de passer à la suivante (jamais réveil M1 puis réveil M2...) :\n" +
                 "1. Réveil neurone (rapide)\n" +
                 "2. Une leçon sur ce que je ne maîtrise pas (lis mes cours, complète par une vraie recherche d'approfondissement — dans les leçons ou sur internet)\n" +
                 "3. Des flashcards\n" +
                 "4. Un QCM (blind ou pas, à toi de juger)\n\n" +
-                "Utilise le MCP nemo, puis publish_session en UN SEUL appel dès que c'est prêt (toutes les étapes dans une seule session, dans l'ordre).\n\n" +
+                "Puis publish_session en UN SEUL appel dès que c'est prêt (toutes les étapes dans une seule session, dans l'ordre).\n\n" +
                 QualityNotes + "\n\n" +
                 "Matière(s)/points si j'ai une préférence (sinon tu proposes toi-même à partir de mes lacunes récentes) : ",
 
