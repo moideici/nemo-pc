@@ -54,6 +54,8 @@ internal sealed class LockController
     /// exercice jamais publié) et qu'aucun exercice n'a encore été affiché — jamais à la place d'une construction
     /// qui aboutit normalement.</param>
     /// <param name="devEscape">Esc x3 déverrouille : mode développement uniquement.</param>
+    /// <param name="subject">Matière demandée (session lancée depuis /planning) : ajoutée à chaque prompt de
+    /// construction de CE verrou, « Réitérer » et « Nouvelle série » compris — l'élève reste sur sa matière.</param>
     public async Task<LockEnd> RunAsync(
         LockSession session,
         Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> waitForBuiltExerciseAsync,
@@ -63,7 +65,8 @@ internal sealed class LockController
         Func<Task<string?>>? pendingBuild = null,
         string? waitingPageUrl = null,
         string? reserveExerciseUrl = null,
-        Func<LockWindow, Task>? afterLoad = null)
+        Func<LockWindow, Task>? afterLoad = null,
+        string? subject = null)
     {
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
@@ -162,7 +165,7 @@ internal sealed class LockController
             await NavigateAndWaitLoadedAsync("https://claude.ai/new");
             if (done.Task.IsCompleted) return;
 
-            var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt);
+            var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject);
             _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
 
             using var progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false));

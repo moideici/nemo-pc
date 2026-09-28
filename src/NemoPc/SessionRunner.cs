@@ -4,6 +4,7 @@ using Microsoft.Win32;
 using NemoPc.Core.Api;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
+using NemoPc.Core.Remote;
 using NemoPc.Core.Scheduling;
 using NemoPc.Core.Storage;
 using NemoPc.Locking;
@@ -39,6 +40,11 @@ internal sealed class SessionRunner
     /// une notification à chaque tick de 15 s tant que ce n'est pas cliqué. Volontairement en mémoire seulement :
     /// au pire, un redémarrage de l'app la re-propose une fois, ce qui est très bien.</summary>
     private readonly HashSet<string> _offered = new();
+    /// <summary>Sessions du planning qui ne démarrent JAMAIS toutes seules : actives pendant que le planificateur ne
+    /// pouvait pas verrouiller (pause, verrouillage désactivé), ou recouvertes par une session à la demande. Si le
+    /// verrouillage redevient possible en plein créneau, elles sont seulement proposées (voir TickAsync). En mémoire
+    /// seulement, comme <see cref="_offered"/>.</summary>
+    private readonly HashSet<string> _noAutoStart = new();
     /// <summary>Pré-construction en arrière-plan (~5 min avant un créneau, voir StartBackgroundPreWarm) : pour QUELLE
     /// session, et la tâche en cours (ou déjà terminée). En mémoire seulement — un redémarrage repart simplement
     /// sans pré-construction pour cette fois, sans conséquence (BeginSessionAsync retombe sur le chemin normal).</summary>
@@ -50,6 +56,19 @@ internal sealed class SessionRunner
     private readonly Dictionary<string, string> _customizedForSession = new();
     private readonly DispatcherTimer _schedulerTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromMinutes(5) };
+    /// <summary>« Sync » avec le serveur : témoin de présence, réglages du verrouillage à jour et demandes
+    /// « Commencer sur le PC » (voir <see cref="PcSyncAsync"/>). Le PC ne peut pas être joint directement : il interroge.</summary>
+    private readonly DispatcherTimer _syncTimer = new() { Interval = TimeSpan.FromSeconds(10) };
+    private static readonly string AppVersion = typeof(SessionRunner).Assembly.GetName().Version?.ToString(3) ?? "?";
+    private bool _syncing;
+    /// <summary>Une panne de sync est déjà journalisée : pas une ligne toutes les 10 s, une seule par panne.</summary>
+    private bool _syncFailing;
+    /// <summary>Quand le dernier sync réussi a fixé LockEnabled/PausedUntil (voir RefreshPlanConfigAsync).</summary>
+    private DateTimeOffset? _lockPrefsSyncedAt;
+    /// <summary>Fenêtres de session libre ouvertes (état « free » du sync, et motif de refus « busy »).</summary>
+    private int _freeWindows;
+    /// <summary>Fenêtres de choix « reprendre ? » ouvertes (un démarrage se prépare : état « starting »).</summary>
+    private int _choosing;
     private Plan? _plan;
     private DateTimeOffset _planObtainedAt;
     private string _lastPlanError = "";
@@ -71,6 +90,10 @@ internal sealed class SessionRunner
             _plan = cached.Plan;
             _planObtainedAt = cached.ObtainedAt;
         }
+        // Dernière pause / interrupteur connus : un PC relancé hors ligne pendant une pause ne doit pas reprendre le
+        // verrouillage normal en attendant le premier sync.
+        if (_state.LoadLockPrefs() is { } prefs)
+            _schedulerOptions = _schedulerOptions with { LockEnabled = prefs.LockEnabled, PausedUntil = prefs.PausedUntil };
 
         _tray.NextSessionText = NextSessionText;
         _tray.StatusText = StatusText;
@@ -93,6 +116,10 @@ internal sealed class SessionRunner
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         _ = RefreshPlanAsync();
         ReconcileAfterWake();
+        // APRÈS ReconcileAfterWake (qui peut ouvrir une fenêtre de choix) : pas de demande à distance en même temps.
+        _syncTimer.Tick += (_, _) => _ = PcSyncAsync();
+        _syncTimer.Start();
+        _ = PcSyncAsync();
         Log.Info($"Démarré ({_config.ServerUrl}), planning en cache : {(_plan is null ? "aucun" : $"obtenu {_planObtainedAt.ToLocalTime():dd/MM HH:mm}")}.");
     }
 
@@ -101,6 +128,7 @@ internal sealed class SessionRunner
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _schedulerTimer.Stop();
         _refreshTimer.Stop();
+        _syncTimer.Stop();
         _http.Dispose();
         _reserveHttp.Dispose();
     }
@@ -124,22 +152,30 @@ internal sealed class SessionRunner
         {
             case SessionScheduler.ResumeDecision.SameSlot:
                 _tray.NotifyActionable("Reprendre ta session de révision ?", "Elle a été interrompue (PC en veille). Clique pour la reprendre.",
-                    () => _ = BeginSessionAsync(resumable.Session, resumable.ExerciseUrl));
+                    () => _ = BeginOrFreeAsync(resumable.Session, resumable.ExerciseUrl));
                 break;
             case SessionScheduler.ResumeDecision.Neutral:
                 var description = string.IsNullOrEmpty(resumable.Session.Start) ? "Ta session de révision" : $"Ta session de révision ({resumable.Session.Start})";
                 var choice = new ResumeChoiceWindow(description);
-                choice.ShowDialog();
+                _choosing++; // un démarrage se prépare : une demande à distance recevrait « busy »
+                try
+                {
+                    choice.ShowDialog();
+                }
+                finally
+                {
+                    _choosing--;
+                }
                 if (choice.Choice == ResumeChoice.Resume)
                 {
                     var resumed = resumable.Session with { StartsAt = DateTimeOffset.Now, EndsAt = DateTimeOffset.Now.AddMinutes(Math.Max(5, resumable.Session.Minutes)) };
-                    _ = BeginSessionAsync(resumed, resumable.ExerciseUrl);
+                    _ = BeginOrFreeAsync(resumed, resumable.ExerciseUrl);
                 }
                 else if (choice.Choice == ResumeChoice.Fresh)
                 {
                     _state.ClearResumable();
                     var fresh = resumable.Session with { Id = "fresh-" + Guid.NewGuid().ToString("N")[..8], StartsAt = DateTimeOffset.Now, EndsAt = DateTimeOffset.Now.AddMinutes(30) };
-                    _ = BeginSessionAsync(fresh);
+                    _ = BeginOrFreeAsync(fresh, null);
                 }
                 break;
             case SessionScheduler.ResumeDecision.Stale:
@@ -177,19 +213,168 @@ internal sealed class SessionRunner
     {
         try
         {
+            var requestedAt = DateTimeOffset.Now;
             var config = await _api.GetPlanConfigAsync();
             var s = config.Settings;
-            _schedulerOptions = new SchedulerOptions
+            _schedulerOptions = _schedulerOptions with
             {
                 WarnLead = TimeSpan.FromMinutes(s.WarnLeadMinutes),
                 MinRemainingToStart = TimeSpan.FromMinutes(s.MinRemainingToStartMinutes),
                 MaxPlanAge = TimeSpan.FromHours(s.PlanTrustMaxAgeHours)
             };
             _lockMaxDuration = TimeSpan.FromMinutes(s.LockMaxDurationMinutes);
+            // L'interrupteur et la pause viennent aussi de cette réponse, mais le sync (10 s) est plus frais : on ne
+            // les écrase pas si un sync réussi a eu lieu depuis le début de CETTE requête (une réponse « périmée » de
+            // quelques secondes ne doit pas défaire une pause qui vient d'être posée).
+            if (_lockPrefsSyncedAt is not { } syncedAt || syncedAt < requestedAt) ApplyLockPreferences(s.LockEnabled, s.PausedUntil);
         }
         catch (NemoApiException ex)
         {
             Log.Warn("Réglages du planning non rafraîchis, plafonds par défaut conservés : " + ex.Message);
+        }
+    }
+
+    /// <summary>Applique tout de suite l'interrupteur et la pause du verrouillage (le reste des plafonds n'est relu que
+    /// toutes les 5 min) et les retient pour un redémarrage hors ligne. N'a AUCUN effet sur un verrou déjà en cours.</summary>
+    private void ApplyLockPreferences(bool lockEnabled, DateTimeOffset? pausedUntil)
+    {
+        if (_schedulerOptions.LockEnabled == lockEnabled && _schedulerOptions.PausedUntil == pausedUntil) return;
+        _schedulerOptions = _schedulerOptions with { LockEnabled = lockEnabled, PausedUntil = pausedUntil };
+        Log.Info($"Verrouillage : {(lockEnabled ? "activé" : "désactivé")}, " +
+                 (pausedUntil is { } until ? $"suspendu jusqu'à {until.ToLocalTime():dd/MM HH:mm}." : "pas de pause."));
+        try
+        {
+            _state.SaveLockPrefs(new LockPrefs(lockEnabled, pausedUntil));
+        }
+        catch (Exception ex)
+        {
+            // Jamais d'exception d'ici : un sync qui vient de réclamer une demande doit toujours pouvoir la traiter.
+            Log.Warn("Réglages du verrouillage non enregistrés : " + ex.Message);
+        }
+    }
+
+    private PcState CurrentPcState() => RemoteStartPolicy.StateOf(_lock.IsLocked, _starting || _choosing > 0, _freeWindows > 0);
+
+    /// <summary>
+    /// « Sync » toutes les 10 s : dit au serveur que ce PC est là et dans quel état (la page /planning affiche « PC
+    /// connecté / vu il y a… »), applique tout de suite l'interrupteur et la pause du verrouillage, et démarre la
+    /// session demandée depuis la page s'il y en a une (remise UNE seule fois par le serveur).
+    /// SILENCIEUX : aucune notification en cas d'erreur, une seule ligne de journal par panne ; et il ne touche
+    /// jamais à un verrou en cours ni à la logique hors ligne (grâces de <see cref="LockSession"/>, planning en cache).
+    /// </summary>
+    private async Task PcSyncAsync()
+    {
+        if (_syncing) return; // un seul appel à la fois : un réseau lent ne doit pas les empiler
+        _syncing = true;
+        PcSyncResponse response;
+        try
+        {
+            response = await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion);
+        }
+        catch (Exception ex)
+        {
+            if (!_syncFailing)
+            {
+                _syncFailing = true;
+                Log.Warn("Synchronisation avec le serveur impossible (silencieux jusqu'au retour) : " + ex.Message);
+            }
+            return;
+        }
+        finally
+        {
+            _syncing = false;
+        }
+
+        if (_syncFailing)
+        {
+            _syncFailing = false;
+            Log.Info("Synchronisation avec le serveur rétablie.");
+        }
+        ApplyLockPreferences(response.LockEnabled, response.PausedUntil);
+        _lockPrefsSyncedAt = DateTimeOffset.Now;
+        // La demande est déjà réclamée côté serveur : elle est traitée (et acquittée) quoi qu'il arrive au-dessus.
+        if (response.Request is { } request) _ = HandleRemoteStartAsync(request);
+    }
+
+    /// <summary>
+    /// Une demande « Commencer sur le PC » vient d'être réclamée au serveur (elle ne sera pas remise une seconde fois) :
+    /// on y répond TOUJOURS, par un accusé de réception (<see cref="AckAsync"/>). La règle (occupé ? avec/sans verrou ?
+    /// bornes) est dans <see cref="RemoteStartPolicy"/> ; ici, la colle. Ne touche pas aux réglages automatiques :
+    /// l'élève a choisi « avec » ou « sans » verrou, la pause et l'interrupteur ne s'appliquent pas à sa demande.
+    /// </summary>
+    private async Task HandleRemoteStartAsync(RemoteStartRequest request)
+    {
+        try
+        {
+            var state = CurrentPcState();
+            var decision = RemoteStartPolicy.Decide(state, request);
+            Log.Info($"Demande de démarrage {request.Id} (envoyée {request.RequestedAt.ToLocalTime():HH:mm:ss}) : {request.Minutes} min, " +
+                     $"{(request.Lock ? "avec" : "sans")} verrou, matière « {request.Subject ?? "au choix"} » ; PC {state.ToWire()} → {decision.Kind}{(decision.Reason is null ? "" : " (" + decision.Reason + ")")}.");
+            if (decision.Kind == RemoteStartKind.Refuse)
+            {
+                await AckAsync(request.Id, RemoteAck.Refused, decision.Reason, null);
+                return;
+            }
+
+            void Failed(Exception ex)
+            {
+                _tray.Notify("Nemo", "Impossible de lancer la session demandée : " + ex.Message);
+                _ = AckAsync(request.Id, RemoteAck.Refused, RemoteAck.Error, ex.Message.Length > 200 ? ex.Message[..200] : ex.Message);
+            }
+
+            if (decision.Kind == RemoteStartKind.StartLocked)
+            {
+                var session = RemoteStartPolicy.BuildSession(request, DateTimeOffset.Now);
+                // Un créneau du planning que cette session recouvre (même déjà averti) ne se déclenchera pas tout seul juste
+                // après elle : proposé seulement — jamais deux verrous à la suite dont le second est une surprise.
+                NoteNoAutoStart(session.StartsAt, session.EndsAt);
+                // Le rappel part JUSTE AVANT le verrou et n'attend pas le réseau ; jamais un accusé après la fin du verrou.
+                await BeginSessionAsync(session,
+                    onStarted: lockSession =>
+                    {
+                        _tray.Notify("Session lancée depuis ton planning", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
+                        _ = AckAsync(request.Id, RemoteAck.Started, null, null);
+                    },
+                    onFailed: Failed,
+                    subject: decision.Subject);
+            }
+            else
+            {
+                // Session libre, toujours neuve (pas de question « reprendre l'ancienne ? » : la demande est explicite).
+                await RunFreeWindowAsync(BuildReason.FreeNormal, resumeUrl: null, decision.Subject, decision.Minutes,
+                    onShown: () =>
+                    {
+                        _tray.Notify("Session lancée depuis ton planning", "Claude prépare ta session, dans une fenêtre ordinaire (sans verrou).");
+                        _ = AckAsync(request.Id, RemoteAck.Started, null, null);
+                    },
+                    onFailed: Failed);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Demande de démarrage {request.Id} : échec", ex);
+            _ = AckAsync(request.Id, RemoteAck.Refused, RemoteAck.Error, ex.Message.Length > 200 ? ex.Message[..200] : ex.Message);
+        }
+    }
+
+    /// <summary>Accusé de réception d'une demande : trois essais (un réseau qui bégaie ne doit pas laisser la page sans
+    /// réponse), sauf refus définitif du serveur (4xx). Jamais bloquant ni bruyant : un échec final n'est que journalisé.</summary>
+    private async Task AckAsync(string id, string state, string? reason, string? detail)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await _api.AckAsync(id, state, reason, detail);
+                return;
+            }
+            catch (Exception ex)
+            {
+                var definitive = ex is NemoApiException { Status: >= 400 and < 500 };
+                Log.Warn($"Accusé « {state} » de la demande {id} non envoyé (essai {attempt}/3) : {ex.Message}");
+                if (definitive || attempt >= 3) return;
+                await Task.Delay(TimeSpan.FromSeconds(3 * attempt));
+            }
         }
     }
 
@@ -259,14 +444,21 @@ internal sealed class SessionRunner
     {
         if (_lock.IsLocked || _starting) return;
         var now = DateTimeOffset.Now;
+        if (!_schedulerOptions.CanLock(now)) NoteNoAutoStart(now, now);
         var action = SessionScheduler.Decide(_plan, _planObtainedAt, now, _state.Handled, _state.Warned, _schedulerOptions);
+        // Une session active pendant une pause / verrou désactivé ne démarre jamais toute seule ensuite (fin de pause,
+        // interrupteur rallumé en plein créneau) : proposée seulement, comme au réveil du PC — pas de verrou surprise.
+        if (action is { Kind: ActionKind.Start } && _noAutoStart.Contains(action.Session!.Id))
+            action = action with { Kind = ActionKind.OfferStart };
         switch (action.Kind)
         {
             case ActionKind.Warn:
                 _state.MarkWarned(action.Session!.Id, now);
                 StartBackgroundPreWarm(action.Session);
                 _tray.NotifyActionable("Ta session de révision se prépare",
-                    $"En arrière-plan, jusqu'à {action.Session.StartsAt.ToLocalTime():HH:mm}. Clique pour ajouter des précisions avant qu'elle démarre.",
+                    _schedulerOptions.LockEnabled
+                        ? $"En arrière-plan, jusqu'à {action.Session.StartsAt.ToLocalTime():HH:mm}. Clique pour ajouter des précisions avant qu'elle démarre."
+                        : $"En arrière-plan, pour {action.Session.StartsAt.ToLocalTime():HH:mm}. Le verrouillage est désactivé : elle te sera proposée, sans verrou. Clique pour ajouter des précisions.",
                     () => _ = CustomizeUpcomingSessionAsync(action.Session));
                 break;
             case ActionKind.Start:
@@ -277,20 +469,90 @@ internal sealed class SessionRunner
                 // Jamais averti (le PC dormait pendant le préavis) : pas de verrou surprise, juste une notification
                 // cliquable — une seule fois tant qu'elle n'est pas cliquée. Pas de pré-construction possible ici
                 // (on le découvre a posteriori), donc pas de repli sur du prêt : le clic construit normalement.
+                // Verrouillage désactivé (interrupteur de /planning) : même proposition, mais sans verrou — y compris
+                // pour une session déjà avertie, que le planificateur aurait sinon démarrée tout seul.
                 if (_offered.Add(action.Session!.Id))
                 {
                     var offered = action.Session;
-                    _tray.NotifyActionable("Reprendre ta session de révision ?",
-                        $"Le créneau a commencé sans que tu sois prévenu à temps. Clique pour verrouiller jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}.",
-                        () => { _offered.Remove(offered.Id); _ = BeginSessionAsync(offered); });
+                    var lockable = _schedulerOptions.CanLock(now);
+                    _tray.NotifyActionable(lockable ? "Reprendre ta session de révision ?" : "C'est l'heure de ta session de révision",
+                        lockable
+                            ? $"Le créneau a commencé sans que tu sois prévenu à temps. Clique pour verrouiller jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}."
+                            : $"Le verrouillage est désactivé : clique pour la lancer sans verrou (créneau jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}).",
+                        () => { _offered.Remove(offered.Id); _ = AcceptOfferAsync(offered, lockable); });
                 }
                 break;
         }
     }
 
-    private async Task BeginSessionAsync(PlanSession session, string? resumeExerciseUrl = null)
+    /// <summary>Retient les sessions du planning qui chevauchent [<paramref name="from"/>, <paramref name="to"/>] (voir
+    /// <see cref="_noAutoStart"/>) : les créneaux actifs pendant une pause, ou couverts par une session à la demande.</summary>
+    private void NoteNoAutoStart(DateTimeOffset from, DateTimeOffset to)
+    {
+        if (_plan is null) return;
+        foreach (var s in _plan.AllSessions)
+            if (s.StartsAt <= to && s.EndsAt > from) _noAutoStart.Add(s.Id);
+    }
+
+    /// <summary>
+    /// Clic sur une offre de session : avec verrou si l'offre le disait ET que le planificateur peut toujours
+    /// verrouiller maintenant (interrupteur coupé ou pause posée entre-temps : jamais de verrou contre le réglage) ;
+    /// sinon session libre. La session est alors marquée traitée tout de suite — sans quoi l'offre reviendrait à
+    /// chaque tick — et, si Claude l'a déjà construite (personnalisée ou pré-construite), on l'ouvre au lieu d'en
+    /// refaire une.
+    /// </summary>
+    private async Task AcceptOfferAsync(PlanSession session, bool lockRequested)
+    {
+        if (lockRequested && _schedulerOptions.CanLock(DateTimeOffset.Now))
+        {
+            await BeginSessionAsync(session);
+            return;
+        }
+        _state.MarkHandled(session.Id, DateTimeOffset.Now);
+        if (TakeReadyBuild(session) is { } readyUrl) await RunFreeWindowAsync(BuildReason.FreeNormal, readyUrl);
+        else await StartFreeSessionAsync(BuildReason.FreeNormal);
+    }
+
+    /// <summary>L'exercice déjà construit pour <paramref name="session"/> (personnalisé, ou pré-construction terminée),
+    /// s'il y en a un ; retire le suivi de la session. Une pré-construction encore en cours est annulée : la session
+    /// libre fait sa propre construction, visible.</summary>
+    private string? TakeReadyBuild(PlanSession session)
+    {
+        string? url = null;
+        if (_customizedForSession.Remove(session.Id, out var customUrl)) url = customUrl;
+        if (_pendingBuildSession?.Id == session.Id)
+        {
+            if (url is null && _pendingBuild is { IsCompletedSuccessfully: true } done) url = done.Result;
+            else if (url is null) _pendingBuildCts?.Cancel();
+            _pendingBuildSession = null;
+            _pendingBuild = null;
+        }
+        return url;
+    }
+
+    /// <summary>Reprend une session interrompue : avec verrou si le planificateur peut verrouiller maintenant, sinon
+    /// (interrupteur coupé ou pause) en session libre — reprendre un ancien verrou ne doit jamais contredire le réglage.</summary>
+    private Task BeginOrFreeAsync(PlanSession session, string? exerciseUrl)
+    {
+        if (_schedulerOptions.CanLock(DateTimeOffset.Now)) return BeginSessionAsync(session, exerciseUrl);
+        _state.MarkHandled(session.Id, DateTimeOffset.Now);
+        _state.ClearResumable();
+        return RunFreeWindowAsync(BuildReason.FreeNormal, exerciseUrl);
+    }
+
+    /// <param name="onStarted">Session lancée à la demande (voir <see cref="HandleRemoteStartAsync"/>) : appelé
+    /// JUSTE AVANT le verrou, avec sa fenêtre de temps — l'appelant annonce alors lui-même le démarrage (notification,
+    /// accusé de réception au serveur, sans jamais attendre : le verrou ne patiente pas sur le réseau). Sans lui,
+    /// la notification habituelle « Le PC est verrouillé jusqu'à… » est affichée.</param>
+    /// <param name="onFailed">Échec du démarrage. Fourni : aucun nouvel essai automatique (rien ne relancerait une
+    /// session absente du planning), l'appelant prévient le serveur et l'élève. Le PC n'est de toute façon jamais
+    /// laissé verrouillé (garde-fous de <see cref="LockController"/>).</param>
+    /// <param name="subject">Matière demandée, ajoutée aux prompts de construction de CE verrou.</param>
+    private async Task BeginSessionAsync(PlanSession session, string? resumeExerciseUrl = null,
+        Action<LockSession>? onStarted = null, Action<Exception>? onFailed = null, string? subject = null)
     {
         _starting = true;
+        var lockRan = false; // le verrou a-t-il DÉJÀ tourné jusqu'au bout ? Une exception après ne veut pas dire « démarrage impossible »
         try
         {
             // Priorité : reprise explicite (paramètre) > personnalisation (notif de pré-construction cliquée,
@@ -306,6 +568,9 @@ internal sealed class SessionRunner
                 if (bg.IsCompletedSuccessfully && bg.Result is { } readyUrl) resumeExerciseUrl = readyUrl;
                 else pendingBuild = () => bg;
             }
+            // Une pré-construction lancée pour UNE AUTRE session (préavis en cours pendant une session à la demande) ne doit pas
+            // continuer en cachette : son exercice pourrait être pris pour celui-ci (WaitForBuiltExerciseAsync prend le plus récent).
+            if (_pendingBuildSession is { } other && other.Id != session.Id) _pendingBuildCts?.Cancel();
             _pendingBuildSession = null;
             _pendingBuild = null;
 
@@ -313,9 +578,11 @@ internal sealed class SessionRunner
             var reserveUrl = reserve is not null && DateTimeOffset.Now - reserve.CachedAt < ReserveMaxAge ? reserve.ExerciseUrl : null;
 
             var lockSession = new LockSession(session, DateTimeOffset.Now, _lockMaxDuration);
-            _tray.Notify("Session de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
+            if (onStarted is not null) onStarted(lockSession);
+            else _tray.Notify("Session de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
-                resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl);
+                resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject);
+            lockRan = true;
 
             _state.MarkHandled(session.Id, DateTimeOffset.Now);
             _state.ClearResumable();
@@ -332,6 +599,11 @@ internal sealed class SessionRunner
             // était inaccessible : l'élève n'a alors rien à y retrouver.
             if (end == LockEnd.Completed) _ = OpenClaudeAfterSessionAsync(_lock.ClaudeConversationUrl);
             _ = RefreshPlanAsync();
+        }
+        catch (Exception ex) when (onFailed is not null && !lockRan)
+        {
+            Log.Error($"Session {session.Id} (à la demande) : démarrage impossible", ex);
+            onFailed(ex);
         }
         catch (Exception ex)
         {
@@ -493,7 +765,15 @@ internal sealed class SessionRunner
         if (_state.LoadFreeResumable() is { } resumable && DateTimeOffset.Now - resumable.SavedAt < TimeSpan.FromHours(2))
         {
             var choice = new ResumeChoiceWindow("Ta session de révision libre en cours", freshLabel: "Nouvelle session");
-            choice.ShowDialog();
+            _choosing++; // un démarrage se prépare : une demande à distance recevrait « busy »
+            try
+            {
+                choice.ShowDialog();
+            }
+            finally
+            {
+                _choosing--;
+            }
             if (choice.Choice == ResumeChoice.None) return;
             if (choice.Choice == ResumeChoice.Resume)
             {
@@ -505,11 +785,28 @@ internal sealed class SessionRunner
         await RunFreeWindowAsync(reason, resumeUrl: null);
     }
 
-    private async Task RunFreeWindowAsync(BuildReason reason, string? resumeUrl)
+    /// <param name="subject">Matière demandée (session lancée depuis /planning), ajoutée aux prompts de construction.</param>
+    /// <param name="minutes">Durée annoncée à Claude dans le prompt.</param>
+    /// <param name="onShown">Session lancée à la demande : appelé dès que la fenêtre est affichée et prête (le
+    /// serveur en est alors prévenu, voir <see cref="HandleRemoteStartAsync"/>) ; la fenêtre est aussi amenée au
+    /// premier plan — l'élève vient de cliquer sur un autre appareil, pas sur ce PC.</param>
+    /// <param name="onFailed">Échec de l'ouverture (WebView2…) : l'appelant prévient le serveur.</param>
+    private async Task RunFreeWindowAsync(BuildReason reason, string? resumeUrl, string? subject = null, int minutes = 30,
+        Action? onShown = null, Action<Exception>? onFailed = null)
     {
         var window = new LockWindow(locked: false, "Nemo — révision") { AllowClose = true };
         var cts = new CancellationTokenSource();
         var hasExercise = resumeUrl is not null;
+        // État « free » du sync : la fenêtre compte tant qu'elle est ouverte. Libérée une seule fois, à la fermeture OU
+        // à l'échec de l'ouverture (une fenêtre jamais affichée ne se fermerait jamais : le PC resterait « occupé »).
+        _freeWindows++;
+        var released = false;
+        void Release()
+        {
+            if (released) return;
+            released = true;
+            _freeWindows--;
+        }
         var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
 
         window.Closing += (_, e) =>
@@ -520,7 +817,11 @@ internal sealed class SessionRunner
                     "Fermer Nemo ?", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes)
                 e.Cancel = true;
         };
-        window.Closed += (_, _) => cts.Cancel();
+        window.Closed += (_, _) =>
+        {
+            cts.Cancel();
+            Release();
+        };
 
         async Task EnterBuildAsync(BuildReason r)
         {
@@ -530,8 +831,7 @@ internal sealed class SessionRunner
             window.ShowNotice("Ouverture de Claude pour préparer ta session…", "Relancer", false);
             window.Navigate("https://claude.ai/new");
 
-            const int minutes = 30;
-            var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes));
+            var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject);
             _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
@@ -576,7 +876,13 @@ internal sealed class SessionRunner
         try
         {
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
+            if (onShown is not null)
+            {
+                window.Activate();
+                NativeMethods.ForceForeground(window.Handle);
+            }
             await window.InitializeAsync(resumeUrl is not null ? new Uri(resumeUrl).Host : "claude.ai");
+            onShown?.Invoke();
             if (resumeUrl is not null)
             {
                 _state.SaveFreeResumable(new FreeResumable(reason, resumeUrl, DateTimeOffset.Now));
@@ -589,8 +895,10 @@ internal sealed class SessionRunner
         }
         catch (Exception ex)
         {
+            Release();
             Log.Error("Session libre impossible", ex);
             _tray.Notify("Nemo", "Impossible de préparer une session : " + ex.Message);
+            onFailed?.Invoke(ex);
         }
     }
 
@@ -692,7 +1000,7 @@ internal sealed class SessionRunner
 
     private string NextSessionText()
     {
-        var next = SessionScheduler.Next(_plan, DateTimeOffset.Now, _state.Handled);
+        var next = SessionScheduler.Next(_plan, DateTimeOffset.Now, _state.Handled, _schedulerOptions);
         return next is null
             ? "Aucune session prévue"
             : $"Prochaine session : {next.StartsAt.ToLocalTime():ddd dd/MM HH:mm} ({next.Minutes} min)";
@@ -701,6 +1009,8 @@ internal sealed class SessionRunner
     private string StatusText()
     {
         if (_lock.IsLocked) return "Verrouillé — session en cours";
+        // Suspendu / désactivé : c'est l'information utile — plus aucun verrou ne viendra, fiabilité du planning ou non.
+        if (SessionScheduler.DescribeLockStatus(_schedulerOptions, DateTimeOffset.Now) is { } lockNote) return lockNote;
         if (_plan is null) return _lastPlanError.Length > 0 ? "Hors ligne : " + _lastPlanError : "Planning en cours de chargement…";
         if (!_plan.Reliable) return "⚠ Planning non fiable : pas de verrou";
         return _lastPlanError.Length > 0 ? "Hors ligne (planning en cache)" : "Connecté";

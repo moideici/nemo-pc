@@ -65,39 +65,57 @@ internal static class ClaudeBuildPrompt
 
     private const string TrailingBlank = "\n\nPrécisions éventuelles : ";
 
-    public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt) => reason switch
+    /// <summary>
+    /// La consigne « une seule matière » d'une session demandée depuis /planning : contredit volontairement les
+    /// listes multi-matières des parties (FiveParts...), d'où le rappel explicite. Vide sans matière — le texte des
+    /// prompts existants ne change alors pas d'un caractère. Insérée juste après le premier paragraphe de chaque
+    /// prompt (le contexte), avant les consignes de construction.
+    /// </summary>
+    internal static string SubjectInstruction(string? subject) =>
+        string.IsNullOrWhiteSpace(subject)
+            ? ""
+            : $"\n\nTravaille uniquement sur la matière : {subject.Trim()}. Toutes les étapes de la session portent sur cette seule matière, " +
+              "aucune autre, même si la liste ci-dessous parle de plusieurs matières (s'il n'y a rien de nouveau aujourd'hui pour elle, " +
+              "prends ses derniers cours et mes lacunes récentes).";
+
+    /// <param name="subject">Matière demandée (« Commencer sur le PC » sur /planning) ; null = au choix de Claude.</param>
+    public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null)
     {
-        BuildReason.Scheduled =>
-            $"C'est l'heure de ma session de révision programmée (~{minutes} min, jusqu'à {endsAt.ToLocalTime():HH:mm}).\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
+        var only = SubjectInstruction(subject);
+        return reason switch
+        {
+            BuildReason.Scheduled =>
+                $"C'est l'heure de ma session de révision programmée (~{minutes} min, jusqu'à {endsAt.ToLocalTime():HH:mm}).{only}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
 
-        BuildReason.FreeNormal =>
-            $"Je veux faire une session de révision complète (~{minutes} min).\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
+            BuildReason.FreeNormal =>
+                $"Je veux faire une session de révision complète (~{minutes} min).{only}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
 
-        BuildReason.EarlyStopRestart =>
-            "J'ai arrêté la série en cours avant la fin. Prépare-moi quelque chose de plus facile/accessible pour la suite.\n\n" +
-            PublishSimple + "\n\n" + QualityNotes + "\n\nCe qui n'allait pas (si je veux préciser) : ",
+            BuildReason.EarlyStopRestart =>
+                "J'ai arrêté la série en cours avant la fin. Prépare-moi quelque chose de plus facile/accessible pour la suite." + only + "\n\n" +
+                PublishSimple + "\n\n" + QualityNotes + "\n\nCe qui n'allait pas (si je veux préciser) : ",
 
-        BuildReason.CompletionRestart =>
-            "J'ai terminé la session, je veux continuer. Cette fois va plus loin : plus approfondi, des exemples plus variés, " +
-            "et concentre-toi sur ce que j'ai raté ou eu du mal.\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
+            BuildReason.CompletionRestart =>
+                "J'ai terminé la session, je veux continuer. Cette fois va plus loin : plus approfondi, des exemples plus variés, " +
+                "et concentre-toi sur ce que j'ai raté ou eu du mal." + only + "\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
 
-        BuildReason.ReviewToday =>
-            "Je veux juste revoir ce qu'on a fait aujourd'hui. Une révision synthétique par matière vue aujourd'hui, " +
-            "focus sur les notions du jour, rien de plus.\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
+            BuildReason.ReviewToday =>
+                "Je veux juste revoir ce qu'on a fait aujourd'hui. Une révision synthétique par matière vue aujourd'hui, " +
+                "focus sur les notions du jour, rien de plus." + only + "\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
 
-        BuildReason.DeepDive =>
-            "Je veux approfondir.\n\n" +
-            "Pour chaque matière, dans cet ordre, une matière ENTIÈRE avant de passer à la suivante (jamais réveil M1 puis réveil M2...) :\n" +
-            "1. Réveil neurone (rapide)\n" +
-            "2. Une leçon sur ce que je ne maîtrise pas (lis mes cours, complète par une vraie recherche d'approfondissement — dans les leçons ou sur internet)\n" +
-            "3. Des flashcards\n" +
-            "4. Un QCM (blind ou pas, à toi de juger)\n\n" +
-            "Utilise le MCP nemo, puis publish_session en UN SEUL appel dès que c'est prêt (toutes les étapes dans une seule session, dans l'ordre).\n\n" +
-            QualityNotes + "\n\n" +
-            "Matière(s)/points si j'ai une préférence (sinon tu proposes toi-même à partir de mes lacunes récentes) : ",
+            BuildReason.DeepDive =>
+                "Je veux approfondir." + only + "\n\n" +
+                "Pour chaque matière, dans cet ordre, une matière ENTIÈRE avant de passer à la suivante (jamais réveil M1 puis réveil M2...) :\n" +
+                "1. Réveil neurone (rapide)\n" +
+                "2. Une leçon sur ce que je ne maîtrise pas (lis mes cours, complète par une vraie recherche d'approfondissement — dans les leçons ou sur internet)\n" +
+                "3. Des flashcards\n" +
+                "4. Un QCM (blind ou pas, à toi de juger)\n\n" +
+                "Utilise le MCP nemo, puis publish_session en UN SEUL appel dès que c'est prêt (toutes les étapes dans une seule session, dans l'ordre).\n\n" +
+                QualityNotes + "\n\n" +
+                "Matière(s)/points si j'ai une préférence (sinon tu proposes toi-même à partir de mes lacunes récentes) : ",
 
-        _ => throw new ArgumentOutOfRangeException(nameof(reason))
-    };
+            _ => throw new ArgumentOutOfRangeException(nameof(reason))
+        };
+    }
 
     /// <summary>
     /// Insère <paramref name="text"/> dans l'éditeur de message de la page (boucle courte : l'éditeur n'existe pas

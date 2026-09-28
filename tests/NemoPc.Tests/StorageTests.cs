@@ -32,6 +32,31 @@ public class StateStoreTests
     }
 
     [Fact]
+    public void La_pause_et_l_interrupteur_du_verrouillage_survivent_a_un_redemarrage()
+    {
+        using var dir = new TempDir();
+        var until = new DateTimeOffset(2026, 9, 29, 22, 0, 0, TimeSpan.Zero);
+        Assert.Null(new StateStore(dir.File("state.json")).LoadLockPrefs()); // rien de connu : les défauts du planificateur s'appliquent
+
+        new StateStore(dir.File("state.json")).SaveLockPrefs(new LockPrefs(false, until));
+        var loaded = new StateStore(dir.File("state.json")).LoadLockPrefs();
+        Assert.Equal(new LockPrefs(false, until), loaded);
+
+        new StateStore(dir.File("state.json")).SaveLockPrefs(new LockPrefs(true, null));
+        Assert.Equal(new LockPrefs(true, null), new StateStore(dir.File("state.json")).LoadLockPrefs());
+    }
+
+    [Fact]
+    public void Un_ancien_fichier_d_etat_sans_reglages_de_verrouillage_se_lit_toujours()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(dir.File("state.json"), """{"Handled":{"s1":"2026-09-28T15:25:00+00:00"},"Warned":{}}""");
+        var store = new StateStore(dir.File("state.json"));
+        Assert.Contains("s1", store.Handled);
+        Assert.Null(store.LoadLockPrefs());
+    }
+
+    [Fact]
     public void Un_fichier_abime_repart_de_zero_sans_planter()
     {
         using var dir = new TempDir();

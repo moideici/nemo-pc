@@ -8,8 +8,13 @@ public class SessionSchedulerTests
 {
     private static readonly IReadOnlySet<string> None = new HashSet<string>();
 
-    private static SchedulerAction Decide(Core.Models.Plan? plan, DateTimeOffset now, IReadOnlySet<string>? handled = null, IReadOnlySet<string>? warned = null, DateTimeOffset? obtainedAt = null) =>
-        SessionScheduler.Decide(plan, obtainedAt ?? now, now, handled ?? None, warned ?? None);
+    private static SchedulerAction Decide(Core.Models.Plan? plan, DateTimeOffset now, IReadOnlySet<string>? handled = null, IReadOnlySet<string>? warned = null, DateTimeOffset? obtainedAt = null, SchedulerOptions? options = null) =>
+        SessionScheduler.Decide(plan, obtainedAt ?? now, now, handled ?? None, warned ?? None, options);
+
+    private static readonly IReadOnlySet<string> S1Warned = new HashSet<string> { "s1" };
+
+    /// <summary>Midi LOCAL d'un jour donné : les textes du menu sont en heure locale, les tests ne doivent pas dépendre du fuseau de la machine.</summary>
+    private static DateTimeOffset LocalNoon(int day) => new(new DateTime(2026, 9, day, 12, 0, 0, DateTimeKind.Local));
 
     [Fact]
     public void Aucune_session_en_cours_ne_fait_rien()
@@ -171,5 +176,181 @@ public class SessionSchedulerTests
         var plan = PlanOf(true, past, done, upcoming);
         Assert.Equal("s2", SessionScheduler.Next(plan, Now, new HashSet<string> { "s1" })!.Id);
         Assert.Null(SessionScheduler.Next(null, Now, None));
+    }
+
+    // --- Pause du verrouillage et interrupteur (réglages de /planning, appliqués tout de suite par le sync) ---
+
+    [Fact]
+    public void Par_defaut_le_verrouillage_est_actif_et_sans_pause()
+    {
+        var options = new SchedulerOptions();
+        Assert.True(options.LockEnabled);
+        Assert.Null(options.PausedUntil);
+        Assert.False(options.IsPaused(Now));
+        Assert.True(options.CanLock(Now));
+    }
+
+    [Fact]
+    public void Des_reglages_explicitement_par_defaut_ne_changent_aucune_decision()
+    {
+        // Filet : ajouter la pause / l'interrupteur ne doit RIEN changer tant qu'on n'y touche pas.
+        var explicitDefaults = new SchedulerOptions { LockEnabled = true, PausedUntil = null };
+        var running = Session("s1", Now.AddMinutes(-1));
+        var upcoming = Session("s1", Now.AddMinutes(4));
+        var later = Session("s1", Now.AddHours(3));
+
+        foreach (var (plan, warned) in new[]
+                 {
+                     (PlanOf(true, running), S1Warned),   // Start
+                     (PlanOf(true, running), None),        // OfferStart
+                     (PlanOf(true, upcoming), None),       // Warn
+                     (PlanOf(true, later), None),          // rien
+                     (PlanOf(false, running), S1Warned)    // planning non fiable : rien
+                 })
+        {
+            Assert.Equal(Decide(plan, Now, warned: warned), Decide(plan, Now, warned: warned, options: explicitDefaults));
+        }
+        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, running), Now, warned: S1Warned, options: explicitDefaults).Kind);
+    }
+
+    [Fact]
+    public void Une_pause_en_cours_supprime_le_preavis()
+    {
+        var upcoming = Session("s1", Now.AddMinutes(4));
+        Assert.Equal(ActionKind.Warn, Decide(PlanOf(true, upcoming), Now).Kind); // témoin : sans pause, on prévient
+        var paused = new SchedulerOptions { PausedUntil = Now.AddHours(2) };
+        Assert.Equal(ActionKind.None, Decide(PlanOf(true, upcoming), Now, options: paused).Kind);
+    }
+
+    [Fact]
+    public void Une_pause_en_cours_supprime_le_verrou_et_meme_la_proposition()
+    {
+        var running = Session("s1", Now.AddMinutes(-1));
+        var paused = new SchedulerOptions { PausedUntil = Now.AddHours(2) };
+        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, running), Now, warned: S1Warned).Kind); // témoin
+        Assert.Equal(ActionKind.None, Decide(PlanOf(true, running), Now, warned: S1Warned, options: paused).Kind); // averti : pas de verrou
+        Assert.Equal(ActionKind.None, Decide(PlanOf(true, running), Now, options: paused).Kind); // jamais averti : pas de proposition non plus
+    }
+
+    [Fact]
+    public void La_pause_prend_fin_a_l_instant_exact_et_le_planificateur_reprend()
+    {
+        var running = Session("s1", Now.AddMinutes(-1));
+        var upcoming = Session("s1", Now.AddMinutes(4));
+
+        var justBefore = new SchedulerOptions { PausedUntil = Now.AddSeconds(1) };
+        Assert.Equal(ActionKind.None, Decide(PlanOf(true, running), Now, warned: S1Warned, options: justBefore).Kind);
+
+        var expiredNow = new SchedulerOptions { PausedUntil = Now };
+        Assert.False(expiredNow.IsPaused(Now));
+        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, running), Now, warned: S1Warned, options: expiredNow).Kind);
+
+        var expired = new SchedulerOptions { PausedUntil = Now.AddMinutes(-30) };
+        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, running), Now, warned: S1Warned, options: expired).Kind);
+        Assert.Equal(ActionKind.OfferStart, Decide(PlanOf(true, running), Now, options: expired).Kind);
+        Assert.Equal(ActionKind.Warn, Decide(PlanOf(true, upcoming), Now, options: expired).Kind);
+    }
+
+    [Fact]
+    public void Verrou_desactive_une_session_avertie_est_proposee_jamais_demarree()
+    {
+        var running = Session("s1", Now.AddMinutes(-1));
+        var off = new SchedulerOptions { LockEnabled = false };
+
+        var action = Decide(PlanOf(true, running), Now, warned: S1Warned, options: off);
+        Assert.Equal(ActionKind.OfferStart, action.Kind);
+        Assert.Equal("s1", action.Session!.Id);
+        Assert.Equal(ActionKind.OfferStart, Decide(PlanOf(true, running), Now, options: off).Kind); // jamais avertie : idem
+    }
+
+    [Fact]
+    public void Verrou_desactive_le_preavis_et_les_autres_garde_fous_restent_actifs()
+    {
+        var off = new SchedulerOptions { LockEnabled = false };
+
+        // préavis (et donc pré-construction côté SessionRunner) conservé
+        Assert.Equal(ActionKind.Warn, Decide(PlanOf(true, Session("s1", Now.AddMinutes(4))), Now, options: off).Kind);
+        // session déjà traitée / planning non fiable / créneau presque fini : toujours rien
+        var running = Session("s1", Now.AddMinutes(-1));
+        Assert.Equal(ActionKind.None, Decide(PlanOf(true, running), Now, handled: S1Warned, options: off).Kind);
+        Assert.Equal(ActionKind.None, Decide(PlanOf(false, running), Now, warned: S1Warned, options: off).Kind);
+        Assert.Equal(ActionKind.None, Decide(PlanOf(true, Session("s1", Now.AddMinutes(-37), minutes: 40)), Now, options: off).Kind);
+    }
+
+    [Fact]
+    public void Verrou_desactive_et_pause_ensemble_ne_font_rien()
+    {
+        var both = new SchedulerOptions { LockEnabled = false, PausedUntil = Now.AddHours(1) };
+        Assert.Equal(ActionKind.None, Decide(PlanOf(true, Session("s1", Now.AddMinutes(-1))), Now, warned: S1Warned, options: both).Kind);
+        Assert.Equal(ActionKind.None, Decide(PlanOf(true, Session("s1", Now.AddMinutes(4))), Now, options: both).Kind);
+    }
+
+    [Fact]
+    public void CanLock_est_faux_si_l_interrupteur_est_coupe_ou_pendant_une_pause()
+    {
+        Assert.False(new SchedulerOptions { LockEnabled = false }.CanLock(Now));
+        Assert.False(new SchedulerOptions { PausedUntil = Now.AddMinutes(1) }.CanLock(Now));
+        Assert.True(new SchedulerOptions { PausedUntil = Now.AddMinutes(-1) }.CanLock(Now));
+    }
+
+    [Fact]
+    public void Next_saute_les_sessions_que_la_pause_empeche_de_jamais_demarrer()
+    {
+        var soon = Session("s1", Now.AddMinutes(10));      // finit à +50 min
+        var later = Session("s2", Now.AddHours(3));
+        var plan = PlanOf(true, soon, later);
+        var paused = new SchedulerOptions { PausedUntil = Now.AddHours(1) };
+
+        Assert.Equal("s1", SessionScheduler.Next(plan, Now, None)!.Id);                // sans options : comme avant
+        Assert.Equal("s1", SessionScheduler.Next(plan, Now, None, new SchedulerOptions())!.Id);
+        Assert.Equal("s2", SessionScheduler.Next(plan, Now, None, paused)!.Id);         // s1 finit avant la reprise
+        Assert.Null(SessionScheduler.Next(PlanOf(true, soon), Now, None, paused));
+    }
+
+    [Fact]
+    public void Next_garde_un_creneau_a_cheval_sur_la_fin_de_la_pause_s_il_reste_assez_de_temps()
+    {
+        var running = Session("s1", Now.AddMinutes(-10));   // finit à +30 min ; démarrable jusqu'à +25 min (5 min de reste minimum)
+        var plan = PlanOf(true, running);
+
+        Assert.Equal("s1", SessionScheduler.Next(plan, Now, None, new SchedulerOptions { PausedUntil = Now.AddMinutes(20) })!.Id);
+        Assert.Null(SessionScheduler.Next(plan, Now, None, new SchedulerOptions { PausedUntil = Now.AddMinutes(28) }));
+    }
+
+    [Fact]
+    public void Next_ignore_une_pause_finie_et_l_interrupteur()
+    {
+        var plan = PlanOf(true, Session("s1", Now.AddMinutes(10)));
+        Assert.Equal("s1", SessionScheduler.Next(plan, Now, None, new SchedulerOptions { PausedUntil = Now.AddMinutes(-5) })!.Id);
+        Assert.Equal("s1", SessionScheduler.Next(plan, Now, None, new SchedulerOptions { LockEnabled = false })!.Id); // proposée, donc toujours « prochaine »
+    }
+
+    [Fact]
+    public void Le_menu_dit_pause_jusqu_a_l_heure_le_meme_jour_et_avec_la_date_un_autre_jour()
+    {
+        var now = LocalNoon(28);
+        Assert.Equal("Verrouillage suspendu jusqu'à 14:30",
+            SessionScheduler.DescribeLockStatus(new SchedulerOptions { PausedUntil = LocalNoon(28).AddMinutes(150) }, now));
+        Assert.Equal("Verrouillage suspendu jusqu'à 12:00 le 30/09",
+            SessionScheduler.DescribeLockStatus(new SchedulerOptions { PausedUntil = LocalNoon(30) }, now));
+    }
+
+    [Fact]
+    public void Le_menu_dit_desactive_et_ne_dit_rien_quand_tout_est_normal_ou_la_pause_finie()
+    {
+        var now = LocalNoon(28);
+        Assert.Equal("Verrouillage désactivé", SessionScheduler.DescribeLockStatus(new SchedulerOptions { LockEnabled = false }, now));
+        Assert.Null(SessionScheduler.DescribeLockStatus(new SchedulerOptions(), now));
+        Assert.Null(SessionScheduler.DescribeLockStatus(new SchedulerOptions { PausedUntil = LocalNoon(28).AddMinutes(-1) }, now));
+        Assert.Equal("Verrouillage désactivé", // pause finie + interrupteur coupé : c'est l'interrupteur qui parle
+            SessionScheduler.DescribeLockStatus(new SchedulerOptions { LockEnabled = false, PausedUntil = LocalNoon(28).AddMinutes(-1) }, now));
+    }
+
+    [Fact]
+    public void Le_menu_donne_la_priorite_a_la_pause_sur_l_interrupteur()
+    {
+        var now = LocalNoon(28);
+        var both = new SchedulerOptions { LockEnabled = false, PausedUntil = LocalNoon(28).AddMinutes(90) };
+        Assert.Equal("Verrouillage suspendu jusqu'à 13:30", SessionScheduler.DescribeLockStatus(both, now));
     }
 }

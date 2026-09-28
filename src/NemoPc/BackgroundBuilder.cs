@@ -18,7 +18,8 @@ internal sealed class BackgroundBuilder
         int minutes,
         DateTimeOffset endsAt,
         Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> waitForBuiltExerciseAsync,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? subject = null)
     {
         var window = new LockWindow(locked: false, "Nemo — préparation")
         {
@@ -34,7 +35,7 @@ internal sealed class BackgroundBuilder
             await window.InitializeAsync("claude.ai");
             window.Navigate("https://claude.ai/new");
             var since = DateTimeOffset.Now;
-            var prompt = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt);
+            var prompt = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject);
             _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
             return await waitForBuiltExerciseAsync(since, _ => { }, ct);
         }

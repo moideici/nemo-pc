@@ -61,6 +61,33 @@ public sealed class NemoApiClient
         return response.Exercises;
     }
 
+    /// <summary>
+    /// « Sync » toutes les 10 s : dit au serveur que ce PC est là (et dans quel état, voir
+    /// <c>PcState.ToWire()</c>), reçoit les réglages du verrouillage à jour (interrupteur, pause) et, s'il y en a
+    /// une, la demande « Commencer sur le PC » — remise une seule fois : le serveur la réclame à cet appel, les
+    /// suivants renvoient <c>Request == null</c>.
+    /// </summary>
+    public Task<PcSyncResponse> SyncAsync(string state, string version, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/pc/sync")
+        {
+            Content = JsonContent.Create(new { state, version })
+        };
+        return SendAsync<PcSyncResponse>(request, Plan.Json, ct);
+    }
+
+    /// <summary>Accuse réception d'une demande de démarrage : <c>started</c>, ou <c>refused</c> avec une raison
+    /// (<see cref="NemoPc.Core.Remote.RemoteAck"/>). Le serveur répond <c>{"ok":true}</c> ; un « non » est une erreur.</summary>
+    public async Task AckAsync(string id, string state, string? reason, string? detail, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/pc/ack")
+        {
+            Content = JsonContent.Create(new { id, state, reason, detail })
+        };
+        var response = await SendAsync<PcAckResponse>(request, Plan.Json, ct).ConfigureAwait(false);
+        if (!response.Ok) throw new NemoApiException(409, "Accusé de réception refusé par le serveur (demande inconnue ou déjà accusée).");
+    }
+
     private async Task<T> SendAsync<T>(HttpRequestMessage request, JsonSerializerOptions json, CancellationToken ct)
     {
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);

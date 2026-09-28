@@ -24,6 +24,11 @@ public sealed record SpareExercise(string ExerciseUrl, DateTimeOffset SavedAt);
 /// </summary>
 public sealed record ReserveExercise(string ExerciseUrl, DateTimeOffset CachedAt);
 
+/// <summary>Les derniers réglages du verrouillage reçus du serveur (interrupteur, pause de /planning), gardés d'un
+/// lancement à l'autre : sans ça, un PC redémarré hors ligne pendant une pause reprendrait le verrouillage normal
+/// jusqu'à la première synchronisation réussie.</summary>
+public sealed record LockPrefs(bool LockEnabled, DateTimeOffset? PausedUntil);
+
 /// <summary>2 bypass de 5 min par jour pour une urgence pendant un mode concentration (voir FocusRunner) —
 /// se rechargent chaque jour. <see cref="Date"/> (jour LOCAL, "yyyy-MM-dd") détecte le changement de jour.</summary>
 public sealed record FocusBypassState(string Date, int Used);
@@ -66,6 +71,9 @@ public sealed class StateStore
 
     public ReserveExercise? LoadReserveExercise() { lock (_gate) return _state.Reserve; }
     public void SaveReserveExercise(ReserveExercise reserve) => Mutate(s => s.Reserve = reserve, DateTimeOffset.Now);
+
+    public LockPrefs? LoadLockPrefs() { lock (_gate) return _state.LockPrefs; }
+    public void SaveLockPrefs(LockPrefs prefs) => Mutate(s => s.LockPrefs = prefs, DateTimeOffset.Now);
 
     private const int MaxFocusBypassPerDay = 2;
 
@@ -142,5 +150,6 @@ public sealed class StateStore
         public SpareExercise? Spare { get; set; }
         public ReserveExercise? Reserve { get; set; }
         public FocusBypassState? FocusBypass { get; set; }
+        public LockPrefs? LockPrefs { get; set; }
     }
 }

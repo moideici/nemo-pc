@@ -63,6 +63,34 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   (moins de 5 min) n'est pas rattrapé au réveil du PC.
 - Si la préparation d'une session échoue 3 fois, elle est abandonnée **sans verrou**.
 
+## Démarrage depuis le planning
+
+Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une session sur ce PC, tout de suite.
+
+- **Sync toutes les 10 s.** Le PC ne peut pas être joint directement : il interroge le serveur
+  (`POST /api/pc/sync`, avec son état — `idle`, `starting`, `locked` ou `free` — et sa version). C'est aussi le témoin
+  de présence (« PC connecté / vu il y a… » sur la page) et le canal des réglages du verrouillage.
+- **Une demande est réclamée une seule fois** : le serveur la remet au premier sync qui suit, les suivants renvoient
+  `request: null`. Le PC y répond toujours (`POST /api/pc/ack`) : `started`, ou `refused` avec `busy` (déjà verrouillé,
+  en démarrage ou dans une session libre) ou `error` (le démarrage a échoué, détail joint ; le PC n'est jamais laissé
+  verrouillé par une erreur).
+- **Avec ou sans verrou, au choix de la page.** Avec verrou : le même verrou et les mêmes garde-fous qu'un créneau, sur
+  la durée demandée (5 à 90 min, bornée aussi côté PC) ; l'accusé `started` part juste avant le verrou, sans attendre le
+  réseau. Sans verrou : la fenêtre ordinaire de « Réviser maintenant → Session complète », amenée au premier plan. La
+  matière demandée, s'il y en a une, est ajoutée au prompt de Claude (« Travaille uniquement sur la matière : … »). La
+  session n'apparaît pas dans le planning (identifiant `now-…`) ; comme les autres, elle est marquée traitée à sa fin.
+  Une demande explicite ignore la pause et l'interrupteur ci-dessous : c'est la page qui choisit.
+- **Suspendre / désactiver le verrouillage.** Le sync renvoie l'interrupteur et la pause (`lockEnabled`,
+  `pausedUntil`) : appliqués aussitôt, sans attendre les 5 min du rafraîchissement du planning, et retenus pour un
+  redémarrage hors ligne. *Suspendu* : ni préavis, ni pré-construction, ni verrou ; si la pause prend fin en plein
+  créneau, la session est seulement proposée (pas de verrou surprise, tant que l'app a tourné pendant la pause). *Désactivé* : préavis et pré-construction
+  restent, mais le PC ne se verrouille jamais tout seul — la session est proposée (notification cliquable) et lancée sans
+  verrou, y compris la reprise d'une session interrompue. Un verrou déjà en cours n'est pas levé. Le menu de la barre
+  des tâches dit « Verrouillage suspendu jusqu'à … » ou « Verrouillage désactivé ».
+- **Silencieux.** Une panne du sync n'affiche rien et ne change rien : une seule ligne de journal par panne (pas une
+  toutes les 10 s), jamais de notification. Le verrou et la logique hors ligne (grâces de 45 s et 3 min, planning en cache
+  24 h) n'en dépendent pas.
+
 ## Limites (à connaître)
 
 C'est un **verrou à friction**, pas une prison : il maintient la fenêtre au premier plan sur chaque écran, mais
@@ -97,7 +125,7 @@ Fichiers de l'app : `%LOCALAPPDATA%\NemoPc` (`config.json`, `state.json`, `plan-
 ## Développement
 
 ```powershell
-dotnet test                       # 54 tests du cœur (planificateur, machine d'état du verrou, client API, stockage)
+dotnet test                       # tests du cœur (planificateur, machine d'état du verrou, client API, démarrage à la demande, stockage)
 dotnet run --project src\NemoPc   # lance l'app (icône dans la barre des tâches)
 ```
 
@@ -115,6 +143,7 @@ passer par la fenêtre de paramètres.
 ## Structure
 
 - `src/NemoPc.Core` — logique pure, sans interface : `SessionScheduler` (quand prévenir / verrouiller),
-  `LockSession` (comment le verrou se termine), `NemoApiClient`, stockage (état, configuration chiffrée, cache du planning).
+  `LockSession` (comment le verrou se termine), `RemoteStartPolicy` (accepter ou refuser un démarrage depuis le planning),
+  `NemoApiClient`, stockage (état, configuration chiffrée, cache du planning).
 - `src/NemoPc` — WPF + WebView2 : fenêtres du verrou, icône de la barre des tâches, paramètres, orchestration.
 - `tests/NemoPc.Tests` — xUnit sur le cœur.

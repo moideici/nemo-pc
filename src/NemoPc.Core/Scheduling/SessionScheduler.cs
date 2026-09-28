@@ -1,3 +1,4 @@
+using System.Globalization;
 using NemoPc.Core.Models;
 using NemoPc.Core.Storage;
 
@@ -37,6 +38,26 @@ public sealed record SchedulerOptions
 
     /// <summary>Un planning plus vieux que ça (serveur injoignable depuis longtemps) n'autorise plus aucun verrou.</summary>
     public TimeSpan MaxPlanAge { get; init; } = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Interrupteur « Verrouiller le PC pendant les sessions » (/planning). Faux : le planificateur ne verrouille
+    /// JAMAIS tout seul — une session commencée est seulement proposée (<see cref="ActionKind.OfferStart"/>, l'app la
+    /// lance alors sans verrou) — mais le préavis et la pré-construction restent actifs.
+    /// </summary>
+    public bool LockEnabled { get; init; } = true;
+
+    /// <summary>
+    /// Verrouillage suspendu jusqu'à cet instant (« aujourd'hui », « jusqu'à une date » sur /planning) : tant qu'il est
+    /// dans le futur, le planificateur ne fait RIEN — ni préavis, ni pré-construction, ni verrou.
+    /// </summary>
+    public DateTimeOffset? PausedUntil { get; init; }
+
+    /// <summary>Le verrouillage est suspendu à l'instant <paramref name="now"/> (à la seconde exacte de la reprise, il ne l'est plus).</summary>
+    public bool IsPaused(DateTimeOffset now) => PausedUntil is { } until && now < until;
+
+    /// <summary>Le planificateur (ou une reprise) peut-il verrouiller le PC MAINTENANT ? Faux si l'interrupteur est
+    /// coupé ou si le verrouillage est suspendu. Une demande explicite « Commencer sur le PC » n'en dépend pas.</summary>
+    public bool CanLock(DateTimeOffset now) => LockEnabled && !IsPaused(now);
 }
 
 public static class SessionScheduler
@@ -57,19 +78,54 @@ public static class SessionScheduler
         options ??= new SchedulerOptions();
         if (plan is null || !plan.Reliable) return SchedulerAction.Nothing;
         if (now - planObtainedAt > options.MaxPlanAge) return SchedulerAction.Nothing;
+        if (options.IsPaused(now)) return SchedulerAction.Nothing;
 
         var pending = plan.AllSessions.Where(s => !handled.Contains(s.Id)).ToList();
 
         var active = pending.FirstOrDefault(s => s.StartsAt <= now && now < s.EndsAt - options.MinRemainingToStart);
-        if (active is not null) return new SchedulerAction(warned.Contains(active.Id) ? ActionKind.Start : ActionKind.OfferStart, active);
+        if (active is not null)
+        {
+            // Verrou désactivé : on ne démarre jamais tout seul, même une session déjà avertie — on la propose.
+            var start = warned.Contains(active.Id) && options.LockEnabled;
+            return new SchedulerAction(start ? ActionKind.Start : ActionKind.OfferStart, active);
+        }
 
         var upcoming = pending.FirstOrDefault(s => s.StartsAt > now && s.StartsAt - now <= options.WarnLead && !warned.Contains(s.Id));
         return upcoming is not null ? new SchedulerAction(ActionKind.Warn, upcoming) : SchedulerAction.Nothing;
     }
 
-    /// <summary>La prochaine session pas encore traitée (pour le menu de la barre des tâches).</summary>
-    public static PlanSession? Next(Plan? plan, DateTimeOffset now, IReadOnlySet<string> handled) =>
-        plan?.AllSessions.FirstOrDefault(s => !handled.Contains(s.Id) && s.EndsAt > now);
+    /// <summary>
+    /// La prochaine session pas encore traitée (pour le menu de la barre des tâches). Avec <paramref name="options"/>,
+    /// saute celles que la pause en cours empêche de jamais démarrer (finies, ou presque, avant la reprise — voir
+    /// <see cref="SchedulerOptions.MinRemainingToStart"/>) : le menu ne promet pas une session qui n'aura pas lieu.
+    /// Verrou désactivé : la session compte toujours, elle sera proposée.
+    /// </summary>
+    public static PlanSession? Next(Plan? plan, DateTimeOffset now, IReadOnlySet<string> handled, SchedulerOptions? options = null)
+    {
+        var pausedUntil = options is not null && options.IsPaused(now) ? options.PausedUntil : null;
+        var minRemaining = options?.MinRemainingToStart ?? TimeSpan.Zero;
+        return plan?.AllSessions.FirstOrDefault(s =>
+            !handled.Contains(s.Id) && s.EndsAt > now && (pausedUntil is null || s.EndsAt - minRemaining > pausedUntil));
+    }
+
+    /// <summary>
+    /// La ligne d'état du menu quand le verrouillage ne se fera pas de lui-même : suspendu (« jusqu'à HH:mm »,
+    /// « jusqu'à HH:mm le jj/MM » un autre jour) ou désactivé ; null sinon. La pause passe avant l'interrupteur (elle a
+    /// une fin, c'est ce que l'utilisateur veut savoir).
+    /// </summary>
+    public static string? DescribeLockStatus(SchedulerOptions options, DateTimeOffset now)
+    {
+        if (options.IsPaused(now))
+        {
+            var until = options.PausedUntil!.Value.ToLocalTime();
+            var invariant = CultureInfo.InvariantCulture;
+            var clock = until.ToString("HH:mm", invariant);
+            return until.Date == now.ToLocalTime().Date
+                ? $"Verrouillage suspendu jusqu'à {clock}"
+                : $"Verrouillage suspendu jusqu'à {clock} le {until.ToString("dd/MM", invariant)}";
+        }
+        return options.LockEnabled ? null : "Verrouillage désactivé";
+    }
 
     public enum ResumeDecision
     {

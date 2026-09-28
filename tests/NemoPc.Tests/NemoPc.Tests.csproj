@@ -22,4 +22,9 @@
     <ProjectReference Include="..\..\src\NemoPc.Core\NemoPc.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Texte des prompts Claude : logique pure (aucune dépendance WPF), compilée ici plutôt que d'ajouter tout le projet WPF aux tests. -->
+    <Compile Include="..\..\src\NemoPc\ClaudeBuildPrompt.cs" Link="Linked\ClaudeBuildPrompt.cs" />
+  </ItemGroup>
+
 </Project>

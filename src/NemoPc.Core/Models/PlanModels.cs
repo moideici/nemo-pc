@@ -93,6 +93,13 @@ public sealed record PlanClientSettings
     public int LockMaxDurationMinutes { get; init; }
     public int PlanTrustMaxAgeHours { get; init; }
     public int TimetableReliableMaxAgeHours { get; init; }
+
+    /// <summary>Interrupteur « Verrouiller le PC pendant les sessions » de /planning. Vrai si le serveur ne le dit
+    /// pas (ancien serveur) : sans information, on garde le comportement d'avant.</summary>
+    public bool LockEnabled { get; init; } = true;
+
+    /// <summary>Verrouillage suspendu jusqu'à cet instant (null = pas de pause). Voir <c>SchedulerOptions.PausedUntil</c>.</summary>
+    public DateTimeOffset? PausedUntil { get; init; }
 }
 
 /// <summary>Résultat de GET /api/plan/config — seul <see cref="Settings"/> intéresse nemo-pc (les plages
@@ -100,6 +107,36 @@ public sealed record PlanClientSettings
 public sealed record PlanConfig
 {
     public PlanClientSettings Settings { get; init; } = new();
+}
+
+/// <summary>Demande « Commencer sur le PC » posée depuis /planning, remise UNE SEULE FOIS par POST /api/pc/sync
+/// (le serveur la réclame atomiquement) — voir <c>RemoteStartPolicy</c>.</summary>
+public sealed record RemoteStartRequest
+{
+    public string Id { get; init; } = "";
+    /// <summary>Durée demandée (5 à 90 côté serveur ; <c>RemoteStartPolicy</c> la borne aussi, ceinture et bretelles).</summary>
+    public int Minutes { get; init; }
+    /// <summary>Matière demandée (null = au choix de Claude).</summary>
+    public string? Subject { get; init; }
+    /// <summary>Vrai = avec verrou plein écran, faux = session libre (fenêtre ordinaire).</summary>
+    public bool Lock { get; init; }
+    public DateTimeOffset RequestedAt { get; init; }
+}
+
+/// <summary>Résultat de POST /api/pc/sync : témoin de présence côté serveur, réglages du verrouillage à jour, et
+/// éventuellement une demande de démarrage.</summary>
+public sealed record PcSyncResponse
+{
+    public DateTimeOffset ServerTime { get; init; }
+    public bool LockEnabled { get; init; } = true;
+    public DateTimeOffset? PausedUntil { get; init; }
+    public RemoteStartRequest? Request { get; init; }
+}
+
+/// <summary>Résultat de POST /api/pc/ack.</summary>
+public sealed record PcAckResponse
+{
+    public bool Ok { get; init; }
 }
 
 /// <summary>Pourquoi on (re)construit une session avec Claude — détermine le texte du prompt pré-rempli
