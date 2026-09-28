@@ -327,6 +327,10 @@ internal sealed class SessionRunner
                     LockEnd.Failed => "La page de révision était inaccessible.",
                     _ => "Fin du créneau."
                 });
+            // Session menée jusqu'au bout : on ouvre Claude (comme l'app Android, qui y ramène après un résultat) — c'est
+            // là que Claude reçoit le résultat et débriefe. Jamais quand le créneau s'est simplement terminé ou que la page
+            // était inaccessible : l'élève n'a alors rien à y retrouver.
+            if (end == LockEnd.Completed) _ = OpenClaudeAfterSessionAsync(_lock.ClaudeConversationUrl);
             _ = RefreshPlanAsync();
         }
         catch (Exception ex)
@@ -643,6 +647,34 @@ internal sealed class SessionRunner
         catch (Exception ex)
         {
             Log.Error("Ouverture de la connexion Claude impossible", ex);
+        }
+    }
+
+    /// <summary>
+    /// Fin de session (l'élève est allé jusqu'au bout) : ouvre Claude. La conversation qui a construit la session si on la
+    /// connaît (Claude y reçoit le résultat et débriefe : erreurs, explications), sinon une nouvelle conversation. Fenêtre
+    /// ordinaire — même profil WebView2 que le verrou, donc déjà connectée à claude.ai (voir
+    /// <see cref="ConnectClaudeAsync"/>) — jamais de verrou.
+    /// </summary>
+    private async Task OpenClaudeAfterSessionAsync(string? conversationUrl)
+    {
+        try
+        {
+            var url = conversationUrl ?? "https://claude.ai/new";
+            var window = new LockWindow(locked: false, "Nemo — Claude") { RestrictNavigation = false, AllowClose = true };
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
+            window.Activate();
+            NativeMethods.ForceForeground(window.Handle);
+            await window.InitializeAsync("claude.ai");
+            window.Navigate(url);
+            Log.Info(conversationUrl is null
+                ? "Session terminée : Claude ouvert (nouvelle conversation)."
+                : "Session terminée : conversation Claude rouverte.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Ouverture de Claude après la session impossible", ex);
+            _tray.Notify("Nemo", "Impossible d'ouvrir Claude : " + ex.Message);
         }
     }
 

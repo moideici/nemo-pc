@@ -5,6 +5,14 @@ namespace NemoPc;
 /// window.NemoAndroid.onResultPosted() quand une session est TERMINÉE (voir nemoNotifyAndroid, shared.js).
 /// Ce script, injecté avant chaque page, le fournit et le relie à l'app via WebView2. Il observe aussi l'envoi du
 /// résultat pour savoir si l'élève a VRAIMENT fini (completed) ou arrêté en cours de route (« Terminer maintenant »).
+///
+/// Second canal, propre à l'app PC : window.NemoAndroid.onNemoEvent(json), que les pages n'appellent QUE si la méthode
+/// existe (l'app Android ne la connaît pas). Il remonte trois choses, toutes liées à la robustesse hors ligne :
+///   - localResult  : la session est finie LOCALEMENT (résultat enregistré dans la file d'envoi de la page), avant
+///                    même que le serveur l'ait reçu — sans ça, une coupure réseau au dernier écran garderait le PC
+///                    verrouillé jusqu'à l'heure de fin ;
+///   - offlineReady : le service worker a téléchargé TOUTES les étapes du parcours (une coupure ne peut plus le casser) ;
+///   - outbox       : nombre de résultats encore en attente d'envoi.
 /// </summary>
 internal static class WebShim
 {
@@ -28,7 +36,15 @@ internal static class WebShim
         }
         return promise;
       };
-      window.NemoAndroid = { onResultPosted: function () { post({ type: 'resultPosted', completed: lastCompleted }); } };
+      window.NemoAndroid = {
+        onResultPosted: function () { post({ type: 'resultPosted', completed: lastCompleted }); },
+        onNemoEvent: function (json) {
+          try {
+            var event = JSON.parse(json);
+            if (event && typeof event.type === 'string') post(event);
+          } catch (e) {}
+        }
+      };
     })();
     """;
 }

@@ -26,6 +26,18 @@ internal sealed class LockController
 
     public bool IsLocked { get; private set; }
 
+    /// <summary>L'adresse de la conversation Claude qui a construit la session du DERNIER verrou (null si la session
+    /// venait d'ailleurs : reprise, réserve hors ligne, pré-construction silencieuse). Sert à rouvrir cette
+    /// conversation à la fin de la session — c'est là que Claude reçoit le résultat et débriefe.</summary>
+    public string? ClaudeConversationUrl { get; private set; }
+
+    /// <summary>Attente avant de recharger une page injoignable (voir <see cref="LockSession.ShouldAbortOnUnreachable"/>).</summary>
+    private static readonly TimeSpan UnreachableRetryDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>Au bout de combien de temps sans confirmation du serveur on explique à l'élève que son résultat est
+    /// seulement enregistré (sinon le message clignoterait à chaque fin de session, réseau normal).</summary>
+    private static readonly TimeSpan LocalCompletionNoticeDelay = TimeSpan.FromSeconds(3);
+
     /// <param name="session">La session programmée (bornes du verrou).</param>
     /// <param name="waitForBuiltExerciseAsync">Attend qu'un exercice/parcours ait été publié depuis l'instant
     /// donné (poll du serveur nemo) ; renvoie son URL, ou null si annulé.</param>
@@ -55,6 +67,7 @@ internal sealed class LockController
     {
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
+        ClaudeConversationUrl = null;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
         var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host
@@ -67,10 +80,24 @@ internal sealed class LockController
         var exerciseShown = false;
         var triedReserve = false;
 
+        var unreachableNotice = false;
+        var localNoticeShown = false;
+
         void OnReady(string url)
         {
             exerciseShown = true;
+            session.OfflineReady = false; // un AUTRE exercice : sa page annoncera elle-même quand son parcours est en mémoire
             onExerciseReady(url);
+        }
+
+        /// <summary>Retient la conversation Claude qui vient de construire la session (la page est encore claude.ai,
+        /// juste avant de basculer sur l'exercice) : c'est celle qu'on rouvrira à la fin.</summary>
+        void RememberConversation()
+        {
+            if (Uri.TryCreate(main.CurrentUrl, UriKind.Absolute, out var current)
+                && string.Equals(current.Host, "claude.ai", StringComparison.OrdinalIgnoreCase)
+                && current.AbsolutePath.StartsWith("/chat/", StringComparison.Ordinal))
+                ClaudeConversationUrl = current.GetLeftPart(UriPartial.Path);
         }
 
         /// <summary>Bascule sur la réserve hors ligne si la construction échoue totalement — jamais si un exercice
@@ -163,6 +190,7 @@ internal sealed class LockController
             // utilisable (constate en pratique : capture d'ecran montrant l'exercice charge sous le bandeau).
             progress.Dispose();
             main.ShowNotice("", null, false);
+            RememberConversation();
             OnReady(url);
             main.SetAllowedHost(new Uri(url).Host);
             await NavigateAndWaitLoadedAsync(url);
@@ -222,7 +250,17 @@ internal sealed class LockController
         {
             var now = DateTimeOffset.Now;
             main.SetCountdown(session.Remaining(now), session.EndsAt);
-            if (session.Tick(now) != LockEnd.None) End();
+            if (session.Tick(now) != LockEnd.None)
+            {
+                End();
+                return;
+            }
+            // Session finie côté élève mais réseau coupé/lent : on lui explique pourquoi le PC ne se libère pas tout de suite.
+            if (!localNoticeShown && session.LocalCompletionAt is { } at && now - at >= LocalCompletionNoticeDelay)
+            {
+                localNoticeShown = true;
+                main.ShowNotice("Session terminée — connexion perdue : ton résultat est enregistré et partira dès qu'elle revient. Le PC se libère dans quelques secondes.", null, false);
+            }
         };
         // Maintien au premier plan : friction (voir README) — l'utilisateur peut encore utiliser Ctrl+Alt+Suppr.
         focus.Tick += (_, _) =>
@@ -251,9 +289,45 @@ internal sealed class LockController
         };
         main.RestartRequested += () => onRestart();
         main.FinishRequested += End;
+        main.OfflineReadyChanged += ready => session.OfflineReady = ready;
+        main.LocalResult += completed => session.OnLocalResult(completed, DateTimeOffset.Now);
+        main.PendingResultsChanged += pending =>
+        {
+            if (pending > 0) Log.Info($"{pending} résultat(s) de la page en attente d'envoi.");
+        };
+        main.PageLoaded += () =>
+        {
+            session.OnPageReachable();
+            if (unreachableNotice)
+            {
+                unreachableNotice = false;
+                main.ShowNotice("", null, false);
+            }
+        };
         main.LoadFailed += () =>
         {
             if (TryFallbackToReserve()) return;
+            // Un exercice est DÉJÀ affiché : une coupure en pleine session ne libère plus le PC ni ne fait perdre la
+            // session (comme elle le faisait le 28/09 : « Page inaccessible : le PC est libéré » 8 s après la coupure). Le
+            // parcours est en général déjà en mémoire (voir LockSession.OfflineReady) ; sinon, un délai de grâce avant de
+            // renoncer. Avant qu'un exercice ait été affiché (construction Claude, réserve), on libère comme avant :
+            // il n'y a alors aucune session à protéger.
+            if (exerciseShown && !session.ShouldAbortOnUnreachable(DateTimeOffset.Now))
+            {
+                Log.Warn(session.OfflineReady
+                    ? "Connexion perdue (parcours déjà en mémoire) : nouvel essai, le PC reste verrouillé."
+                    : "Connexion perdue : nouvel essai avant de libérer le PC.");
+                unreachableNotice = true;
+                main.ShowNotice("Connexion perdue — nouvelle tentative…", null, false);
+                var retry = new DispatcherTimer { Interval = UnreachableRetryDelay };
+                retry.Tick += (_, _) =>
+                {
+                    retry.Stop();
+                    if (!done.Task.IsCompleted) main.Retry();
+                };
+                retry.Start();
+                return;
+            }
             Log.Warn("Page inaccessible : le PC est libéré.");
             session.Abort();
             End();

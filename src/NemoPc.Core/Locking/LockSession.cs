@@ -26,6 +26,20 @@ public sealed class LockSession
         EndsAt = Min(session.EndsAt, startedAt + (maxDuration ?? MaxDuration));
     }
 
+    /// <summary>Combien de temps la fin d'une session enregistrée SEULEMENT en local (résultat en file d'envoi dans la
+    /// page, pas encore reçu par le serveur) attend sa confirmation avant que le PC soit libéré quand même. Assez pour
+    /// un réseau lent ou qui revient à l'instant ; jamais plus : l'élève a fini, on ne le garde pas enfermé pour ça.
+    /// Le résultat, lui, reste dans la file de la page et part à sa prochaine ouverture.</summary>
+    public static readonly TimeSpan LocalCompletionGrace = TimeSpan.FromSeconds(45);
+
+    /// <summary>Combien de temps une page injoignable est retentée avant de libérer le PC, quand le parcours N'a PAS pu
+    /// être pré-chargé (voir <see cref="OfflineReady"/>). Sans pré-chargement, une coupure en pleine session la rend
+    /// vraiment irrécupérable : on laisse une vraie chance au réseau de revenir avant de renoncer.</summary>
+    public static readonly TimeSpan UnreachableGrace = TimeSpan.FromMinutes(3);
+
+    private DateTimeOffset? _localCompletionAt;
+    private DateTimeOffset? _unreachableSince;
+
     public PlanSession Session { get; }
     public DateTimeOffset StartedAt { get; }
     public DateTimeOffset EndsAt { get; }
@@ -34,14 +48,56 @@ public sealed class LockSession
     /// <summary>Nombre de fois où l'élève a arrêté une série AVANT la fin (le PC reste verrouillé).</summary>
     public int EarlyStops { get; private set; }
 
+    /// <summary>Vrai quand la page a confirmé que TOUT le parcours affiché est en mémoire (service worker) : une
+    /// coupure réseau ne peut alors plus le casser, et ne libère donc jamais le PC (voir
+    /// <see cref="ShouldAbortOnUnreachable"/>). À remettre à faux quand un AUTRE exercice est affiché.</summary>
+    public bool OfflineReady { get; set; }
+
+    /// <summary>Heure à laquelle la page a annoncé la fin de session en local, si la confirmation du serveur est attendue.</summary>
+    public DateTimeOffset? LocalCompletionAt => Ended == LockEnd.None ? _localCompletionAt : null;
+
+    /// <summary>La session est finie côté élève mais le serveur ne l'a pas encore confirmé (réseau coupé ou lent).</summary>
+    public bool AwaitingConfirmation => LocalCompletionAt is not null;
+
     public TimeSpan Remaining(DateTimeOffset now) => now >= EndsAt ? TimeSpan.Zero : EndsAt - now;
 
-    /// <summary>À appeler régulièrement : l'heure de fin déverrouille toujours.</summary>
+    /// <summary>À appeler régulièrement : l'heure de fin déverrouille toujours — et une fin de session enregistrée en
+    /// local libère le PC dès la fin du délai de grâce (<see cref="LocalCompletionGrace"/>) si le serveur ne l'a pas
+    /// confirmée entre-temps.</summary>
     public LockEnd Tick(DateTimeOffset now)
     {
         if (Ended == LockEnd.None && now >= EndsAt) Ended = LockEnd.SlotEnded;
+        else if (Ended == LockEnd.None && _localCompletionAt is { } at && now - at >= LocalCompletionGrace) Ended = LockEnd.Completed;
         return Ended;
     }
+
+    /// <summary>
+    /// La page annonce la fin de la session LOCALEMENT — son résultat est enregistré dans sa file d'envoi, mais peut-être
+    /// pas encore reçu par le serveur (réseau coupé au dernier écran). Même règle que <see cref="OnResultPosted"/> :
+    /// <paramref name="completed"/> == false (arrêt volontaire) ne change RIEN — on reste verrouillé ; sinon on attend
+    /// la confirmation du serveur au plus <see cref="LocalCompletionGrace"/>, puis on libère (voir <see cref="Tick"/>).
+    /// </summary>
+    public void OnLocalResult(bool? completed, DateTimeOffset now)
+    {
+        if (Ended != LockEnd.None || completed == false) return;
+        _localCompletionAt ??= now;
+    }
+
+    /// <summary>
+    /// La page d'exercice est injoignable après les essais de la fenêtre. Vrai = libérer le PC (<see cref="Abort"/>) ;
+    /// faux = continuer d'essayer (l'heure de fin libère de toute façon). Jamais de libération tant que le parcours est
+    /// entièrement en mémoire (<see cref="OfflineReady"/>) : la coupure ne doit jamais coûter la session ; sinon, un délai
+    /// de grâce (<see cref="UnreachableGrace"/>) avant de renoncer comme avant.
+    /// </summary>
+    public bool ShouldAbortOnUnreachable(DateTimeOffset now)
+    {
+        _unreachableSince ??= now;
+        if (OfflineReady) return false;
+        return now - _unreachableSince.Value >= UnreachableGrace;
+    }
+
+    /// <summary>La page s'est de nouveau chargée : le compte à rebours de la grâce repart de zéro à la prochaine coupure.</summary>
+    public void OnPageReachable() => _unreachableSince = null;
 
     /// <summary>
     /// Un résultat vient d'être posté par la page. <paramref name="completed"/> : false = arrêt volontaire avant la fin

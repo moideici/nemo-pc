@@ -127,6 +127,23 @@ internal sealed class LockWindow : Window
     public event Action? LoadFailed;
     /// <summary>Une navigation vient de charger avec succès (après les éventuels essais internes).</summary>
     public event Action? PageLoaded;
+    /// <summary>La page annonce la fin de la session EN LOCAL (résultat enregistré dans sa file d'envoi, peut-être pas
+    /// encore reçu par le serveur). Paramètre : false = arrêt volontaire, sinon fini (voir WebShim, LockSession).</summary>
+    public event Action<bool?>? LocalResult;
+    /// <summary>Le service worker a (ou n'a PAS pu) pré-charger tout le parcours affiché pour l'usage hors ligne.</summary>
+    public event Action<bool>? OfflineReadyChanged;
+    /// <summary>Nombre de résultats que la page n'a pas encore pu envoyer au serveur.</summary>
+    public event Action<int>? PendingResultsChanged;
+
+    /// <summary>L'adresse actuellement affichée (null avant l'initialisation) — sert à retenir la conversation Claude.</summary>
+    public string? CurrentUrl => _web.CoreWebView2?.Source;
+
+    /// <summary>Recharge la page après une coupure : repart de zéro sur le compteur d'essais internes.</summary>
+    public void Retry()
+    {
+        _loadFailures = 0;
+        _web.Reload();
+    }
 
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
@@ -214,12 +231,31 @@ internal sealed class LockWindow : Window
         {
             using var doc = System.Text.Json.JsonDocument.Parse(e.TryGetWebMessageAsString());
             var root = doc.RootElement;
-            if (!root.TryGetProperty("type", out var type) || type.GetString() != "resultPosted") return;
+            if (!root.TryGetProperty("type", out var type)) return;
             bool? completed = root.TryGetProperty("completed", out var c) && c.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False
                 ? c.GetBoolean()
                 : null;
-            Log.Info($"Résultat posté par la page (completed={(completed?.ToString() ?? "null")}).");
-            ResultPosted?.Invoke(completed);
+            switch (type.GetString())
+            {
+                case "resultPosted":
+                    Log.Info($"Résultat posté par la page (completed={(completed?.ToString() ?? "null")}).");
+                    ResultPosted?.Invoke(completed);
+                    break;
+                case "localResult":
+                    Log.Info($"Fin de session enregistrée localement par la page (completed={(completed?.ToString() ?? "null")}) — confirmation du serveur attendue.");
+                    LocalResult?.Invoke(completed);
+                    break;
+                case "offlineReady":
+                    var ready = root.TryGetProperty("ready", out var r) && r.ValueKind == System.Text.Json.JsonValueKind.True;
+                    Log.Info(ready
+                        ? "Parcours pré-chargé pour le hors ligne."
+                        : "Pré-chargement du parcours INCOMPLET : une coupure réseau pourrait l'interrompre.");
+                    OfflineReadyChanged?.Invoke(ready);
+                    break;
+                case "outbox":
+                    if (root.TryGetProperty("pending", out var p) && p.TryGetInt32(out var pending)) PendingResultsChanged?.Invoke(pending);
+                    break;
+            }
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)
         {
@@ -236,7 +272,9 @@ internal sealed class LockWindow : Window
             return;
         }
         _loadFailures++;
-        Log.Warn($"Chargement de la page échoué ({e.WebErrorStatus}), essai {_loadFailures}/3.");
+        // L'adresse dans le journal : sans elle, impossible de savoir QUELLE étape a échoué (les coupures du 28/09
+        // s'y lisaient « Chargement de la page échoué » sans autre indice).
+        Log.Warn($"Chargement de la page échoué ({e.WebErrorStatus}) sur {_web.CoreWebView2?.Source}, essai {_loadFailures}/3.");
         if (_loadFailures >= 3)
         {
             LoadFailed?.Invoke();

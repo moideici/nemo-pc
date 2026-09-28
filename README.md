@@ -46,6 +46,19 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
 - **Plafond dur** : le verrou ne dépasse jamais l'heure de fin du créneau, ni 95 min quoi que dise le serveur.
 - **Jamais de verrou sans page à afficher** : si la page de révision reste inaccessible (serveur en panne, hors ligne,
   WebView2 qui ne démarre pas en 20 s), le PC est libéré.
+- **Une coupure en pleine session ne la fait plus perdre** : la page pré-charge *toutes* les étapes du parcours
+  (service worker de nemo-https) et l'annonce à l'app (`offlineReady`). Tant que c'est le cas, une page injoignable
+  ne libère JAMAIS le PC : on réessaie toutes les 5 s (« Connexion perdue — nouvelle tentative… ») jusqu'au retour du
+  réseau ou à l'heure de fin. Sans pré-chargement confirmé, 3 minutes de grâce avant de renoncer (avant : 8 secondes,
+  et la session était perdue — constaté le 28/09).
+- **Fin de session hors ligne** : le résultat est enregistré dans la file d'envoi de la page et signalé à l'app tout de
+  suite (`localResult`) ; le PC se libère dès que le serveur confirme, ou au bout de 45 s au plus si le réseau ne
+  revient pas (le résultat part alors à la prochaine ouverture d'une page nemo). Un arrêt volontaire
+  (« Terminer maintenant ») ne libère jamais rien, hors ligne comme en ligne.
+- **À la fin d'une session menée jusqu'au bout, Claude s'ouvre** : la conversation qui a construit la session si elle est
+  connue (c'est là que Claude reçoit le résultat et débriefe), sinon une nouvelle conversation, dans une fenêtre
+  ordinaire (même profil WebView2 que le verrou, donc déjà connectée). Jamais quand le créneau se termine simplement
+  ou que la page était inaccessible.
 - Une session **déjà traitée** ne reverrouille pas (même après un redémarrage de l'app) ; un créneau presque fini
   (moins de 5 min) n'est pas rattrapé au réveil du PC.
 - Si la préparation d'une session échoue 3 fois, elle est abandonnée **sans verrou**.
