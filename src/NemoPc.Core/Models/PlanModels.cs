@@ -15,11 +15,19 @@ public sealed record PlanSession
     public DateTimeOffset EndsAt { get; init; }
 }
 
+/// <summary>La fenêtre où des sessions peuvent avoir lieu ce jour-là (après le dernier cours + le trajet), "HH:mm" heure de Paris.</summary>
+public sealed record PlanWindow
+{
+    public string Start { get; init; } = "";
+    public string End { get; init; } = "";
+}
+
 public sealed record PlanDay
 {
     public string Date { get; init; } = "";
     public int Weekday { get; init; }
     public bool SchoolDay { get; init; }
+    public PlanWindow? Window { get; init; }
     public List<PlanSession> Sessions { get; init; } = new();
 }
 
@@ -53,6 +61,30 @@ public sealed record Plan
 
     public static Plan Parse(string json) =>
         JsonSerializer.Deserialize<Plan>(json, Json) ?? throw new JsonException("Planning vide.");
+}
+
+/// <summary>Une liste algorithmique qui a des notions à revoir aujourd'hui (GET /api/review/today).</summary>
+public sealed record ReviewList
+{
+    public string Id { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string Subject { get; init; } = "";
+    public int Due { get; init; }
+}
+
+/// <summary>Ce qui est à revoir aujourd'hui (révision espacée, voir algoReview.js côté nemo-https).</summary>
+public sealed record ReviewSummary
+{
+    public string Date { get; init; } = "";
+    public int Due { get; init; }
+    public List<ReviewList> Lists { get; init; } = new();
+}
+
+/// <summary>Résultat de POST /api/review/start : la série de révision prête.</summary>
+public sealed record StartedReview
+{
+    public string ExerciseUrl { get; init; } = "";
+    public int Questions { get; init; }
 }
 
 /// <summary>Résultat de POST /api/plan/start : de quoi afficher la session.</summary>

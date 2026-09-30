@@ -29,6 +29,20 @@ public sealed class NemoApiClient
     public Task<Plan> GetPlanAsync(int days, CancellationToken ct = default) =>
         SendAsync<Plan>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/plan?days={days}"), Plan.Json, ct);
 
+    /// <summary>Les notions à revoir aujourd'hui (révision espacée des listes algorithmiques).</summary>
+    public Task<ReviewSummary> GetReviewTodayAsync(CancellationToken ct = default) =>
+        SendAsync<ReviewSummary>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/review/today"), Plan.Json, ct);
+
+    /// <summary>Prépare la série de révision d'une liste (les notions dues, 20 au plus) et renvoie son adresse.</summary>
+    public Task<StartedReview> StartReviewAsync(string? listId = null, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/review/start")
+        {
+            Content = JsonContent.Create(new { listId })
+        };
+        return SendAsync<StartedReview>(request, Plan.Json, ct);
+    }
+
     /// <summary>Les plafonds internes corrigeables sur /planning (préavis, plafond de verrou, âges de confiance…).</summary>
     public Task<PlanConfig> GetPlanConfigAsync(CancellationToken ct = default) =>
         SendAsync<PlanConfig>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/plan/config"), Plan.Json, ct);

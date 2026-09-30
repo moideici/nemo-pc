@@ -72,6 +72,10 @@ public sealed class StateStore
     public ReserveExercise? LoadReserveExercise() { lock (_gate) return _state.Reserve; }
     public void SaveReserveExercise(ReserveExercise reserve) => Mutate(s => s.Reserve = reserve, DateTimeOffset.Now);
 
+    /// <summary>Le jour ("yyyy-MM-dd", local) où la révision du jour a déjà été proposée : une seule notification par jour.</summary>
+    public string? LastReviewNotified { get { lock (_gate) return _state.LastReviewNotified; } }
+    public void SaveLastReviewNotified(string day) => Mutate(s => s.LastReviewNotified = day, DateTimeOffset.Now);
+
     public LockPrefs? LoadLockPrefs() { lock (_gate) return _state.LockPrefs; }
     public void SaveLockPrefs(LockPrefs prefs) => Mutate(s => s.LockPrefs = prefs, DateTimeOffset.Now);
 
@@ -169,5 +173,6 @@ public sealed class StateStore
         public FocusBypassState? FocusBypass { get; set; }
         public LockPrefs? LockPrefs { get; set; }
         public string? DeviceId { get; set; }
+        public string? LastReviewNotified { get; set; }
     }
 }

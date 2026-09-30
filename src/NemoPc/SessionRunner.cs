@@ -207,6 +207,53 @@ internal sealed class SessionRunner
         }
         await RefreshReserveExerciseAsync();
         await RefreshPlanConfigAsync();
+        await CheckDailyReviewAsync();
+    }
+
+    /// <summary>
+    /// Révision espacée : une fois par jour, quand l'élève est libre (après ses cours, voir
+    /// <see cref="ReviewNotificationPolicy"/>), une notification dit combien de notions sont à revoir ; cliquée, elle
+    /// prépare la série et l'ouvre dans une fenêtre ordinaire (jamais de verrou : c'est une proposition). Jamais
+    /// bloquant : une panne du serveur n'affiche rien.
+    /// </summary>
+    private async Task CheckDailyReviewAsync()
+    {
+        try
+        {
+            var now = DateTimeOffset.Now;
+            if (_lock.IsLocked) return;
+            var summary = await _api.GetReviewTodayAsync();
+            if (!ReviewNotificationPolicy.ShouldNotify(summary, _plan, now, _state.LastReviewNotified, busy: _lock.IsLocked)) return;
+            _state.SaveLastReviewNotified(now.ToString("yyyy-MM-dd"));
+            var top = summary.Lists[0];
+            var questions = Math.Min(summary.Due, 20);
+            _tray.NotifyActionable(
+                $"{summary.Due} notion{(summary.Due > 1 ? "s" : "")} à revoir aujourd'hui",
+                $"{top.Title}{(summary.Lists.Count > 1 ? $" et {summary.Lists.Count - 1} autre(s) liste(s)" : "")} — environ {Math.Max(3, questions / 2)} min. Clique pour réviser.",
+                () => _ = StartReviewAsync(top.Id));
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Révision du jour non lue : " + ex.Message);
+        }
+    }
+
+    /// <summary>Prépare la série de révision d'une liste et l'ouvre dans une fenêtre ordinaire (sans verrou).</summary>
+    private async Task StartReviewAsync(string listId)
+    {
+        try
+        {
+            var review = await _api.StartReviewAsync(listId);
+            var window = new LockWindow(locked: false, "Nemo — révision du jour") { AllowClose = true };
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
+            await window.InitializeAsync(new Uri(review.ExerciseUrl).Host);
+            window.Navigate(review.ExerciseUrl);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Révision du jour impossible", ex);
+            _tray.Notify("Nemo", "Impossible de préparer la révision : " + ex.Message);
+        }
     }
 
     /// <summary>
