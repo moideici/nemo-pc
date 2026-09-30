@@ -69,6 +69,11 @@ internal sealed class SessionRunner
     private int _freeWindows;
     /// <summary>Fenêtres de choix « reprendre ? » ouvertes (un démarrage se prépare : état « starting »).</summary>
     private int _choosing;
+    /// <summary>Le <see cref="LockSession"/> du verrou COURANT, si c'en est un partageable avec d'autres PC (une
+    /// vraie <see cref="PlanSession"/> du planning — pas une session à la demande, voir BeginSessionAsync). Permet
+    /// à <see cref="PcSyncAsync"/> de le libérer depuis l'extérieur quand un AUTRE PC annonce la fin (voir
+    /// <see cref="LockSession.OnResultPosted"/>, idempotent : sans effet si déjà terminé localement).</summary>
+    private LockSession? _activeSharedLockSession;
     private Plan? _plan;
     private DateTimeOffset _planObtainedAt;
     private string _lastPlanError = "";
@@ -269,7 +274,7 @@ internal sealed class SessionRunner
         PcSyncResponse response;
         try
         {
-            response = await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion);
+            response = await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion, _state.DeviceId);
         }
         catch (Exception ex)
         {
@@ -294,6 +299,117 @@ internal sealed class SessionRunner
         _lockPrefsSyncedAt = DateTimeOffset.Now;
         // La demande est déjà réclamée côté serveur : elle est traitée (et acquittée) quoi qu'il arrive au-dessus.
         if (response.Request is { } request) _ = HandleRemoteStartAsync(request);
+
+        // Verrou PARTAGE entre plusieurs PC (voir ActiveLockInfo) : deux usages de ce même champ, indépendants de
+        // ce que CE sync a envoyé (un simple sync de présence peut très bien révéler un verrou démarré ailleurs).
+        if (response.ActiveLock is { } activeLock)
+        {
+            // 1) Un AUTRE PC vient d'annoncer la fin de la session que NOUS verrouillons localement : on se libère
+            // (idempotent — sans effet si déjà terminé ici, par ex. c'est NOUS qui venons de la terminer).
+            if (_activeSharedLockSession is { } current && activeLock.SessionId == current.Session.Id && activeLock.CompletedAt is not null)
+                current.OnResultPosted(true);
+
+            // 2) Cette session est active ailleurs mais PAS ENCORE ici (PC réveillé en plein créneau, horloge
+            // légèrement en retard...) : la rejoindre tout de suite plutôt que d'attendre que NOTRE PROPRE
+            // planificateur en décide indépendamment — plus robuste à un léger décalage d'horloge entre PC.
+            if (!_lock.IsLocked && !_starting && activeLock.CompletedAt is null
+                && _plan?.AllSessions.FirstOrDefault(s => s.Id == activeLock.SessionId) is { } matched
+                && !_state.Handled.Contains(activeLock.SessionId) && _schedulerOptions.CanLock(DateTimeOffset.Now))
+            {
+                _ = JoinOrLeadSharedSessionAsync(matched, activeLock);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Verrou PARTAGE entre plusieurs PC pour <paramref name="session"/> (planning commun) : annonce ce PC au
+    /// serveur (leader si personne d'autre ne verrouille déjà cette session, follower sinon), puis verrouille en
+    /// conséquence — <see cref="JoinOrLeadSharedSessionAsync"/> fait le reste. Une panne réseau à l'annonce ne
+    /// bloque jamais le démarrage : ce PC procède alors comme s'il était seul (comportement d'avant ce chantier).
+    /// </summary>
+    private async Task BeginSharedSessionAsync(PlanSession session)
+    {
+        ActiveLockInfo? activeLock = null;
+        try
+        {
+            var response = await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion, _state.DeviceId, announceSessionId: session.Id);
+            activeLock = response.ActiveLock;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Verrou partagé : annonce de la session {session.Id} impossible (on démarre quand même, en solo) : {ex.Message}");
+        }
+        await JoinOrLeadSharedSessionAsync(session, activeLock);
+    }
+
+    /// <summary>Leader (ou aucune info réseau) : verrouille et construit NORMALEMENT (voir BeginSessionAsync),
+    /// l'URL construite est publiée toute seule via <see cref="OnExerciseReady"/>. Follower : verrouille
+    /// directement sur l'URL déjà publiée si elle l'est, sinon attend qu'elle le soit (<see cref="WaitForRemoteLockUrlAsync"/>,
+    /// même mécanique qu'une pré-construction en arrière-plan — voir <c>BeginSessionAsync</c> paramètre `remoteWait`).</summary>
+    private Task JoinOrLeadSharedSessionAsync(PlanSession session, ActiveLockInfo? activeLock)
+    {
+        if (activeLock is { IsLeader: false })
+        {
+            if (activeLock.ExerciseUrl is { } url) return BeginSessionAsync(session, resumeExerciseUrl: url);
+            return BeginSessionAsync(session, remoteWait: () => WaitForRemoteLockUrlAsync(session.Id));
+        }
+        return BeginSessionAsync(session);
+    }
+
+    /// <summary>Plafond de l'attente d'un follower (voir <see cref="WaitForRemoteLockUrlAsync"/>) : nettement plus
+    /// que <c>LOCK_BUILD_TIMEOUT_MS</c> côté serveur (3 min) pour laisser le temps d'être promu leader et de
+    /// construire ENSUITE normalement si le précédent leader a disparu — jamais aussi long qu'un créneau entier.</summary>
+    private static readonly TimeSpan RemoteWaitTimeout = TimeSpan.FromMinutes(8);
+
+    /// <summary>Follower du verrou partagé : interroge le serveur toutes les 3 s jusqu'à ce que le leader publie
+    /// l'URL de l'exercice construit. Renvoie null (repli sur une construction normale, voir
+    /// <see cref="LockController.AwaitPendingBuildAsync"/>) si la session est marquée terminée avant d'avoir été
+    /// affichée ICI (très rare : l'élève a fini ailleurs entre-temps), si CE PC est promu leader (le précédent a
+    /// dépassé LOCK_BUILD_TIMEOUT_MS sans publier — voir pcLink.js announceLock), ou passé <see cref="RemoteWaitTimeout"/>
+    /// (filet de sécurité si le serveur ne répond jamais franchement). Ne lève jamais pour un réseau qui bégaie
+    /// (réessaie simplement) — jamais de CancellationToken ici, comme la pré-construction locale (voir
+    /// BackgroundBuildTimeout) : le tick du verrou (250 ms) constate de toute façon la fin du créneau tout seul.</summary>
+    private async Task<string?> WaitForRemoteLockUrlAsync(string sessionId)
+    {
+        var deadline = DateTimeOffset.Now + RemoteWaitTimeout;
+        while (DateTimeOffset.Now < deadline)
+        {
+            try
+            {
+                var response = await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion, _state.DeviceId, announceSessionId: sessionId);
+                if (response.ActiveLock is { } al && al.SessionId == sessionId)
+                {
+                    if (al.ExerciseUrl is { } url) return url;
+                    if (al.CompletedAt is not null || al.IsLeader) return null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Verrou partagé : attente de l'URL du leader pour {sessionId} — réseau indisponible, nouvel essai : {ex.Message}");
+            }
+            await Task.Delay(TimeSpan.FromSeconds(3));
+        }
+        Log.Warn($"Verrou partagé : {RemoteWaitTimeout.TotalMinutes:0} min sans URL du leader pour {sessionId} — repli sur une construction normale.");
+        return null;
+    }
+
+    /// <summary>Publie au serveur l'URL d'un exercice qui vient de devenir l'exercice affiché (voir
+    /// <see cref="OnExerciseReady"/>) : sans effet si aucun verrou partagé n'est actif pour cette session (jamais
+    /// bloquant, jamais bruyant — un follower republierait de toute façon la même URL sans dégât).</summary>
+    private async Task PublishSharedLockUrlAsync(string sessionId, string exerciseUrl)
+    {
+        try { await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion, _state.DeviceId, publishSessionId: sessionId, publishExerciseUrl: exerciseUrl); }
+        catch (Exception ex) { Log.Warn($"Verrou partagé : publication de l'URL pour {sessionId} impossible : {ex.Message}"); }
+    }
+
+    /// <summary>Annonce au serveur que la session est terminée (n'importe quel PC peut le faire) : les autres PC
+    /// encore verrouillés dessus se libèrent à leur prochain sync (10 s au pire). Best-effort : un échec réseau
+    /// laisse simplement les autres PC verrouillés jusqu'à la fin normale du créneau (garde-fou déjà existant,
+    /// aucune régression par rapport à avant ce chantier).</summary>
+    private async Task CompleteSharedLockAsync(string sessionId)
+    {
+        try { await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion, _state.DeviceId, completeSessionId: sessionId); }
+        catch (Exception ex) { Log.Warn($"Verrou partagé : annonce de fin pour {sessionId} impossible : {ex.Message}"); }
     }
 
     /// <summary>
@@ -463,7 +579,7 @@ internal sealed class SessionRunner
                 break;
             case ActionKind.Start:
                 if (_nextAttempt.TryGetValue(action.Session!.Id, out var retryAt) && now < retryAt) return;
-                await BeginSessionAsync(action.Session);
+                await BeginSharedSessionAsync(action.Session);
                 break;
             case ActionKind.OfferStart:
                 // Jamais averti (le PC dormait pendant le préavis) : pas de verrou surprise, juste une notification
@@ -548,18 +664,29 @@ internal sealed class SessionRunner
     /// session absente du planning), l'appelant prévient le serveur et l'élève. Le PC n'est de toute façon jamais
     /// laissé verrouillé (garde-fous de <see cref="LockController"/>).</param>
     /// <param name="subject">Matière demandée, ajoutée aux prompts de construction de CE verrou.</param>
+    /// <param name="remoteWait">Verrou PARTAGE entre plusieurs PC (voir BeginSharedSessionAsync) : ce PC est
+    /// "follower", un AUTRE PC construit l'exercice — attend son URL au lieu de construire ou reprendre quoi que ce
+    /// soit localement. Priorité MAXIMALE (avant même une personnalisation ou une pré-construction locale) : si un
+    /// autre PC a déjà pris la main, ce PC doit le suivre, pas partir sur sa propre construction en parallèle.</param>
     private async Task BeginSessionAsync(PlanSession session, string? resumeExerciseUrl = null,
-        Action<LockSession>? onStarted = null, Action<Exception>? onFailed = null, string? subject = null)
+        Action<LockSession>? onStarted = null, Action<Exception>? onFailed = null, string? subject = null,
+        Func<Task<string?>>? remoteWait = null)
     {
         _starting = true;
         var lockRan = false; // le verrou a-t-il DÉJÀ tourné jusqu'au bout ? Une exception après ne veut pas dire « démarrage impossible »
         try
         {
-            // Priorité : reprise explicite (paramètre) > personnalisation (notif de pré-construction cliquée,
-            // précisions ajoutées) > pré-construction silencieuse (prête ou encore en cours) > rien (construction
-            // normale, verrou direct sur claude.ai — créneau jamais annoncé à temps, voir OfferStart).
-            Func<Task<string?>>? pendingBuild = null;
-            if (resumeExerciseUrl is null && _customizedForSession.Remove(session.Id, out var customUrl))
+            // Priorité : verrou partagé (un AUTRE PC construit deja, voir remoteWait) > reprise explicite
+            // (paramètre) > personnalisation (notif de pré-construction cliquée, précisions ajoutées) >
+            // pré-construction silencieuse (prête ou encore en cours) > rien (construction normale, verrou direct
+            // sur claude.ai — créneau jamais annoncé à temps, voir OfferStart).
+            Func<Task<string?>>? pendingBuild = remoteWait;
+            if (pendingBuild is not null)
+            {
+                // Rien d'autre à faire : le follower attend, la pré-construction locale éventuelle (préavis passé
+                // AVANT de découvrir le verrou partagé) continue en tâche de fond mais n'est pas consommée ici.
+            }
+            else if (resumeExerciseUrl is null && _customizedForSession.Remove(session.Id, out var customUrl))
             {
                 resumeExerciseUrl = customUrl;
             }
@@ -578,6 +705,7 @@ internal sealed class SessionRunner
             var reserveUrl = reserve is not null && DateTimeOffset.Now - reserve.CachedAt < ReserveMaxAge ? reserve.ExerciseUrl : null;
 
             var lockSession = new LockSession(session, DateTimeOffset.Now, _lockMaxDuration);
+            _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
             if (onStarted is not null) onStarted(lockSession);
             else _tray.Notify("Session de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
@@ -597,7 +725,13 @@ internal sealed class SessionRunner
             // Session menée jusqu'au bout : on ouvre Claude (comme l'app Android, qui y ramène après un résultat) — c'est
             // là que Claude reçoit le résultat et débriefe. Jamais quand le créneau s'est simplement terminé ou que la page
             // était inaccessible : l'élève n'a alors rien à y retrouver.
-            if (end == LockEnd.Completed) _ = OpenClaudeAfterSessionAsync(_lock.ClaudeConversationUrl);
+            if (end == LockEnd.Completed)
+            {
+                _ = OpenClaudeAfterSessionAsync(_lock.ClaudeConversationUrl);
+                // Verrou partagé (voir pcLink.js) : les AUTRES PC encore verrouillés sur cette même session se
+                // libèrent à leur prochain sync — sans effet si aucun verrou partagé n'existait pour elle.
+                _ = CompleteSharedLockAsync(session.Id);
+            }
             _ = RefreshPlanAsync();
         }
         catch (Exception ex) when (onFailed is not null && !lockRan)
@@ -620,6 +754,7 @@ internal sealed class SessionRunner
         finally
         {
             _starting = false;
+            _activeSharedLockSession = null;
         }
     }
 
@@ -751,7 +886,14 @@ internal sealed class SessionRunner
 
     /// <summary>Mémorise le dernier exercice affiché (construit ou repris), pour pouvoir reprendre dessus après
     /// une mise en veille/fermeture.</summary>
-    private void OnExerciseReady(PlanSession session, string exerciseUrl) => _state.SaveResumable(new ResumableSession(session, exerciseUrl, DateTimeOffset.Now));
+    private void OnExerciseReady(PlanSession session, string exerciseUrl)
+    {
+        _state.SaveResumable(new ResumableSession(session, exerciseUrl, DateTimeOffset.Now));
+        // Verrou partagé (voir pcLink.js) : que CE PC en soit le leader (construction normale) ou qu'il vienne
+        // d'être promu (le précédent a disparu sans publier), les follower éventuels doivent connaître cette URL.
+        // Sans effet si aucun verrou partagé n'est actif pour cette session (session libre, reprise locale...).
+        _ = PublishSharedLockUrlAsync(session.Id, exerciseUrl);
+    }
 
     /// <summary>
     /// « Réviser maintenant » : Claude construit une session (comme pour un créneau programmé, voir
@@ -808,6 +950,10 @@ internal sealed class SessionRunner
             _freeWindows--;
         }
         var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
+        // La conversation Claude qui a construit la session (voir LockController.RememberConversation) : on y revient à la
+        // fin, comme le fait déjà le flux verrouillé — jusqu'ici seule la session libre ("Réviser maintenant") ne le faisait
+        // pas, l'élève restait sur la page d'exercice terminée sans repasser par Claude.
+        string? claudeConversationUrl = null;
 
         window.Closing += (_, e) =>
         {
@@ -857,6 +1003,12 @@ internal sealed class SessionRunner
             progress.Dispose();
             window.ShowNotice("", null, false);
             hasExercise = true;
+            // Juste avant de quitter claude.ai pour l'exercice : c'est le seul moment où la fenêtre montre encore
+            // l'URL de LA conversation qui vient de construire cette session (même logique que LockController).
+            if (Uri.TryCreate(window.CurrentUrl, UriKind.Absolute, out var current)
+                && string.Equals(current.Host, "claude.ai", StringComparison.OrdinalIgnoreCase)
+                && current.AbsolutePath.StartsWith("/chat/", StringComparison.Ordinal))
+                claudeConversationUrl = current.GetLeftPart(UriPartial.Path);
             _state.SaveFreeResumable(new FreeResumable(r, url, DateTimeOffset.Now));
             window.SetAllowedHost(new Uri(url).Host);
             window.Navigate(url);
@@ -871,7 +1023,9 @@ internal sealed class SessionRunner
                 "Réitérer", offerFinish: true);
         };
         window.RestartRequested += () => onRestart();
-        window.FinishRequested += () => { _state.ClearFreeResumable(); window.Close(); };
+        // Terminé (série finie ou arrêtée puis "Terminer") : on revient directement sur Claude, comme la session
+        // verrouillée — la même conversation si on la connaît (Claude reçoit le résultat et débriefe), sinon une nouvelle.
+        window.FinishRequested += () => { _state.ClearFreeResumable(); _ = OpenClaudeAfterSessionAsync(claudeConversationUrl); window.Close(); };
 
         try
         {

@@ -47,6 +47,29 @@ public class StateStoreTests
     }
 
     [Fact]
+    public void DeviceId_stable_genere_une_seule_fois_et_survit_a_un_redemarrage()
+    {
+        using var dir = new TempDir();
+        var first = new StateStore(dir.File("state.json"));
+        var id = first.DeviceId;
+        Assert.False(string.IsNullOrWhiteSpace(id));
+        Assert.Equal(id, first.DeviceId); // deux lectures de la meme instance : le meme id, jamais regenere
+
+        var second = new StateStore(dir.File("state.json"));
+        Assert.Equal(id, second.DeviceId); // un redemarrage garde le MEME PC identifiable (verrou partage, voir pcLink.js)
+    }
+
+    [Fact]
+    public void DeviceId_differe_d_un_dossier_d_etat_a_l_autre()
+    {
+        using var dirA = new TempDir();
+        using var dirB = new TempDir();
+        var idA = new StateStore(dirA.File("state.json")).DeviceId;
+        var idB = new StateStore(dirB.File("state.json")).DeviceId;
+        Assert.NotEqual(idA, idB);
+    }
+
+    [Fact]
     public void Un_ancien_fichier_d_etat_sans_reglages_de_verrouillage_se_lit_toujours()
     {
         using var dir = new TempDir();

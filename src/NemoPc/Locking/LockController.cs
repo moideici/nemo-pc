@@ -1,4 +1,5 @@
 using System.Windows.Threading;
+using Microsoft.Win32;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
 using Forms = System.Windows.Forms;
@@ -127,6 +128,7 @@ internal sealed class LockController
             buildPhaseCts.Cancel();
             tick.Stop();
             focus.Stop();
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             main.AllowClose = true;
             foreach (var c in covers) c.AllowClose = true;
             main.Close();
@@ -135,6 +137,31 @@ internal sealed class LockController
             Log.Info($"Verrou terminé : {session.Ended}.");
             done.TrySetResult(session.Ended);
         }
+
+        // Ecran branché/débranché EN PLEIN VERROU (portable posé sur un dock, projecteur relié...) : sans ça, les
+        // écrans de couverture étaient fixés une fois pour toutes au démarrage — un écran fraîchement branché
+        // restait utilisable pendant tout le reste de la session.
+        string mainScreenDeviceName = "";
+        void RefreshCovers()
+        {
+            if (done.Task.IsCompleted) return;
+            var wanted = Forms.Screen.AllScreens.Where(s => s.DeviceName != mainScreenDeviceName).ToList();
+            for (var i = covers.Count - 1; i >= 0; i--)
+            {
+                if (wanted.Any(s => s.DeviceName == covers[i].DeviceName)) continue;
+                covers[i].AllowClose = true;
+                covers[i].Close();
+                covers.RemoveAt(i);
+            }
+            foreach (var s in wanted.Where(s => !covers.Any(c => c.DeviceName == s.DeviceName)))
+            {
+                var cover = new CoverWindow(s);
+                covers.Add(cover);
+                cover.Show();
+                cover.ApplyBounds();
+            }
+        }
+        void OnDisplaySettingsChanged(object? sender, EventArgs e) => RefreshCovers();
 
         /// <summary>Navigue et attend le chargement (ou le délai, ou la fin du verrou) — jamais un blocage indéfini.</summary>
         async Task NavigateAndWaitLoadedAsync(string url)
@@ -345,6 +372,7 @@ internal sealed class LockController
 
         // WebView2 ne s'initialise que dans une fenêtre déjà affichée.
         var primary = Forms.Screen.PrimaryScreen ?? Forms.Screen.AllScreens[0];
+        mainScreenDeviceName = primary.DeviceName;
         foreach (var screen in Forms.Screen.AllScreens.Where(s => s.DeviceName != primary.DeviceName))
             covers.Add(new CoverWindow(screen));
         main.Show();
@@ -354,6 +382,7 @@ internal sealed class LockController
             c.Show();
             c.ApplyBounds();
         }
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         main.Activate();
         NativeMethods.ForceForeground(main.Handle);
 

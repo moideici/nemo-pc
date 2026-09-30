@@ -66,12 +66,36 @@ public sealed class NemoApiClient
     /// <c>PcState.ToWire()</c>), reçoit les réglages du verrouillage à jour (interrupteur, pause) et, s'il y en a
     /// une, la demande « Commencer sur le PC » — remise une seule fois : le serveur la réclame à cet appel, les
     /// suivants renvoient <c>Request == null</c>.
+    ///
+    /// <paramref name="deviceId"/> + les trois paramètres <c>announce</c>/<c>publish</c>/<c>complete</c> coordonnent
+    /// le verrou PARTAGE entre plusieurs PC (voir <see cref="ActiveLockInfo"/> et pcLink.js côté serveur) :
+    ///  - <paramref name="announceSessionId"/> : ce PC verrouille MAINTENANT pour cette session (leader ou follower
+    ///    selon la réponse).
+    ///  - <paramref name="publishSessionId"/>/<paramref name="publishExerciseUrl"/> : le leader vient de construire
+    ///    l'exercice.
+    ///  - <paramref name="completeSessionId"/> : la session est terminée (n'importe quel PC peut l'annoncer).
+    /// Tous facultatifs et combinables en un seul appel ; `activeLock` de la réponse reflète toujours l'état
+    /// COURANT du verrou partagé pour ce `deviceId`, que l'un de ces trois ait été envoyé ou non (un PC qui ne
+    /// demande rien peut ainsi découvrir un verrou déjà en cours ailleurs et le rejoindre).
     /// </summary>
-    public Task<PcSyncResponse> SyncAsync(string state, string version, CancellationToken ct = default)
+    public Task<PcSyncResponse> SyncAsync(
+        string state, string version, string? deviceId = null,
+        string? announceSessionId = null,
+        string? publishSessionId = null, string? publishExerciseUrl = null,
+        string? completeSessionId = null,
+        CancellationToken ct = default)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/pc/sync")
         {
-            Content = JsonContent.Create(new { state, version })
+            Content = JsonContent.Create(new
+            {
+                state,
+                version,
+                deviceId,
+                lockAnnounce = announceSessionId is null ? null : new { sessionId = announceSessionId },
+                lockPublish = publishSessionId is null ? null : new { sessionId = publishSessionId, exerciseUrl = publishExerciseUrl },
+                lockComplete = completeSessionId is null ? null : new { sessionId = completeSessionId }
+            })
         };
         return SendAsync<PcSyncResponse>(request, Plan.Json, ct);
     }

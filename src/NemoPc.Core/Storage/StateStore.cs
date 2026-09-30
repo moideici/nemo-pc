@@ -75,6 +75,23 @@ public sealed class StateStore
     public LockPrefs? LoadLockPrefs() { lock (_gate) return _state.LockPrefs; }
     public void SaveLockPrefs(LockPrefs prefs) => Mutate(s => s.LockPrefs = prefs, DateTimeOffset.Now);
 
+    /// <summary>Identifiant STABLE de CE PC (verrou partagé entre plusieurs PC, voir pcLink.js côté serveur) :
+    /// généré une seule fois puis conservé — jamais recalculé à chaque lancement, sinon le serveur ne distinguerait
+    /// plus "le même PC qui a redémarré" de "un nouveau PC".</summary>
+    public string DeviceId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_state.DeviceId is { Length: > 0 } existing) return existing;
+            }
+            var generated = Guid.NewGuid().ToString("N");
+            Mutate(s => s.DeviceId ??= generated, DateTimeOffset.Now);
+            lock (_gate) return _state.DeviceId!;
+        }
+    }
+
     private const int MaxFocusBypassPerDay = 2;
 
     /// <summary>Bypass restants aujourd'hui (sans en consommer) — pour l'affichage tray.</summary>
@@ -151,5 +168,6 @@ public sealed class StateStore
         public ReserveExercise? Reserve { get; set; }
         public FocusBypassState? FocusBypass { get; set; }
         public LockPrefs? LockPrefs { get; set; }
+        public string? DeviceId { get; set; }
     }
 }

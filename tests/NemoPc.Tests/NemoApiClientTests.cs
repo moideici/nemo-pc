@@ -132,7 +132,49 @@ public class NemoApiClientTests
         var body = ParseBody(call.Body);
         Assert.Equal("locked", body.GetProperty("state").GetString());
         Assert.Equal("0.1.0", body.GetProperty("version").GetString());
-        Assert.Equal(new[] { "state", "version" }, body.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray()); // rien d'autre
+        // Sans deviceId ni verrou partagé à annoncer/publier/terminer : tout le reste est null (jamais omis - System.Text.Json
+        // sérialise les propriétés null par défaut, contrairement à leur absence).
+        Assert.True(body.GetProperty("deviceId").ValueKind == JsonValueKind.Null);
+        Assert.True(body.GetProperty("lockAnnounce").ValueKind == JsonValueKind.Null);
+        Assert.True(body.GetProperty("lockPublish").ValueKind == JsonValueKind.Null);
+        Assert.True(body.GetProperty("lockComplete").ValueKind == JsonValueKind.Null);
+        Assert.Equal(new[] { "deviceId", "lockAnnounce", "lockComplete", "lockPublish", "state", "version" }, body.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray()); // rien d'autre
+    }
+
+    [Fact]
+    public async Task Sync_verrou_partage_poste_deviceId_et_les_champs_lock_renseignes()
+    {
+        var (client, handler) = Make(_ => Json(HttpStatusCode.OK, """{"serverTime":"2026-09-28T15:25:00.000Z","lockEnabled":true,"pausedUntil":null,"request":null}"""));
+        await client.SyncAsync("locked", "0.1.0", deviceId: "pcA", announceSessionId: "s1");
+        var announce = ParseBody(Assert.Single(handler.Calls).Body);
+        Assert.Equal("pcA", announce.GetProperty("deviceId").GetString());
+        Assert.Equal("s1", announce.GetProperty("lockAnnounce").GetProperty("sessionId").GetString());
+        Assert.True(announce.GetProperty("lockPublish").ValueKind == JsonValueKind.Null);
+        Assert.True(announce.GetProperty("lockComplete").ValueKind == JsonValueKind.Null);
+
+        handler.Calls.Clear();
+        await client.SyncAsync("locked", "0.1.0", deviceId: "pcA", publishSessionId: "s1", publishExerciseUrl: "https://nemo.test/exercise/abc");
+        var publish = ParseBody(Assert.Single(handler.Calls).Body);
+        Assert.Equal("s1", publish.GetProperty("lockPublish").GetProperty("sessionId").GetString());
+        Assert.Equal("https://nemo.test/exercise/abc", publish.GetProperty("lockPublish").GetProperty("exerciseUrl").GetString());
+
+        handler.Calls.Clear();
+        await client.SyncAsync("locked", "0.1.0", deviceId: "pcA", completeSessionId: "s1");
+        var complete = ParseBody(Assert.Single(handler.Calls).Body);
+        Assert.Equal("s1", complete.GetProperty("lockComplete").GetProperty("sessionId").GetString());
+    }
+
+    [Fact]
+    public async Task Sync_lit_activeLock_dans_la_reponse()
+    {
+        var (client, _) = Make(_ => Json(HttpStatusCode.OK,
+            """{"serverTime":"2026-09-28T15:25:00.000Z","lockEnabled":true,"pausedUntil":null,"request":null,"activeLock":{"sessionId":"s1","exerciseUrl":"https://nemo.test/exercise/abc","completedAt":null,"isLeader":false}}"""));
+        var response = await client.SyncAsync("locked", "0.1.0", deviceId: "pcB");
+        Assert.NotNull(response.ActiveLock);
+        Assert.Equal("s1", response.ActiveLock!.SessionId);
+        Assert.Equal("https://nemo.test/exercise/abc", response.ActiveLock.ExerciseUrl);
+        Assert.Null(response.ActiveLock.CompletedAt);
+        Assert.False(response.ActiveLock.IsLeader);
     }
 
     [Fact]

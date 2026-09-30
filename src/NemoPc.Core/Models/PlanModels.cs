@@ -123,6 +123,22 @@ public sealed record RemoteStartRequest
     public DateTimeOffset RequestedAt { get; init; }
 }
 
+/// <summary>
+/// Verrou PARTAGE entre plusieurs PC pour LA session en cours (planning commun, voir pcLink.js côté nemo-https) :
+/// le premier PC à l'annoncer en devient le "leader" (construit l'exercice via Claude normalement, publie
+/// <see cref="ExerciseUrl"/> une fois prêt) ; les autres PC pour la MÊME session sont "follower" (attendent cette
+/// URL puis verrouillent directement dessus, sans reconstruire). <see cref="CompletedAt"/>, posé par N'IMPORTE
+/// LEQUEL des PC dès que la session est terminée, libère tous les autres à leur prochain sync.
+/// </summary>
+public sealed record ActiveLockInfo
+{
+    public string SessionId { get; init; } = "";
+    public string? ExerciseUrl { get; init; }
+    public DateTimeOffset? CompletedAt { get; init; }
+    /// <summary>Vrai si CE PC (celui qui a fait l'appel) est le leader de ce verrou.</summary>
+    public bool IsLeader { get; init; }
+}
+
 /// <summary>Résultat de POST /api/pc/sync : témoin de présence côté serveur, réglages du verrouillage à jour, et
 /// éventuellement une demande de démarrage.</summary>
 public sealed record PcSyncResponse
@@ -131,6 +147,8 @@ public sealed record PcSyncResponse
     public bool LockEnabled { get; init; } = true;
     public DateTimeOffset? PausedUntil { get; init; }
     public RemoteStartRequest? Request { get; init; }
+    /// <summary>Verrou partagé entre plusieurs PC (voir <see cref="ActiveLockInfo"/>) : null si aucun n'est actif.</summary>
+    public ActiveLockInfo? ActiveLock { get; init; }
 }
 
 /// <summary>Résultat de POST /api/pc/ack.</summary>

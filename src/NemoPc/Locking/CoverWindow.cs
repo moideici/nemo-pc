@@ -37,6 +37,10 @@ internal sealed class CoverWindow : Window
 
     public bool AllowClose { get; set; }
 
+    /// <summary>Identifie l'écran recouvert (voir LockController.RefreshCovers, qui compare cette valeur à
+    /// Forms.Screen.AllScreens pour ajouter/retirer des CoverWindow quand un écran est branché/débranché).</summary>
+    public string DeviceName => _screen.DeviceName;
+
     public void ApplyBounds()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
