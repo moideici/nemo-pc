@@ -108,6 +108,14 @@ internal sealed class SessionRunner
         _tray.OnOpenPlanning = OpenPlanning;
         _tray.OnConnectClaude = () => _ = ConnectClaudeAsync();
         _tray.OnLastExercise = () => _ = OpenLastExerciseAsync();
+        // Prompts : commandes courtes /nemo-prompt-… par defaut, ancien texte complet en repli (menu du tray).
+        ClaudeBuildPrompt.LongPrompts = _state.LongPrompts;
+        _tray.LongPromptsState = () => ClaudeBuildPrompt.LongPrompts;
+        _tray.OnLongPrompts = value =>
+        {
+            ClaudeBuildPrompt.LongPrompts = value;
+            _state.SetLongPrompts(value);
+        };
     }
 
     public bool IsLocked => _lock.IsLocked;

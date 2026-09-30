@@ -76,6 +76,10 @@ public sealed class StateStore
     public string? LastReviewNotified { get { lock (_gate) return _state.LastReviewNotified; } }
     public void SaveLastReviewNotified(string day) => Mutate(s => s.LastReviewNotified = day, DateTimeOffset.Now);
 
+    /// <summary>Vrai = utiliser l'ancien long prompt au lieu des commandes courtes /nemo-prompt-… (repli, menu du tray).</summary>
+    public bool LongPrompts { get { lock (_gate) return _state.LongPrompts; } }
+    public void SetLongPrompts(bool value) => Mutate(s => s.LongPrompts = value, DateTimeOffset.Now);
+
     public LockPrefs? LoadLockPrefs() { lock (_gate) return _state.LockPrefs; }
     public void SaveLockPrefs(LockPrefs prefs) => Mutate(s => s.LockPrefs = prefs, DateTimeOffset.Now);
 
@@ -174,5 +178,6 @@ public sealed class StateStore
         public LockPrefs? LockPrefs { get; set; }
         public string? DeviceId { get; set; }
         public string? LastReviewNotified { get; set; }
+        public bool LongPrompts { get; set; }
     }
 }

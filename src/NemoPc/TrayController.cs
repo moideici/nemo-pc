@@ -15,6 +15,7 @@ internal sealed class TrayController : IDisposable
     private readonly Forms.ToolStripMenuItem _bypass = new() { Visible = false };
     private readonly Forms.ToolStripMenuItem _autostart = new("Démarrer avec Windows") { CheckOnClick = true };
     private readonly Forms.ToolStripMenuItem _quit = new("Quitter");
+    private readonly Forms.ToolStripMenuItem _longPrompts = new("Prompts longs (si les commandes /nemo-prompt ne marchent pas)") { CheckOnClick = true };
 
     public Func<string> NextSessionText { get; set; } = () => "";
     public Func<string> StatusText { get; set; } = () => "";
@@ -31,6 +32,8 @@ internal sealed class TrayController : IDisposable
     public Action? OnLastExercise { get; set; }
     public Action? OnBypass { get; set; }
     public Action? OnQuit { get; set; }
+    public Func<bool> LongPromptsState { get; set; } = () => false;
+    public Action<bool>? OnLongPrompts { get; set; }
 
     public TrayController()
     {
@@ -66,17 +69,19 @@ internal sealed class TrayController : IDisposable
             }
         };
         _quit.Click += (_, _) => OnQuit?.Invoke();
+        _longPrompts.Click += (_, _) => OnLongPrompts?.Invoke(_longPrompts.Checked);
         _bypass.Click += (_, _) => OnBypass?.Invoke();
 
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            _next, _status, _focusStatus, _bypass, new Forms.ToolStripSeparator(), free, lastExercise, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _quit
+            _next, _status, _focusStatus, _bypass, new Forms.ToolStripSeparator(), free, lastExercise, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _longPrompts, _quit
         });
         menu.Opening += (_, _) =>
         {
             _next.Text = NextSessionText();
             _status.Text = StatusText();
             _autostart.Checked = Autostart.IsEnabled();
+            _longPrompts.Checked = LongPromptsState();
             _quit.Enabled = !IsLocked(); // pas de sortie pendant un verrou
             free.Enabled = !IsLocked();
             lastExercise.Enabled = !IsLocked();

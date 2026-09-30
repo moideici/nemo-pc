@@ -111,8 +111,54 @@ internal static class ClaudeBuildPrompt
             "il te rend en un seul appel l'exercice que je viens de jouer, mes erreurs dessus et les cours de sa matière.",
             "list_recent_exercises puis create_followup_exercise");
 
+    /// <summary>
+    /// Vrai = l'ANCIEN long prompt (toutes les consignes dans le message) ; faux (défaut) = la commande courte
+    /// <c>/nemo-prompt-…</c> — les consignes vivent côté serveur (commandes MCP de nemo-https, mcp-briefing.js) et changent
+    /// sans réinstaller l'app. Basculé depuis le menu de la barre des tâches, à utiliser si Claude ne reconnaît pas les commandes.
+    /// </summary>
+    internal static bool LongPrompts { get; set; }
+
+    /// <summary>La commande d'un scénario, suivie de ses arguments (<c>/nemo-prompt-full minutes:45 matiere:Maths</c>).</summary>
+    internal static string Command(string name, params (string Key, string? Value)[] args)
+    {
+        var parts = new List<string> { "/" + name };
+        foreach (var (key, value) in args)
+            if (!string.IsNullOrWhiteSpace(value)) parts.Add($"{key}:{value.Trim().Replace('\n', ' ')}");
+        return string.Join(' ', parts);
+    }
+
+    /// <summary>Le repli d'une commande courte : si Claude ne la reconnaît pas, il sait quoi appeler et comment publier.</summary>
+    private static string CommandFallback(string call) =>
+        $"(Si la commande ci-dessus n'existe pas dans le MCP nemo : appelle {call} sur le MCP nemo et suis sa réponse. " +
+        "Nemo PC ne voit que le TOUT PREMIER contenu publié : UN SEUL appel de publication à la fin, publish_session avec une étape par partie.)";
+
+    /// <summary>
+    /// Le prompt COURT : la commande, une ligne de repli, puis la ligne « Précisions » où l'élève tape ses détails (le curseur
+    /// se place à la fin du texte inséré, voir <see cref="FillComposerScript"/>).
+    /// </summary>
+    internal static string BuildCommandPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject)
+    {
+        var name = Clean(subject);
+        var (command, call) = reason switch
+        {
+            BuildReason.Scheduled or BuildReason.FreeNormal => (
+                Command("nemo-prompt-full", ("minutes", minutes.ToString()), ("matiere", name)) + (reason == BuildReason.Scheduled ? $"   (session programmée, jusqu'à {endsAt.ToLocalTime():HH:mm})" : ""),
+                ToolCall("prepare_full_session", ("minutes", minutes), ("subject", name))),
+            BuildReason.ReviewToday => (Command("nemo-prompt-today", ("matiere", name)), ToolCall("prepare_review_today", ("subject", name))),
+            BuildReason.DeepDive => (Command("nemo-prompt-deep", ("matieres", name)), ToolCall("prepare_deep_dive", ("subjects", name is null ? null : new[] { name }))),
+            BuildReason.EarlyStopRestart => (Command("nemo-prompt-easier"), ToolCall("prepare_restart", ("mode", "easier"))),
+            BuildReason.CompletionRestart => (Command("nemo-prompt-further"), ToolCall("prepare_restart", ("mode", "deeper"))),
+            _ => throw new ArgumentOutOfRangeException(nameof(reason))
+        };
+        return $"{command}\n\n{CommandFallback(call)}{TrailingBlank}";
+    }
+
     /// <param name="subject">Matière demandée (« Commencer sur le PC » sur /planning) ; null = au choix de Claude.</param>
-    public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null)
+    public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null) =>
+        LongPrompts ? BuildLongPromptText(reason, minutes, endsAt, subject) : BuildCommandPromptText(reason, minutes, endsAt, subject);
+
+    /// <summary>L'ancien prompt complet (repli, voir <see cref="LongPrompts"/>).</summary>
+    internal static string BuildLongPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null)
     {
         var only = SubjectInstruction(subject);
         var name = Clean(subject);
