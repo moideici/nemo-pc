@@ -4,3 +4,7 @@ obj/
 *.user
 *.suo
 TestResults/
+
+# Artefacts de publication de l'extension Zen (genere par web-ext sign) - jamais commite
+zen-extension/.amo-upload-uuid
+zen-extension/web-ext-artifacts/
