@@ -120,6 +120,10 @@ internal sealed class SessionRunner
 
     public bool IsLocked => _lock.IsLocked;
 
+    /// <summary>Voir <see cref="StateStore.AutostartOptOut"/> (un seul propriétaire du fichier d'état : ce runner).</summary>
+    public bool AutostartOptOut => _state.AutostartOptOut;
+    public void SetAutostartOptOut(bool value) => _state.SetAutostartOptOut(value);
+
     public void Start()
     {
         _schedulerTimer.Tick += (_, _) => _ = TickAsync();
@@ -403,6 +407,14 @@ internal sealed class SessionRunner
     /// même mécanique qu'une pré-construction en arrière-plan — voir <c>BeginSessionAsync</c> paramètre `remoteWait`).</summary>
     private Task JoinOrLeadSharedSessionAsync(PlanSession session, ActiveLockInfo? activeLock)
     {
+        // Un AUTRE PC a déjà TERMINÉ cette session : la reverrouiller ici (même si le créneau court encore) ferait refaire
+        // une session déjà faite — on la marque traitée, sans verrou.
+        if (activeLock is { } done && done.SessionId == session.Id && done.CompletedAt is not null)
+        {
+            Log.Info($"Session {session.Id} : déjà terminée sur un autre appareil — pas de verrou sur ce PC.");
+            _state.MarkHandled(session.Id, DateTimeOffset.Now);
+            return Task.CompletedTask;
+        }
         if (activeLock is { IsLeader: false })
         {
             if (activeLock.ExerciseUrl is { } url) return BeginSessionAsync(session, resumeExerciseUrl: url);
@@ -617,6 +629,7 @@ internal sealed class SessionRunner
         var now = DateTimeOffset.Now;
         if (!_schedulerOptions.CanLock(now)) NoteNoAutoStart(now, now);
         var action = SessionScheduler.Decide(_plan, _planObtainedAt, now, _state.Handled, _state.Warned, _schedulerOptions);
+        LogSchedulerDiagnostic(now);
         // Une session active pendant une pause / verrou désactivé ne démarre jamais toute seule ensuite (fin de pause,
         // interrupteur rallumé en plein créneau) : proposée seulement, comme au réveil du PC — pas de verrou surprise.
         if (action is { Kind: ActionKind.Start } && _noAutoStart.Contains(action.Session!.Id))
@@ -624,6 +637,7 @@ internal sealed class SessionRunner
         switch (action.Kind)
         {
             case ActionKind.Warn:
+                Log.Info($"Session {action.Session!.Id} : préavis ({action.Session.StartsAt.ToLocalTime():HH:mm}), pré-construction lancée.");
                 _state.MarkWarned(action.Session!.Id, now);
                 StartBackgroundPreWarm(action.Session);
                 _tray.NotifyActionable("Ta session de révision se prépare",
@@ -634,6 +648,7 @@ internal sealed class SessionRunner
                 break;
             case ActionKind.Start:
                 if (_nextAttempt.TryGetValue(action.Session!.Id, out var retryAt) && now < retryAt) return;
+                Log.Info($"Session {action.Session.Id} : démarrage du verrou (créneau {action.Session.StartsAt.ToLocalTime():HH:mm}–{action.Session.EndsAt.ToLocalTime():HH:mm}).");
                 await BeginSharedSessionAsync(action.Session);
                 break;
             case ActionKind.OfferStart:
@@ -646,6 +661,7 @@ internal sealed class SessionRunner
                 {
                     var offered = action.Session;
                     var lockable = _schedulerOptions.CanLock(now);
+                    Log.Info($"Session {offered.Id} : créneau déjà commencé sans préavis (PC éteint, en veille ou app lancée en cours de route) — PAS de verrou automatique, simple proposition{(lockable ? "" : " sans verrou (verrouillage désactivé ou suspendu)")}.");
                     _tray.NotifyActionable(lockable ? "Reprendre ta session de révision ?" : "C'est l'heure de ta session de révision",
                         lockable
                             ? $"Le créneau a commencé sans que tu sois prévenu à temps. Clique pour verrouiller jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}."
@@ -654,6 +670,22 @@ internal sealed class SessionRunner
                 }
                 break;
         }
+    }
+
+    /// <summary>Dernière explication « pas de verrou » journalisée (pour n'écrire qu'un changement, pas une ligne par tick).</summary>
+    private string? _lastDiagnostic;
+
+    /// <summary>
+    /// Journalise POURQUOI un créneau actif ne verrouille pas (planning non fiable, trop vieux, pause, verrou désactivé…),
+    /// une seule fois par changement : avant, le journal restait muet et « pourquoi mon PC n'était pas bloqué ? » n'avait
+    /// aucune réponse.
+    /// </summary>
+    private void LogSchedulerDiagnostic(DateTimeOffset now)
+    {
+        var why = SessionScheduler.ExplainNoLock(_plan, _planObtainedAt, now, _state.Handled, _schedulerOptions);
+        if (why == _lastDiagnostic) return;
+        _lastDiagnostic = why;
+        if (why is not null) Log.Warn("Pas de verrouillage automatique : " + why);
     }
 
     /// <summary>Retient les sessions du planning qui chevauchent [<paramref name="from"/>, <paramref name="to"/>] (voir

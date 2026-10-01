@@ -34,6 +34,8 @@ internal sealed class TrayController : IDisposable
     public Action? OnQuit { get; set; }
     public Func<bool> LongPromptsState { get; set; } = () => false;
     public Action<bool>? OnLongPrompts { get; set; }
+    /// <summary>Case « Démarrer avec Windows » modifiée par l'élève (true = activé).</summary>
+    public Action<bool>? OnAutostartChanged { get; set; }
 
     public TrayController()
     {
@@ -61,6 +63,7 @@ internal sealed class TrayController : IDisposable
             try
             {
                 Autostart.Set(_autostart.Checked);
+                OnAutostartChanged?.Invoke(_autostart.Checked);
             }
             catch (Exception ex)
             {

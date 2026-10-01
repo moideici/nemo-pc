@@ -95,6 +95,24 @@ public static class SessionScheduler
     }
 
     /// <summary>
+    /// Pourquoi un créneau ACTIF ne sera pas verrouillé automatiquement (null : rien d'anormal — pas de créneau actif, ou le
+    /// verrou va se faire). Pur diagnostic pour le journal : ne change aucune décision de <see cref="Decide"/>.
+    /// </summary>
+    public static string? ExplainNoLock(Plan? plan, DateTimeOffset planObtainedAt, DateTimeOffset now, IReadOnlySet<string> handled, SchedulerOptions? options = null)
+    {
+        options ??= new SchedulerOptions();
+        if (plan is null) return "aucun planning connu (serveur jamais joint, cache absent).";
+        var active = plan.AllSessions.FirstOrDefault(s => !handled.Contains(s.Id) && s.StartsAt <= now && now < s.EndsAt - options.MinRemainingToStart);
+        if (active is null) return null;
+        if (!plan.Reliable) return $"créneau {active.Id} actif mais planning NON FIABLE (emploi du temps du lycée indisponible ou trop ancien côté serveur).";
+        var age = now - planObtainedAt;
+        if (age > options.MaxPlanAge) return $"créneau {active.Id} actif mais planning vieux de {age.TotalHours:0.#} h (plafond {options.MaxPlanAge.TotalHours:0.#} h) : serveur injoignable depuis trop longtemps.";
+        if (options.IsPaused(now)) return $"créneau {active.Id} actif mais verrouillage suspendu jusqu'à {options.PausedUntil!.Value.ToLocalTime():dd/MM HH:mm}.";
+        if (!options.LockEnabled) return $"créneau {active.Id} actif mais verrouillage désactivé (interrupteur de /planning).";
+        return null;
+    }
+
+    /// <summary>
     /// La prochaine session pas encore traitée (pour le menu de la barre des tâches). Avec <paramref name="options"/>,
     /// saute celles que la pause en cours empêche de jamais démarrer (finies, ou presque, avant la reprise — voir
     /// <see cref="SchedulerOptions.MinRemainingToStart"/>) : le menu ne promet pas une session qui n'aura pas lieu.

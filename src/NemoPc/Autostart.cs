@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Win32;
+using NemoPc.Core.Startup;
 
 namespace NemoPc;
 
@@ -14,29 +15,55 @@ internal static class Autostart
     private const string LegacyRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string LegacyValueName = "NemoPc";
 
-    public static bool IsEnabled() => RunSchtasks($"/Query /TN \"{TaskName}\"").ExitCode == 0;
+    public static bool IsEnabled() => RunSchtasks($"/Query /TN \"{TaskName}\"").ExitCode == 0 || HasRunKey();
 
     public static void Set(bool enabled)
     {
-        RemoveLegacyRunKey(); // migration : une seule source de vérité pour le démarrage automatique
         if (!enabled)
         {
             RunSchtasks($"/Delete /TN \"{TaskName}\" /F");
+            RemoveLegacyRunKey();
             return;
         }
 
         var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Chemin de l'application inconnu.");
         var xmlPath = Path.Combine(Path.GetTempPath(), $"nemopc-task-{Guid.NewGuid():N}.xml");
-        File.WriteAllText(xmlPath, TaskXml(exe), System.Text.Encoding.Unicode);
+        File.WriteAllText(xmlPath, AutostartTask.Xml(exe, CurrentUser()), System.Text.Encoding.Unicode);
         try
         {
             var result = RunSchtasks($"/Create /TN \"{TaskName}\" /XML \"{xmlPath}\" /F");
-            if (result.ExitCode != 0) throw new InvalidOperationException("schtasks a échoué : " + result.Output);
+            if (result.ExitCode == 0)
+            {
+                RemoveLegacyRunKey(); // la tâche est en place : une seule source de vérité pour le démarrage automatique
+                return;
+            }
+            // Repli : la clé Run de l'utilisateur ne demande aucun droit. Moins robuste (pas de relance après un plantage)
+            // mais l'app démarre au moins avec Windows — avant, un échec de schtasks laissait le PC SANS surveillance.
+            Log.Warn("Tâche planifiée impossible (" + result.Output.Trim() + ") : repli sur la clé de démarrage de l'utilisateur.");
+            SetRunKey(exe);
         }
         finally
         {
             try { File.Delete(xmlPath); } catch (IOException) { /* fichier temporaire, tant pis */ }
         }
+    }
+
+    private static string CurrentUser() => System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+
+    private static bool HasRunKey()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(LegacyRunKey);
+            return key?.GetValue(LegacyValueName) is string;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static void SetRunKey(string exe)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(LegacyRunKey, writable: true);
+        key.SetValue(LegacyValueName, $"\"{exe}\" --tray");
     }
 
     private static void RemoveLegacyRunKey()
@@ -65,40 +92,4 @@ internal static class Autostart
         process.WaitForExit();
         return (process.ExitCode, output);
     }
-
-    /// <summary>Déclenchement à l'ouverture de session (utilisateur courant, pas de privilège admin) + relance
-    /// automatique jusqu'à 3 fois si l'app se termine en erreur (crash), toutes les minutes.</summary>
-    private static string TaskXml(string exePath) => $"""
-        <?xml version="1.0" encoding="UTF-16"?>
-        <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-          <Triggers>
-            <LogonTrigger>
-              <Enabled>true</Enabled>
-            </LogonTrigger>
-          </Triggers>
-          <Principals>
-            <Principal id="Author">
-              <LogonType>InteractiveToken</LogonType>
-              <RunLevel>LeastPrivilege</RunLevel>
-            </Principal>
-          </Principals>
-          <Settings>
-            <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-            <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-            <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-            <StartWhenAvailable>true</StartWhenAvailable>
-            <RestartOnFailure>
-              <Interval>PT1M</Interval>
-              <Count>3</Count>
-            </RestartOnFailure>
-            <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-          </Settings>
-          <Actions Context="Author">
-            <Exec>
-              <Command>{System.Security.SecurityElement.Escape(exePath)}</Command>
-              <Arguments>--tray</Arguments>
-            </Exec>
-          </Actions>
-        </Task>
-        """;
 }

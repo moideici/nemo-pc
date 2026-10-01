@@ -126,8 +126,26 @@ public partial class App : System.Windows.Application
             Shutdown();
         };
 
+        _tray.OnAutostartChanged = enabled => _runner.SetAutostartOptOut(!enabled);
         _runner.Start();
         _focus.Start();
+        // Démarrage avec Windows : si ce n'est pas (ou plus) en place et que l'élève ne l'a pas refusé, on réessaie à CHAQUE
+        // lancement — un premier essai raté (droits) ne doit pas laisser le PC non surveillé après chaque redémarrage.
+        if (!firstRun && !options.Dev && !_runner.AutostartOptOut)
+        {
+            try
+            {
+                if (!Autostart.IsEnabled())
+                {
+                    Autostart.Set(true);
+                    Log.Info("Démarrage automatique réactivé (il n'était pas en place).");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Démarrage automatique toujours impossible — l'app ne se lancera pas toute seule au prochain démarrage de Windows", ex);
+            }
+        }
         if (firstRun && !options.Dev)
         {
             try

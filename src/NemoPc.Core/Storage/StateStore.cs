@@ -80,6 +80,11 @@ public sealed class StateStore
     public bool LongPrompts { get { lock (_gate) return _state.LongPrompts; } }
     public void SetLongPrompts(bool value) => Mutate(s => s.LongPrompts = value, DateTimeOffset.Now);
 
+    /// <summary>L'élève a décoché « Démarrer avec Windows » dans le menu : l'app ne le réactive plus d'elle-même. Tant que ce
+    /// n'est pas le cas, elle réessaie à chaque lancement (le premier essai avait échoué faute de droits : voir AutostartTask).</summary>
+    public bool AutostartOptOut { get { lock (_gate) return _state.AutostartOptOut; } }
+    public void SetAutostartOptOut(bool value) => Mutate(s => s.AutostartOptOut = value, DateTimeOffset.Now);
+
     public LockPrefs? LoadLockPrefs() { lock (_gate) return _state.LockPrefs; }
     public void SaveLockPrefs(LockPrefs prefs) => Mutate(s => s.LockPrefs = prefs, DateTimeOffset.Now);
 
@@ -179,5 +184,6 @@ public sealed class StateStore
         public string? DeviceId { get; set; }
         public string? LastReviewNotified { get; set; }
         public bool LongPrompts { get; set; }
+        public bool AutostartOptOut { get; set; }
     }
 }
