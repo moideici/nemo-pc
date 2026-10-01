@@ -18,7 +18,6 @@ internal sealed class FocusRunner
     private static readonly TimeSpan ConfigRefreshInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ModeCheckInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan EnforceInterval = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan BypassDuration = TimeSpan.FromMinutes(5);
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly NemoApiClient _api;
@@ -27,6 +26,11 @@ internal sealed class FocusRunner
     private readonly StateStore _state = new(AppPaths.FocusState);
     private readonly TrayController _tray;
     private readonly Func<bool> _isLocked;
+    /// <summary>Identifiant de CE PC (celui de SessionRunner : le fichier d'état du mode concentration en aurait un autre).</summary>
+    private readonly Func<string> _deviceId;
+    /// <summary>Restant du compteur PAR PROFIL connu du serveur (le jour où il a été lu) ; absent = on affiche le compteur local.</summary>
+    private (string Day, int Remaining)? _serverRemaining;
+    private bool _bypassInFlight;
     private readonly ProcessWatchdog _watchdog = new();
     private readonly LocalBlocklistServer _blocklistServer = new();
     private readonly DispatcherTimer _configTimer = new() { Interval = ConfigRefreshInterval };
@@ -45,8 +49,9 @@ internal sealed class FocusRunner
     private bool? _hostsBlockedActive;
     private bool _hostsSyncInFlight;
 
-    public FocusRunner(AppConfig config, TrayController tray, Func<bool> isLocked)
+    public FocusRunner(AppConfig config, TrayController tray, Func<bool> isLocked, Func<string>? deviceId = null)
     {
+        _deviceId = deviceId ?? (() => _state.DeviceId);
         _api = new NemoApiClient(_http, config);
         _tray = tray;
         _isLocked = isLocked;
@@ -94,6 +99,7 @@ internal sealed class FocusRunner
         try
         {
             _config = await _api.GetFocusConfigAsync();
+            await RefreshEmergencyAsync();
         }
         catch (NemoApiException ex)
         {
@@ -161,17 +167,53 @@ internal sealed class FocusRunner
         _watchdog.Enforce(_config.Rules.Inclusion.Select(r => r.Value).ToList());
     }
 
-    private void UseBypass()
+    /// <summary>Lit le restant des sorties d'urgence du PROFIL (tous appareils) pour l'affichage ; silencieux si le serveur ne répond pas.</summary>
+    private async Task RefreshEmergencyAsync()
     {
-        if (_activeMode is null || _bypassUntil is not null) return;
-        if (!_state.TryUseFocusBypass(DateTimeOffset.Now))
+        var now = DateTimeOffset.Now;
+        try
         {
-            _tray.Notify("Mode concentration", "Plus de bypass pour aujourd'hui — revient demain.");
-            return;
+            using var cts = new CancellationTokenSource(LockLease.Timeout);
+            var status = await _api.GetEmergencyAsync(cts.Token);
+            _serverRemaining = (now.ToString("yyyy-MM-dd"), status.Remaining);
         }
-        _bypassUntil = DateTimeOffset.Now + BypassDuration;
-        _tray.Notify("Mode concentration", $"Bypass activé pour {BypassDuration.TotalMinutes:0} min.");
-        if (_activeMode == "exclusion") SyncHosts(false);
+        catch (Exception ex) when (ex is NemoApiException or OperationCanceledException or HttpRequestException)
+        {
+            // route absente ou serveur injoignable : on garde le compteur local
+        }
+    }
+
+    private async void UseBypass()
+    {
+        if (_activeMode is null || _bypassUntil is not null || _bypassInFlight) return; // double appui : une seule demande
+        _bypassInFlight = true;
+        try
+        {
+            var now = DateTimeOffset.Now;
+            // sessionId stable à la minute : un double appui qui échapperait au garde ci-dessus ne consomme pas deux sorties.
+            var outcome = await EmergencyExits.UseAsync(_api, _state, _deviceId(), $"focus-{now:yyyyMMddHHmm}", now);
+            if (outcome.Remaining is { } remaining) _serverRemaining = (now.ToString("yyyy-MM-dd"), remaining);
+            if (!outcome.Allowed)
+            {
+                Log.Info("Bypass refusé : " + outcome.Kind);
+                _tray.Notify("Mode concentration", outcome.Kind == EmergencyKind.Denied
+                    ? EmergencyOutcome.DeniedMessage + "."
+                    : "Plus de bypass pour aujourd'hui — revient demain.");
+                return;
+            }
+            if (outcome.Kind == EmergencyKind.GrantedLocal) Log.Warn("Bypass accordé d'après le compteur local (serveur indisponible).");
+            _bypassUntil = DateTimeOffset.Now + TimeSpan.FromMinutes(outcome.Minutes);
+            _tray.Notify("Mode concentration", $"Bypass activé pour {outcome.Minutes} min.");
+            if (_activeMode == "exclusion") SyncHosts(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Bypass : échec inattendu", ex);
+        }
+        finally
+        {
+            _bypassInFlight = false;
+        }
     }
 
     private string FocusStatusText()
@@ -184,8 +226,11 @@ internal sealed class FocusRunner
     private (string Text, bool Enabled) BypassState()
     {
         if (_activeMode is null) return ("", false);
-        if (_bypassUntil is not null) return ("Bypass en cours…", false);
-        var remaining = _state.FocusBypassRemaining(DateTimeOffset.Now);
+        if (_bypassUntil is not null || _bypassInFlight) return ("Bypass en cours…", false);
+        var now = DateTimeOffset.Now;
+        var remaining = _serverRemaining is { } known && known.Day == now.ToString("yyyy-MM-dd")
+            ? known.Remaining
+            : _state.FocusBypassRemaining(now);
         return remaining > 0 ? ($"Bypass 5 min ({remaining} restant{(remaining > 1 ? "s" : "")})", true) : ("Bypass épuisés — revient demain", false);
     }
 }

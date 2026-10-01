@@ -38,6 +38,9 @@ public sealed record TimetableInfo
     public string? Reason { get; init; }
     public DateTimeOffset? FetchedAt { get; init; }
     public string? LastError { get; init; }
+    /// <summary>Âge du dernier emploi du temps en heures (absent sur un ancien serveur).</summary>
+    public double? AgeHours { get; init; }
+    public bool Stale { get; init; }
 }
 
 /// <summary>
@@ -47,6 +50,11 @@ public sealed record TimetableInfo
 public sealed record Plan
 {
     public bool Reliable { get; init; }
+    /// <summary>Pourquoi le planning n'est pas fiable ("timetable-stale", "timetable-unavailable", "timetable-failed-pause",
+    /// "no-timetable") : absent d'un ancien serveur.</summary>
+    public string? ReliableReason { get; init; }
+    /// <summary>Phrase française à montrer à l'élève quand <see cref="Reliable"/> est faux (absente d'un ancien serveur).</summary>
+    public string? ReliableMessage { get; init; }
     public DateTimeOffset GeneratedAt { get; init; }
     public TimetableInfo Timetable { get; init; } = new();
     public List<PlanDay> Days { get; init; } = new();

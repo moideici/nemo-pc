@@ -142,6 +142,38 @@ public sealed class NemoApiClient
         if (!response.Ok) throw new NemoApiException(409, "Accusé de réception refusé par le serveur (demande inconnue ou déjà accusée).");
     }
 
+    // ---- Verrou unique (bail) et sorties d'urgence par profil : voir LockLease / EmergencyExits ----
+
+    public Task<LeaseResponse> RequestLeaseAsync(string sessionId, string deviceId, DateTimeOffset endsAt, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/lock/lease")
+        {
+            Content = JsonContent.Create(new { sessionId, device = "pc", deviceId, endsAt = endsAt.ToUniversalTime().ToString("O") })
+        };
+        return SendAsync<LeaseResponse>(request, Plan.Json, ct);
+    }
+
+    public Task<ReleaseResponse> ReleaseLeaseAsync(string sessionId, string deviceId, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/lock/release")
+        {
+            Content = JsonContent.Create(new { sessionId, deviceId })
+        };
+        return SendAsync<ReleaseResponse>(request, Plan.Json, ct);
+    }
+
+    public Task<EmergencyStatus> GetEmergencyAsync(CancellationToken ct = default) =>
+        SendAsync<EmergencyStatus>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/emergency"), Plan.Json, ct);
+
+    public Task<EmergencyUseResponse> UseEmergencyAsync(string deviceId, string? sessionId, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/emergency/use")
+        {
+            Content = JsonContent.Create(new { deviceId, sessionId })
+        };
+        return SendAsync<EmergencyUseResponse>(request, Plan.Json, ct);
+    }
+
     private async Task<T> SendAsync<T>(HttpRequestMessage request, JsonSerializerOptions json, CancellationToken ct)
     {
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);

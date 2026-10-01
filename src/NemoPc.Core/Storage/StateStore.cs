@@ -134,6 +134,18 @@ public sealed class StateStore
         return success;
     }
 
+    /// <summary>Note un bypass accordé par le SERVEUR (compteur par profil) dans le compteur local, qui reste le repli
+    /// quand le serveur est injoignable. Plafonné à 2 : jamais un compteur négatif ni absurde.</summary>
+    public void RecordFocusBypass(DateTimeOffset now)
+    {
+        var today = now.ToString("yyyy-MM-dd");
+        Mutate(s =>
+        {
+            var used = s.FocusBypass?.Date == today ? s.FocusBypass.Used : 0;
+            s.FocusBypass = new FocusBypassState(today, Math.Min(MaxFocusBypassPerDay, used + 1));
+        }, now);
+    }
+
     private void Mutate(Action<State> change, DateTimeOffset now)
     {
         lock (_gate)

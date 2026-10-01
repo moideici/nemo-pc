@@ -77,6 +77,7 @@ internal sealed class SessionRunner
     private Plan? _plan;
     private DateTimeOffset _planObtainedAt;
     private string _lastPlanError = "";
+    private string? _lastUnreliableNote;
     /// <summary>Plafonds internes (préavis, plafond de verrou, âges de confiance…) — corrigeables sur /planning
     /// (voir RefreshPlanConfigAsync). Repli sur les défauts codés en dur tant qu'aucun fetch n'a réussi.</summary>
     private SchedulerOptions _schedulerOptions = new();
@@ -119,6 +120,7 @@ internal sealed class SessionRunner
     }
 
     public bool IsLocked => _lock.IsLocked;
+    public string DeviceId => _state.DeviceId;
 
     /// <summary>Voir <see cref="StateStore.AutostartOptOut"/> (un seul propriétaire du fichier d'état : ce runner).</summary>
     public bool AutostartOptOut => _state.AutostartOptOut;
@@ -211,6 +213,13 @@ internal sealed class SessionRunner
             _lastPlanError = "";
             _cache.Save(plan, _planObtainedAt);
             Log.Info($"Planning reçu : fiable={plan.Reliable}, {plan.AllSessions.Count()} session(s) sur 3 jours.");
+            // Dire POURQUOI (une fois par changement de raison), pour que l'élève et le journal sachent qu'aucun verrou ne viendra.
+            var unreliable = PlanReliability.Message(plan);
+            if (unreliable != _lastUnreliableNote)
+            {
+                _lastUnreliableNote = unreliable;
+                if (unreliable is not null) Log.Warn($"Planning NON FIABLE ({plan.ReliableReason ?? "raison inconnue"}) : {unreliable}");
+            }
         }
         catch (NemoApiException ex)
         {
@@ -775,6 +784,7 @@ internal sealed class SessionRunner
         Func<Task<string?>>? remoteWait = null)
     {
         _starting = true;
+        var leaseHeld = false; // bail du verrou unique (téléphone + PC) obtenu : à rendre à la fin
         var lockRan = false; // le verrou a-t-il DÉJÀ tourné jusqu'au bout ? Une exception après ne veut pas dire « démarrage impossible »
         try
         {
@@ -807,6 +817,20 @@ internal sealed class SessionRunner
             var reserveUrl = reserve is not null && DateTimeOffset.Now - reserve.CachedAt < ReserveMaxAge ? reserve.ExerciseUrl : null;
 
             var lockSession = new LockSession(session, DateTimeOffset.Now, _lockMaxDuration);
+            // Verrou UNIQUE téléphone + PC : on demande le bail AVANT de verrouiller. Refus explicite = on ne verrouille pas ;
+            // panne / délai (4 s) / route absente = on verrouille comme avant (jamais d'enfermement ni d'attente bloquante).
+            var lease = await LockLease.AcquireAsync(_api, session.Id, _state.DeviceId, lockSession.EndsAt);
+            if (!lease.ShouldLock)
+            {
+                Log.Info($"Session {session.Id} : {lease.DeniedMessage} — pas de verrou sur ce PC.");
+                _tray.Notify("Nemo", lease.DeniedMessage + ".");
+                _state.MarkHandled(session.Id, DateTimeOffset.Now);
+                if (onFailed is not null) onFailed(new InvalidOperationException(lease.DeniedMessage));
+                return;
+            }
+            leaseHeld = lease.Outcome == LeaseOutcome.Granted;
+            if (lease.Outcome == LeaseOutcome.Fallback)
+                Log.Warn($"Session {session.Id} : bail du verrou indisponible ({lease.Detail}) — on verrouille quand même.");
             _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
             if (onStarted is not null) onStarted(lockSession);
             else _tray.Notify("Session de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
@@ -857,6 +881,7 @@ internal sealed class SessionRunner
         {
             _starting = false;
             _activeSharedLockSession = null;
+            if (leaseHeld) _ = LockLease.ReleaseAsync(_api, session.Id, _state.DeviceId); // fin, sortie ou abandon : on rend le bail
         }
     }
 
@@ -1268,7 +1293,7 @@ internal sealed class SessionRunner
         // Suspendu / désactivé : c'est l'information utile — plus aucun verrou ne viendra, fiabilité du planning ou non.
         if (SessionScheduler.DescribeLockStatus(_schedulerOptions, DateTimeOffset.Now) is { } lockNote) return lockNote;
         if (_plan is null) return _lastPlanError.Length > 0 ? "Hors ligne : " + _lastPlanError : "Planning en cours de chargement…";
-        if (!_plan.Reliable) return "⚠ Planning non fiable : pas de verrou";
+        if (PlanReliability.Message(_plan) is { } unreliable) return "⚠ " + unreliable;
         return _lastPlanError.Length > 0 ? "Hors ligne (planning en cache)" : "Connecté";
     }
 }

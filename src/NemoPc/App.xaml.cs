@@ -107,7 +107,7 @@ public partial class App : System.Windows.Application
 
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
-        _focus = new FocusRunner(config, _tray, () => _runner.IsLocked);
+        _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
         _tray.OnSettings = () =>
         {
             var dialog = new SettingsWindow(config);

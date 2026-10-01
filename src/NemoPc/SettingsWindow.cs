@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using NemoPc.Core.Api;
+using NemoPc.Core.Scheduling;
 using NemoPc.Core.Storage;
 
 namespace NemoPc;
@@ -95,7 +96,7 @@ internal sealed class SettingsWindow : Window
             var plan = await new NemoApiClient(http, config).GetPlanAsync(3);
             var count = plan.AllSessions.Count();
             if (plan.Reliable) Charte.SetStatus(_status, StatusKind.Ok, $"Connexion OK — {count} session(s) prévue(s) sur 3 jours. Planning fiable.");
-            else Charte.SetStatus(_status, StatusKind.Highlight, $"Connexion OK — {count} session(s) prévue(s) sur 3 jours. Planning NON fiable (emploi du temps EcoleDirecte indisponible) : le PC ne se verrouillera pas.");
+            else Charte.SetStatus(_status, StatusKind.Highlight, $"Connexion OK — {count} session(s) prévue(s) sur 3 jours. Planning NON fiable, le PC ne se verrouillera pas. " + PlanReliability.Message(plan));
         }
         catch (NemoApiException ex)
         {
