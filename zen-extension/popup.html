@@ -3,21 +3,42 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { font-family: system-ui, sans-serif; width: 260px; padding: 12px; font-size: 13px; color: #222; }
-  h1 { font-size: 14px; margin: 0 0 10px; }
-  .status { font-weight: 600; margin-bottom: 8px; }
-  .status.ok { color: #1a7f37; }
-  .status.blocking { color: #c41230; }
-  .status.error { color: #c47a00; }
-  ul { margin: 4px 0; padding-left: 18px; }
-  .meta { color: #777; font-size: 11px; margin-top: 10px; }
+  @font-face { font-family: "Bricolage Grotesque"; font-weight: 800; src: url(fonts/bricolage-grotesque-latin-800-normal.woff2) format("woff2"); }
+  @font-face { font-family: "Atkinson Hyperlegible"; font-weight: 400; src: url(fonts/atkinson-hyperlegible-latin-400-normal.woff2) format("woff2"); }
+  @font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; src: url(fonts/atkinson-hyperlegible-latin-700-normal.woff2) format("woff2"); }
+  @font-face { font-family: "DM Mono"; font-weight: 400; src: url(fonts/dm-mono-latin-400-normal.woff2) format("woff2"); }
+  /* Charte Nemo V1 : paires fond/texte toujours definies ensemble ; texte sur fluo = toujours encre. */
+  :root {
+    --bg: #FCFAF4; --card: #FFFFFF; --ink: #11161F; --muted: #4B5361;
+    --jaune: #F5EA4D; --corail: #FF8A6D; --vert: #7BE595; --rose: #FF99C1; --ciel: #BED8FF; --encre: #11161F;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0E141F; --card: #1A2230; --ink: #F3F2EC; --muted: #B8BCC6; }
+  }
+  html, body { background: var(--bg); color: var(--ink); }
+  body { font-family: "Atkinson Hyperlegible", system-ui, sans-serif; width: 280px; margin: 0; padding: 14px 14px 17px; font-size: 14px; }
+  .logo { font-family: "Bricolage Grotesque", system-ui, sans-serif; font-weight: 800; font-size: 26px; line-height: 1; display: flex; align-items: center; gap: 2px; margin: 0 0 4px; }
+  .logo .t { box-shadow: inset 0 -0.2em 0 var(--jaune); }
+  @media (prefers-color-scheme: dark) { .logo .t { box-shadow: none; } }
+  .logo .b { width: 14px; height: 14px; border-radius: 50%; background: var(--corail); border: 2px solid var(--ink); margin-top: 5px; }
+  h1 { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; }
+  .card { background: var(--card); border: 2px solid var(--ink); border-radius: 14px; box-shadow: 3px 3px 0 var(--ink); padding: 12px 14px; }
+  .status { display: inline-block; font-weight: 700; padding: 3px 12px 4px; border: 2px solid var(--ink); border-radius: 999px; color: var(--encre); background: var(--ciel); }
+  .status.ok { background: var(--vert); }
+  .status.blocking { background: var(--ciel); }
+  .status.error { background: var(--rose); }
+  ul { margin: 10px 0 0; padding-left: 18px; font-family: "DM Mono", ui-monospace, monospace; font-size: 13px; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 10px; }
 </style>
 </head>
 <body>
-<h1>Nemo Focus Blocker</h1>
+<div class="logo"><span class="t">nem</span><span class="b"></span></div>
+<h1>Focus Blocker</h1>
+<div class="card">
 <div id="status" class="status">Chargement…</div>
 <div id="domains"></div>
 <div id="meta" class="meta"></div>
+</div>
 <script src="popup.js"></script>
 </body>
 </html>

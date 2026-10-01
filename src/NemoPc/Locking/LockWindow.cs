@@ -17,25 +17,24 @@ namespace NemoPc.Locking;
 /// </summary>
 internal sealed class LockWindow : Window
 {
-    private static readonly Brush Panel = new SolidColorBrush(Color.FromRgb(0x1B, 0x23, 0x2C));
-
     private readonly bool _locked;
     private readonly WebView2 _web = new();
     private readonly TextBlock _title = new();
     private readonly TextBlock _countdown = new();
     private readonly TextBlock _notice = new();
-    private readonly Button _restart = new();
-    private readonly Button _finish = new();
+    private readonly Border _noticeHost = new();
+    private Button _restart = new();
+    private Button _finish = new();
     private Forms.Screen? _screen;
     private string _allowedHost = "";
     private int _loadFailures;
 
-    public LockWindow(bool locked, string title)
+    public LockWindow(bool locked, string title, bool previewBar = false)
     {
         _locked = locked;
         Title = title;
-        Background = new SolidColorBrush(Color.FromRgb(0x0F, 0x14, 0x19));
-        FontFamily = new FontFamily("Segoe UI");
+        Charte.StyleWindow(this);
+        _web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(Charte.Bg.R, Charte.Bg.G, Charte.Bg.B);
         WindowStartupLocation = WindowStartupLocation.Manual;
         if (locked)
         {
@@ -55,51 +54,80 @@ internal sealed class LockWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var bar = new DockPanel { Background = Panel, LastChildFill = true };
+        var bar = new DockPanel { LastChildFill = true, Margin = new Thickness(12, 8, 12, 8) };
+        var logo = Charte.Logo(24);
+        logo.VerticalAlignment = VerticalAlignment.Center;
+        logo.Margin = new Thickness(4, 0, 14, 0);
+        DockPanel.SetDock(logo, Dock.Left);
+
         _title.Text = title;
-        _title.Foreground = Brushes.White;
-        _title.FontSize = 16;
-        _title.FontWeight = FontWeights.SemiBold;
-        _title.Margin = new Thickness(16, 10, 16, 10);
+        _title.Foreground = Charte.InkBrush;
+        _title.FontFamily = Charte.Display;
+        _title.FontSize = 18;
+        _title.Margin = new Thickness(0, 0, 14, 0);
         _title.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(_title, Dock.Left);
 
-        _countdown.Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xD4, 0xDF));
+        // Chrono en DM Mono dans une pastille carte (texte encre/craie sur carte : paire définie ensemble).
+        _countdown.Foreground = Charte.InkBrush;
+        _countdown.FontFamily = Charte.Mono;
         _countdown.FontSize = 15;
-        _countdown.Margin = new Thickness(16, 10, 16, 10);
         _countdown.VerticalAlignment = VerticalAlignment.Center;
-        DockPanel.SetDock(_countdown, Dock.Right);
+        var countdownPill = new Border
+        {
+            Background = Charte.CardBrush, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(Charte.Stroke),
+            CornerRadius = new CornerRadius(Charte.Radius), Padding = new Thickness(12, 3, 12, 4), Margin = new Thickness(8, 0, 4, 0),
+            Child = _countdown
+        };
+        DockPanel.SetDock(countdownPill, Dock.Right);
 
-        _restart.Content = "Nouvelle série";
-        _restart.Visibility = Visibility.Collapsed;
-        _restart.Margin = new Thickness(8, 8, 8, 8);
-        _restart.Padding = new Thickness(14, 4, 14, 4);
-        _restart.Click += (_, _) => RestartRequested?.Invoke();
+        var restart = Charte.MakeButton("Nouvelle série");
+        restart.Padding = new Thickness(14, 4, 14, 5);
+        restart.Margin = new Thickness(8, 0, 0, 0);
+        restart.Visibility = Visibility.Collapsed;
+        restart.Click += (_, _) => RestartRequested?.Invoke();
+        _restart = restart;
         DockPanel.SetDock(_restart, Dock.Right);
 
-        _finish.Content = "Terminer la révision";
-        _finish.Visibility = Visibility.Collapsed;
-        _finish.Margin = new Thickness(8, 8, 8, 8);
-        _finish.Padding = new Thickness(14, 4, 14, 4);
-        _finish.Click += (_, _) => FinishRequested?.Invoke();
+        var finish = Charte.MakeButton("Terminer la révision", ButtonKind.Primary);
+        finish.Padding = new Thickness(14, 4, 14, 5);
+        finish.Margin = new Thickness(8, 0, 0, 0);
+        finish.Visibility = Visibility.Collapsed;
+        finish.Click += (_, _) => FinishRequested?.Invoke();
+        _finish = finish;
         DockPanel.SetDock(_finish, Dock.Right);
 
-        _notice.Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xC9, 0x4C));
+        // Avis = surlignage jaune, texte encre fixe.
+        _notice.Foreground = Charte.FixedInkBrush;
+        _notice.FontFamily = Charte.Body;
         _notice.FontSize = 14;
-        _notice.Margin = new Thickness(8, 10, 8, 10);
-        _notice.VerticalAlignment = VerticalAlignment.Center;
+        _notice.FontWeight = FontWeights.Bold;
         _notice.TextTrimming = TextTrimming.CharacterEllipsis;
+        _noticeHost.Background = Charte.B(Charte.Jaune);
+        _noticeHost.BorderBrush = Charte.InkBrush;
+        _noticeHost.BorderThickness = new Thickness(Charte.Stroke);
+        _noticeHost.CornerRadius = new CornerRadius(Charte.Radius);
+        _noticeHost.Padding = new Thickness(12, 3, 12, 4);
+        _noticeHost.HorizontalAlignment = HorizontalAlignment.Left;
+        _noticeHost.VerticalAlignment = VerticalAlignment.Center;
+        _noticeHost.Visibility = Visibility.Collapsed;
+        _noticeHost.Child = _notice;
 
+        bar.Children.Add(logo);
         bar.Children.Add(_title);
-        bar.Children.Add(_countdown);
+        bar.Children.Add(countdownPill);
         bar.Children.Add(_finish);
         bar.Children.Add(_restart);
-        bar.Children.Add(_notice);
-        if (!locked) bar.Visibility = Visibility.Collapsed;
+        bar.Children.Add(_noticeHost);
+        var barFrame = new Border
+        {
+            Background = Charte.CardBrush, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(0, 0, 0, Charte.Stroke), Child = bar
+        };
+        if (!locked && !previewBar) barFrame.Visibility = Visibility.Collapsed;
 
-        Grid.SetRow(bar, 0);
+        Grid.SetRow(barFrame, 0);
         Grid.SetRow(_web, 1);
-        root.Children.Add(bar);
+        root.Children.Add(barFrame);
         root.Children.Add(_web);
         Content = root;
 
@@ -218,6 +246,7 @@ internal sealed class LockWindow : Window
     public void ShowNotice(string text, string? restartLabel, bool offerFinish)
     {
         _notice.Text = text;
+        _noticeHost.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
         _restart.Content = restartLabel ?? "Nouvelle série";
         _restart.Visibility = restartLabel is null ? Visibility.Collapsed : Visibility.Visible;
         _finish.Visibility = offerFinish ? Visibility.Visible : Visibility.Collapsed;

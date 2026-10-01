@@ -23,18 +23,20 @@ namespace NemoPc;
 ///                            l'envoi automatique du message (voir ClaudeBuildPrompt) marche bien SANS
 ///                            personne devant l'écran ; l'exercice obtenu est ensuite mis en réserve hors
 ///                            ligne (voir --cache-reserve), jamais jeté
+///   --preview NOM            aperçu d'une fenêtre à la charte (settings|resume|confirm|cover|lockbar), sans verrou ;
+///                            avec --theme dark|light et --shot fichier.png (capture puis quitte) — voir UiPreview
 ///   --cache-reserve URL      pré-visite URL (service worker de nemo-https) et l'enregistre comme réserve
 ///                            hors ligne — rejouable seul, sans reconstruire une session via --test-prewarm
 /// « --apply-hosts » (interne, voir HostsBlocker) est intercepté encore plus tôt, dans Program.cs, avant
 /// toute initialisation WPF — jamais vu ici.
 /// </summary>
-internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl)
+internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null)
 {
     public static Options Parse(string[] args)
     {
         string? Value(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         int? Int(string name) => int.TryParse(Value(name), out var n) ? n : null;
-        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"));
+        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"));
     }
 }
 
@@ -56,6 +58,13 @@ public partial class App : System.Windows.Application
         };
 
         var options = Options.Parse(e.Args);
+        if (options.Theme is { } theme) Charte.IsDark = string.Equals(theme, "dark", StringComparison.OrdinalIgnoreCase);
+        if (options.Preview is { } preview)
+        {
+            // Aperçu d'UI : pas de mutex d'instance unique (l'app installée peut tourner), aucun effet de bord.
+            await UiPreview.RunAsync(preview, options.Shot);
+            return;
+        }
         var name = "NemoPc-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppPaths.DataDir)))[..16];
         _singleInstance = new Mutex(true, name, out var first);
         if (!first)

@@ -19,16 +19,20 @@ internal sealed class CoverWindow : Window
         Topmost = true;
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        Background = new SolidColorBrush(Color.FromRgb(0x0F, 0x14, 0x19));
-        Content = new TextBlock
-        {
-            Text = "Session de révision en cours",
-            Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x99, 0xA8)),
-            FontFamily = new FontFamily("Segoe UI"),
-            FontSize = 28,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        Background = Charte.GridBrush();
+        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var logo = Charte.Logo(96);
+        logo.HorizontalAlignment = HorizontalAlignment.Center;
+        stack.Children.Add(logo);
+        var title = Charte.Title("Session de révision en cours", 32);
+        title.Margin = new Thickness(0, 28, 0, 0);
+        title.TextAlignment = TextAlignment.Center;
+        stack.Children.Add(title);
+        var hint = Charte.Caption("Continue sur l'autre écran");
+        hint.Margin = new Thickness(0, 10, 0, 0);
+        hint.HorizontalAlignment = HorizontalAlignment.Center;
+        stack.Children.Add(hint);
+        Content = stack;
         Closing += (_, e) =>
         {
             if (!AllowClose) e.Cancel = true;

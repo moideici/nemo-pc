@@ -147,3 +147,12 @@ passer par la fenêtre de paramètres.
   `NemoApiClient`, stockage (état, configuration chiffrée, cache du planning).
 - `src/NemoPc` — WPF + WebView2 : fenêtres du verrou, icône de la barre des tâches, paramètres, orchestration.
 - `tests/NemoPc.Tests` — xUnit sur le cœur.
+
+## Charte graphique
+
+Les surfaces natives (barre du verrou, recouvrement des écrans secondaires, paramètres, reprise, confirmation, menu du
+tray, popup de l'extension Zen) suivent la charte Nemo V1 : `src/NemoPc/Charte.cs` (palette clair/sombre selon Windows,
+ou `NEMO_THEME=dark|light`), polices embarquées dans `src/NemoPc/Assets/Fonts` (OFL), icône du tray = la bulle
+(`scripts/make-icon.ps1` régénère `app.ico`). Aperçu sans verrou :
+`NemoPc.exe --preview settings|resume|confirm|cover|lockbar|tray --theme dark|light --shot fichier.png`.
+Les notifications (bulles Windows) et les pages web (WebView2) ne sont pas stylables ici.

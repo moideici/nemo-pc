@@ -26,30 +26,30 @@ internal sealed class ResumeChoiceWindow : Window
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
+        Charte.StyleWindow(this);
+        Background = Charte.GridBrush();
         Topmost = true;
 
-        var panel = new StackPanel { Margin = new Thickness(20) };
-        panel.Children.Add(new TextBlock
-        {
-            Text = $"{description} a été interrompue (PC en veille, fenêtre fermée, ou l'app a planté) avant la fin.",
-            TextWrapping = TextWrapping.Wrap,
-            FontWeight = FontWeights.SemiBold
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = "Tu peux la reprendre là où tu t'es arrêté, en recommencer une nouvelle, ou fermer cette fenêtre pour plus tard.",
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = System.Windows.Media.Brushes.Gray,
-            Margin = new Thickness(0, 4, 0, 16)
-        });
+        var panel = new StackPanel { Margin = new Thickness(24) };
+        panel.Children.Add(Charte.Logo(36));
+        var title = Charte.Title("Session interrompue", 22);
+        title.Margin = new Thickness(0, 14, 0, 12);
+        panel.Children.Add(title);
 
-        var resume = new Button { Content = "Reprendre la session en cours", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
-        var fresh = new Button { Content = freshLabel, Padding = new Thickness(12, 6, 12, 6) };
+        var card = new StackPanel();
+        card.Children.Add(Charte.Body14($"{description} a été interrompue (PC en veille, fenêtre fermée, ou l'app a planté) avant la fin.", bold: true));
+        var more = Charte.Body14("Tu peux la reprendre là où tu t'es arrêté, en recommencer une nouvelle, ou fermer cette fenêtre pour plus tard.", muted: true);
+        more.Margin = new Thickness(0, 6, 0, 0);
+        card.Children.Add(more);
+        panel.Children.Add(Charte.Card3(card));
+
+        var resume = Charte.MakeButton("Reprendre la session en cours", ButtonKind.Primary);
+        resume.IsDefault = true;
+        var fresh = Charte.MakeButton(freshLabel);
         resume.Click += (_, _) => { Choice = ResumeChoice.Resume; Close(); };
         fresh.Click += (_, _) => { Choice = ResumeChoice.Fresh; Close(); };
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
         buttons.Children.Add(resume);
         buttons.Children.Add(fresh);
         panel.Children.Add(buttons);

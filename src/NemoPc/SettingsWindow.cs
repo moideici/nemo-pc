@@ -10,39 +10,51 @@ internal sealed class SettingsWindow : Window
 {
     private readonly TextBox _url = new();
     private readonly PasswordBox _token = new();
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
-    private readonly Button _test = new() { Content = "Tester la connexion", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0) };
-    private readonly Button _save = new() { Content = "Enregistrer", Padding = new Thickness(12, 4, 12, 4), IsDefault = true };
+    private readonly Border _status = new() { Margin = new Thickness(0, 12, 3, 0), Visibility = Visibility.Collapsed };
+    private readonly Button _test = Charte.MakeButton("Tester la connexion");
+    private readonly Button _save = Charte.MakeButton("Enregistrer", ButtonKind.Primary);
 
     public AppConfig? Result { get; private set; }
 
     public SettingsWindow(AppConfig? current)
     {
         Title = "Nemo — paramètres";
-        Width = 520;
+        Width = 540;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
+        Charte.StyleWindow(this);
+        Background = Charte.GridBrush();
         Topmost = true;
+        _save.IsDefault = true;
 
         _url.Text = current?.ServerUrl ?? AppConfig.DefaultServerUrl;
         _token.Password = current?.Token ?? "";
+        Charte.StyleField(_url);
+        Charte.StyleField(_token);
 
-        var panel = new StackPanel { Margin = new Thickness(20) };
-        panel.Children.Add(new TextBlock { Text = "Adresse du serveur", FontWeight = FontWeights.SemiBold });
-        panel.Children.Add(_url);
-        panel.Children.Add(new TextBlock { Text = "Jeton (ou lien « …/?key=nm_… »)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) });
-        panel.Children.Add(_token);
-        panel.Children.Add(new TextBlock
-        {
-            Text = "Le jeton est chiffré sur ce PC (compte Windows). Il donne accès à TON planning et à tes exercices.",
-            Foreground = System.Windows.Media.Brushes.Gray,
-            FontSize = 12,
-            Margin = new Thickness(0, 4, 0, 0),
-            TextWrapping = TextWrapping.Wrap
-        });
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
+        var panel = new StackPanel { Margin = new Thickness(24) };
+        panel.Children.Add(Charte.Logo(40));
+        var title = Charte.Title("Paramètres", 24);
+        title.Margin = new Thickness(0, 14, 0, 14);
+        panel.Children.Add(title);
+
+        var form = new StackPanel();
+        form.Children.Add(Charte.Caption("Adresse du serveur"));
+        _url.Margin = new Thickness(0, 4, 0, 0);
+        form.Children.Add(_url);
+        var tokenLabel = Charte.Caption("Jeton (ou lien « …/?key=nm_… »)");
+        tokenLabel.Margin = new Thickness(0, 14, 0, 0);
+        form.Children.Add(tokenLabel);
+        _token.Margin = new Thickness(0, 4, 0, 0);
+        form.Children.Add(_token);
+        var hint = Charte.Body14("Le jeton est chiffré sur ce PC (compte Windows). Il donne accès à TON planning et à tes exercices.", muted: true);
+        hint.FontSize = 13;
+        hint.Margin = new Thickness(0, 8, 0, 0);
+        form.Children.Add(hint);
+        panel.Children.Add(Charte.Card3(form, Charte.Ink));
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
         buttons.Children.Add(_test);
         buttons.Children.Add(_save);
         panel.Children.Add(buttons);
@@ -53,18 +65,20 @@ internal sealed class SettingsWindow : Window
         _save.Click += (_, _) => Save();
     }
 
+    private void Fail(string text) => Charte.SetStatus(_status, StatusKind.Error, text);
+
     private AppConfig? Read()
     {
         var url = AppConfig.NormalizeServerUrl(_url.Text);
         var token = AppConfig.ExtractToken(_token.Password);
         if (url is null)
         {
-            _status.Text = "Adresse du serveur invalide.";
+            Fail("Adresse du serveur invalide.");
             return null;
         }
         if (token.Length == 0)
         {
-            _status.Text = "Colle ton jeton.";
+            Fail("Colle ton jeton.");
             return null;
         }
         return new AppConfig(url, token);
@@ -74,18 +88,18 @@ internal sealed class SettingsWindow : Window
     {
         if (Read() is not { } config) return;
         _test.IsEnabled = false;
-        _status.Text = "Connexion…";
+        Charte.SetStatus(_status, StatusKind.Info, "Connexion…");
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
             var plan = await new NemoApiClient(http, config).GetPlanAsync(3);
             var count = plan.AllSessions.Count();
-            _status.Text = $"Connexion OK — {count} session(s) prévue(s) sur 3 jours. " +
-                (plan.Reliable ? "Planning fiable." : "⚠ Planning NON fiable (emploi du temps EcoleDirecte indisponible) : le PC ne se verrouillera pas.");
+            if (plan.Reliable) Charte.SetStatus(_status, StatusKind.Ok, $"Connexion OK — {count} session(s) prévue(s) sur 3 jours. Planning fiable.");
+            else Charte.SetStatus(_status, StatusKind.Highlight, $"Connexion OK — {count} session(s) prévue(s) sur 3 jours. Planning NON fiable (emploi du temps EcoleDirecte indisponible) : le PC ne se verrouillera pas.");
         }
         catch (NemoApiException ex)
         {
-            _status.Text = ex.Status == 401 ? "Jeton refusé (401)." : "Échec : " + ex.Message;
+            Fail(ex.Status == 401 ? "Jeton refusé (401)." : "Échec : " + ex.Message);
         }
         finally
         {

@@ -1013,9 +1013,9 @@ internal sealed class SessionRunner
         window.Closing += (_, e) =>
         {
             if (hasExercise) return; // l'exercice affiché est déjà mémorisé (resumable) : fermer est sans risque
-            if (System.Windows.MessageBox.Show(window,
+            if (!ConfirmDialog.Ask(window, "Fermer Nemo ?",
                     "La construction avec Claude est encore en cours : fermer maintenant l'abandonne (tu pourras reprendre au prochain « Réviser maintenant »).",
-                    "Fermer Nemo ?", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes)
+                    "Fermer", "Rester"))
                 e.Cancel = true;
         };
         window.Closed += (_, _) =>

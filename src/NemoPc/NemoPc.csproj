@@ -27,6 +27,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Resource Include="Assets\Fonts\*.ttf" />
+    <Resource Include="app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\NemoPc.Core\NemoPc.Core.csproj" />
   </ItemGroup>
 

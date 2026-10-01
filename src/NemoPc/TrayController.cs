@@ -37,7 +37,7 @@ internal sealed class TrayController : IDisposable
 
     public TrayController()
     {
-        var menu = new Forms.ContextMenuStrip();
+        var menu = new Forms.ContextMenuStrip { Font = TrayTheme.MenuFont(), Renderer = TrayTheme.Renderer(), ShowImageMargin = false, ShowCheckMargin = true };
         var free = new Forms.ToolStripMenuItem("Réviser maintenant (sans verrou)");
         var freeNormal = new Forms.ToolStripMenuItem("Session complète");
         var freeReview = new Forms.ToolStripMenuItem("Revoir aujourd'hui");
@@ -141,18 +141,23 @@ internal sealed class TrayController : IDisposable
         _icon.Dispose();
     }
 
-    /// <summary>Icône de l'exe (app.ico, embarquée à la compilation) pour que la barre des tâches et le
-    /// raccourci du menu Démarrer montrent la même icône ; repli généré si l'exe n'en a pas.</summary>
+    /// <summary>La bulle Nemo (app.ico embarquée en ressource : cadre 16/24/32 px choisi selon l'écran, net à tous les
+    /// DPI) ; repli : icône de l'exe, puis bulle dessinée.</summary>
     private static Icon MakeIcon()
     {
         try
         {
+            var info = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/app.ico"));
+            return new Icon(info.Stream, Forms.SystemInformation.SmallIconSize);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Icône embarquée illisible, repli : " + ex.Message);
+        }
+        try
+        {
             var exe = Environment.ProcessPath;
-            if (exe is not null)
-            {
-                var icon = Icon.ExtractAssociatedIcon(exe);
-                if (icon is not null) return icon;
-            }
+            if (exe is not null && Icon.ExtractAssociatedIcon(exe) is { } icon) return icon;
         }
         catch (Exception ex)
         {
@@ -164,11 +169,10 @@ internal sealed class TrayController : IDisposable
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.Transparent);
-            using var fill = new SolidBrush(Color.FromArgb(0x2F, 0x6F, 0xEB));
-            g.FillEllipse(fill, 1, 1, 30, 30);
-            using var font = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString("N", font, Brushes.White, new RectangleF(0, 1, 32, 32), format);
+            using var fill = new SolidBrush(Color.FromArgb(0xFF, 0x8A, 0x6D));
+            g.FillEllipse(fill, 2, 2, 28, 28);
+            using var ring = new Pen(Color.FromArgb(0x11, 0x16, 0x1F), 3);
+            g.DrawEllipse(ring, 2, 2, 28, 28);
         }
         return Icon.FromHandle(bmp.GetHicon());
     }
