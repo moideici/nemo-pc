@@ -236,6 +236,21 @@ internal sealed class SessionRunner
             if (_lock.IsLocked) return;
             var summary = await _api.GetReviewTodayAsync();
             if (!ReviewNotificationPolicy.ShouldNotify(summary, _plan, now, _state.LastReviewNotified, busy: _lock.IsLocked)) return;
+            // Le téléphone notifie la même révision : le premier appareil qui réclame le fait, l'autre se tait. Panne réseau :
+            // on notifie quand même (jamais zéro notification).
+            try
+            {
+                if (!await _api.ClaimReviewNoticeAsync(_state.DeviceId))
+                {
+                    Log.Info("Révision du jour : déjà annoncée par un autre appareil, pas de seconde notification.");
+                    _state.SaveLastReviewNotified(now.ToString("yyyy-MM-dd"));
+                    return;
+                }
+            }
+            catch (NemoApiException ex)
+            {
+                Log.Warn("Révision du jour : réclamation impossible (" + ex.Message + "), notification quand même.");
+            }
             _state.SaveLastReviewNotified(now.ToString("yyyy-MM-dd"));
             var top = summary.Lists[0];
             var questions = Math.Min(summary.Due, 20);

@@ -33,6 +33,22 @@ public sealed class NemoApiClient
     public Task<ReviewSummary> GetReviewTodayAsync(CancellationToken ct = default) =>
         SendAsync<ReviewSummary>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/review/today"), Plan.Json, ct);
 
+    /// <summary>
+    /// « Qui notifie la révision du jour ? » : le téléphone et ce PC lisent la même échéance, chacun annonçait donc la
+    /// sienne. Le PREMIER appareil qui réclame (par jour) fait la notification ; vrai = c'est à nous. Une panne réseau lève
+    /// une exception : l'appelant notifie alors quand même (mieux vaut un doublon qu'aucune notification).
+    /// </summary>
+    public async Task<bool> ClaimReviewNoticeAsync(string deviceId, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/notice/claim")
+        {
+            Content = JsonContent.Create(new { kind = "review", deviceId })
+        };
+        return (await SendAsync<NoticeClaimResponse>(request, Plan.Json, ct).ConfigureAwait(false)).Claimed;
+    }
+
+    private sealed record NoticeClaimResponse(bool Claimed);
+
     /// <summary>Prépare la série de révision d'une liste (les notions dues, 20 au plus) et renvoie son adresse.</summary>
     public Task<StartedReview> StartReviewAsync(string? listId = null, CancellationToken ct = default)
     {

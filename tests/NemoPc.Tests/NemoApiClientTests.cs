@@ -47,6 +47,20 @@ public class NemoApiClientTests
     }
 
     [Fact]
+    public async Task ClaimReviewNotice_dit_si_c_est_a_ce_PC_de_notifier()
+    {
+        var (client, handler) = Make(_ => Json(HttpStatusCode.OK, "{\"claimed\":false}"));
+        Assert.False(await client.ClaimReviewNoticeAsync("dev1"));
+        var call = Assert.Single(handler.Calls);
+        Assert.Equal("https://nemo.test/api/notice/claim", call.Url);
+        Assert.Contains("\"deviceId\":\"dev1\"", call.Body);
+        Assert.Contains("\"kind\":\"review\"", call.Body);
+
+        var (again, _) = Make(_ => Json(HttpStatusCode.OK, "{\"claimed\":true}"));
+        Assert.True(await again.ClaimReviewNoticeAsync("dev1"));
+    }
+
+    [Fact]
     public async Task StartSession_poste_les_minutes_et_lit_le_lien_de_l_exercice()
     {
         var (client, handler) = Make(_ => Json(HttpStatusCode.OK,
