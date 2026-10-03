@@ -265,8 +265,8 @@ internal sealed class SessionRunner
             var questions = Math.Min(summary.Due, 20);
             _tray.NotifyActionable(
                 $"{summary.Due} notion{(summary.Due > 1 ? "s" : "")} à revoir aujourd'hui",
-                $"{top.Title}{(summary.Lists.Count > 1 ? $" et {summary.Lists.Count - 1} autre(s) liste(s)" : "")} — environ {Math.Max(3, questions / 2)} min. Clique pour réviser.",
-                () => _ = StartReviewAsync(top.Id));
+                $"{top.Title}{(summary.Lists.Count > 1 ? $" et {summary.Lists.Count - 1} autre(s) liste(s)" : "")} — environ {Math.Max(3, questions / 2)} min. Clique : Claude construit ta révision.",
+                () => _ = StartFreeSessionAsync(BuildReason.ReviewToday)); // Claude construit « Revoir aujourd'hui » (jamais 3 questions sèches)
         }
         catch (NemoApiException ex)
         {
