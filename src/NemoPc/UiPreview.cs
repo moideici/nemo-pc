@@ -39,6 +39,7 @@ internal static class UiPreview
             window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             window.Closing += (_, e) => e.Cancel = false;
             ((CoverWindow)window).AllowClose = true;
+            ((CoverWindow)window).ApplyState("Maths", "Second degré", 5, 1, 4);
         }
         window.Show();
         if (shotPath is null) return;
@@ -89,12 +90,15 @@ internal static class UiPreview
     {
         var w = new LockWindow(locked: false, "Session de révision", previewBar: true)
         {
-            Width = 1100,
-            Height = 330,
+            Width = 1400,
+            Height = 200,
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         w.SetCountdown(TimeSpan.FromSeconds(1342), DateTimeOffset.Now.AddSeconds(1342));
         w.ShowNotice("Claude prépare ta session…", "Relancer", true);
+        w.OnStage("Maths", "Second degré", announce: false);
+        foreach (var ok in new[] { true, false, true, true, true }) w.OnAnswer(ok, ok ? 0 : 0);
+        w.OnAnswer(true, 4);
         return w;
     }
 

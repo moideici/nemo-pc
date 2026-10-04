@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
 using System.Windows.Media;
-using System.Windows.Shapes;
 using Microsoft.Win32;
 
 namespace NemoPc;
@@ -121,29 +120,9 @@ internal static class Charte
 
     // ---- Formes --------------------------------------------------------------------------------------------------
 
-    /// <summary>Logo « nem » + bulle corail à la place du « o » ; surlignage jaune sous le mot sur papier (clair).</summary>
-    public static FrameworkElement Logo(double fontSize)
-    {
-        var text = new TextBlock { Text = "nem", FontFamily = Display, FontSize = fontSize, Foreground = InkBrush, VerticalAlignment = VerticalAlignment.Center };
-        var word = new Grid();
-        if (!IsDark)
-            word.Children.Add(new Border
-            {
-                Background = B(Jaune), Height = fontSize * 0.2, VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 0, fontSize * 0.2)
-            });
-        word.Children.Add(text);
-        var d = fontSize * 0.5;
-        var bubble = new Ellipse
-        {
-            Width = d, Height = d, Fill = B(Corail), Stroke = InkBrush, StrokeThickness = Math.Max(1.5, fontSize / 14),
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(fontSize * 0.04, fontSize * 0.1, 0, 0)
-        };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
-        row.Children.Add(word);
-        row.Children.Add(bubble);
-        return row;
-    }
+    /// <summary>Logo « nem » + bulle corail à la place du « o » (centrée sur les minuscules) ; surlignage jaune sous le mot
+    /// sur papier (clair). Animable : voir <see cref="LogoMark"/>.</summary>
+    public static LogoMark Logo(double fontSize) => new(fontSize);
 
     /// <summary>Pastille : fond fluo + texte encre fixe (jamais la couleur du thème), trait 2 px.</summary>
     public static Border Pill(string text, Color fill, bool mono = false) => new()

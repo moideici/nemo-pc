@@ -13,6 +13,11 @@ namespace NemoPc;
 ///                    verrouillé jusqu'à l'heure de fin ;
 ///   - offlineReady : le service worker a téléchargé TOUTES les étapes du parcours (une coupure ne peut plus le casser) ;
 ///   - outbox       : nombre de résultats encore en attente d'envoi.
+/// Et, pour le logo et le bandeau natifs (envoyés par public/static/logofx.js de nemo-https) : answer (juste/faux,
+/// série), transition (question suivante), stage (matière, ce qu'on va voir, annonce ou non), sessionEnd.
+///
+/// Troisième méthode, backToClaude() : la page de résultats l'appelle depuis son bouton « Retour à Claude » (le bouton
+/// n'apparaît que si la méthode existe) — la page de résultats reste affichée tant que l'élève ne l'a pas cliqué.
 /// </summary>
 internal static class WebShim
 {
@@ -38,6 +43,7 @@ internal static class WebShim
       };
       window.NemoAndroid = {
         onResultPosted: function () { post({ type: 'resultPosted', completed: lastCompleted }); },
+        backToClaude: function () { post({ type: 'backToClaude' }); },
         onNemoEvent: function (json) {
           try {
             var event = JSON.parse(json);

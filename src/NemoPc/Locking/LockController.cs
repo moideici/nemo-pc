@@ -32,6 +32,10 @@ internal sealed class LockController
     /// conversation à la fin de la session — c'est là que Claude reçoit le résultat et débriefe.</summary>
     public string? ClaudeConversationUrl { get; private set; }
 
+    /// <summary>Vrai si le DERNIER verrou s'est terminé sur la page de résultats laissée ouverte (session finie sur CE PC) :
+    /// c'est alors son bouton « Retour à Claude » qui ouvre Claude, pas l'appelant (voir SessionRunner).</summary>
+    public bool ResultsShown { get; private set; }
+
     /// <summary>Attente avant de recharger une page injoignable (voir <see cref="LockSession.ShouldAbortOnUnreachable"/>).</summary>
     private static readonly TimeSpan UnreachableRetryDelay = TimeSpan.FromSeconds(5);
 
@@ -72,6 +76,7 @@ internal sealed class LockController
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
         ClaudeConversationUrl = null;
+        ResultsShown = false;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
         var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host
@@ -86,6 +91,12 @@ internal sealed class LockController
 
         var unreachableNotice = false;
         var localNoticeShown = false;
+        // La session a été finie SUR CETTE PAGE (résultat posté ou enregistré localement) : à la fin, on garde la page de
+        // résultats au lieu de tout fermer. Faux pour une fin venue d'ailleurs (verrou partagé libéré par un autre PC).
+        var finishedHere = false;
+        // État affiché par le bandeau et les écrans secondaires (un écran branché en cours de route le reprend).
+        string stageSubject = "", stageSpec = "";
+        int answersCorrect = 0, answersWrong = 0, answerStreak = 0;
 
         void OnReady(string url)
         {
@@ -122,6 +133,16 @@ internal sealed class LockController
         var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var focus = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
 
+        string mainScreenDeviceName = ""; // écran de la fenêtre principale (voir RefreshCovers)
+        // Boutons « Retour à Claude » (page) et principal du bandeau : réassignés quand la page de résultats prend le relais.
+        Action onBack = () =>
+        {
+            // Série arrêtée avant la fin : le verrou continue, on le DIT (un bouton muet serait pire).
+            Log.Info("« Retour à Claude » pendant le verrou : la session n'est pas finie, le verrou continue.");
+            main.ShowNotice($"Série pas finie : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm} (ou relance une série).", "Nouvelle série", offerFinish: false);
+        };
+        Action onFinish = End;
+
         void End()
         {
             if (done.Task.IsCompleted) return;
@@ -138,10 +159,42 @@ internal sealed class LockController
             done.TrySetResult(session.Ended);
         }
 
+        /// <summary>Session menée au bout ICI : le PC est libéré (écrans secondaires rendus, plus de premier plan forcé),
+        /// mais la page de résultats reste à l'écran, avec « Retour à Claude » (bandeau et page) pour le débrief.</summary>
+        void ReleaseToResults()
+        {
+            if (done.Task.IsCompleted) return;
+            buildPhaseCts.Cancel();
+            tick.Stop();
+            focus.Stop();
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            foreach (var c in covers)
+            {
+                c.AllowClose = true;
+                c.Close();
+            }
+            covers.Clear();
+            main.EnterResultsMode("Session terminée — bravo ! Lis ton bilan, puis « Retour à Claude » pour le débrief.");
+            var claudeUrl = ClaudeConversationUrl ?? "https://claude.ai/new";
+            var gone = false;
+            void Back()
+            {
+                if (gone) return;
+                gone = true;
+                Log.Info(ClaudeConversationUrl is null ? "Retour à Claude : nouvelle conversation." : "Retour à Claude : conversation de la session.");
+                main.GoToClaude(claudeUrl);
+            }
+            onBack = Back;
+            onFinish = Back;
+            IsLocked = false;
+            ResultsShown = true;
+            Log.Info("Verrou terminé : Completed — page de résultats laissée ouverte, PC libéré.");
+            done.TrySetResult(LockEnd.Completed);
+        }
+
         // Ecran branché/débranché EN PLEIN VERROU (portable posé sur un dock, projecteur relié...) : sans ça, les
         // écrans de couverture étaient fixés une fois pour toutes au démarrage — un écran fraîchement branché
         // restait utilisable pendant tout le reste de la session.
-        string mainScreenDeviceName = "";
         void RefreshCovers()
         {
             if (done.Task.IsCompleted) return;
@@ -156,6 +209,7 @@ internal sealed class LockController
             foreach (var s in wanted.Where(s => !covers.Any(c => c.DeviceName == s.DeviceName)))
             {
                 var cover = new CoverWindow(s);
+                cover.ApplyState(stageSubject, stageSpec, answersCorrect, answersWrong, answerStreak);
                 covers.Add(cover);
                 cover.Show();
                 cover.ApplyBounds();
@@ -282,7 +336,9 @@ internal sealed class LockController
             main.SetCountdown(session.Remaining(now), session.EndsAt);
             if (session.Tick(now) != LockEnd.None)
             {
-                End();
+                // Finie ici (y compris hors ligne, une fois la grâce écoulée) : on garde la page de résultats ; sinon on ferme.
+                if (session.Ended == LockEnd.Completed && finishedHere) ReleaseToResults();
+                else End();
                 return;
             }
             // Session finie côté élève mais réseau coupé/lent : on lui explique pourquoi le PC ne se libère pas tout de suite.
@@ -308,8 +364,10 @@ internal sealed class LockController
             var end = session.OnResultPosted(completed);
             if (end == LockEnd.Completed)
             {
-                onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.CompletionRestart);
-                main.ShowNotice("Session terminée — bravo ! Nouvelle série, ou on s'arrête là ?", "Réitérer", offerFinish: true);
+                // Avant : la fenêtre se fermait au tick suivant (250 ms) et Claude s'ouvrait — la page de résultats n'était
+                // jamais vue. Désormais le PC est libéré mais la page reste, avec « Retour à Claude ».
+                finishedHere = true;
+                ReleaseToResults();
             }
             else
             {
@@ -318,7 +376,36 @@ internal sealed class LockController
             }
         };
         main.RestartRequested += () => onRestart();
-        main.FinishRequested += End;
+        main.FinishRequested += () => onFinish();
+        main.BackToClaudeRequested += () => onBack();
+        main.LocalResult += completed =>
+        {
+            if (completed != false) finishedHere = true;
+        };
+        // Logo et bandeau vivants : la fenêtre principale réagit d'elle-même (LockWindow.OnAnswer...), on relaie aux
+        // écrans secondaires et on retient l'état pour un écran branché en cours de route.
+        main.AnswerReceived += (correct, streak) =>
+        {
+            if (correct) answersCorrect++;
+            else answersWrong++;
+            answerStreak = streak;
+            foreach (var c in covers) c.OnAnswer(correct, streak);
+        };
+        main.TransitionReceived += () =>
+        {
+            foreach (var c in covers) c.OnTransition();
+        };
+        main.StageReceived += (subject, spec, announce) =>
+        {
+            if (string.IsNullOrWhiteSpace(subject)) return;
+            stageSubject = subject;
+            stageSpec = spec;
+            foreach (var c in covers) c.OnStage(subject, spec, announce);
+        };
+        main.SessionEndReceived += () =>
+        {
+            foreach (var c in covers) c.OnSessionEnd();
+        };
         main.OfflineReadyChanged += ready => session.OfflineReady = ready;
         main.LocalResult += completed => session.OnLocalResult(completed, DateTimeOffset.Now);
         main.PendingResultsChanged += pending =>

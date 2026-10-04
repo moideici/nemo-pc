@@ -2,14 +2,27 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Forms = System.Windows.Forms;
 
 namespace NemoPc.Locking;
 
-/// <summary>Recouvre les écrans SECONDAIRES pendant un verrou : sinon il suffirait de travailler sur l'autre écran.</summary>
+/// <summary>
+/// Recouvre les écrans SECONDAIRES pendant un verrou : sinon il suffirait de travailler sur l'autre écran.
+/// Pas un écran mort : le grand logo y vit au rythme de la session (mêmes réactions que le bandeau, voir
+/// <see cref="LogoMark"/>), la matière en cours s'y affiche — annoncée en grand quand elle change — avec le score et la série.
+/// </summary>
 internal sealed class CoverWindow : Window
 {
     private readonly Forms.Screen _screen;
+    private readonly LogoMark _logo;
+    private readonly TextBlock _caption;
+    private readonly TextBlock _subject;
+    private readonly Border _specPill;
+    private readonly TextBlock _spec;
+    private readonly TextBlock _score;
+    private readonly StackPanel _stagePanel;
+    private int _correct, _wrong;
 
     public CoverWindow(Forms.Screen screen)
     {
@@ -21,15 +34,44 @@ internal sealed class CoverWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         Background = Charte.GridBrush();
         var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var logo = Charte.Logo(96);
-        logo.HorizontalAlignment = HorizontalAlignment.Center;
-        stack.Children.Add(logo);
+        _logo = Charte.Logo(96);
+        _logo.HorizontalAlignment = HorizontalAlignment.Center;
+        stack.Children.Add(_logo);
         var title = Charte.Title("Session de révision en cours", 32);
         title.Margin = new Thickness(0, 28, 0, 0);
         title.TextAlignment = TextAlignment.Center;
+        title.HorizontalAlignment = HorizontalAlignment.Center;
         stack.Children.Add(title);
+
+        // Matière en cours (et ce qu'on va voir) : vide jusqu'à la première page d'exercice.
+        _caption = Charte.Caption("En ce moment");
+        _caption.HorizontalAlignment = HorizontalAlignment.Center;
+        _subject = Charte.Title("", 56);
+        _subject.HorizontalAlignment = HorizontalAlignment.Center;
+        _subject.TextAlignment = TextAlignment.Center;
+        _subject.Margin = new Thickness(0, 6, 0, 0);
+        _spec = new TextBlock { Foreground = Charte.FixedInkBrush, FontFamily = Charte.Body, FontSize = 18, FontWeight = FontWeights.Bold };
+        _specPill = new Border
+        {
+            Background = Charte.B(Charte.Ciel), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(Charte.Stroke),
+            CornerRadius = new CornerRadius(18), Padding = new Thickness(16, 5, 16, 6), Margin = new Thickness(0, 12, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center, Child = _spec, Visibility = Visibility.Collapsed
+        };
+        _stagePanel = new StackPanel
+        {
+            Margin = new Thickness(0, 34, 0, 0), Visibility = Visibility.Collapsed,
+            RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1)
+        };
+        _stagePanel.Children.Add(_caption);
+        _stagePanel.Children.Add(_subject);
+        _stagePanel.Children.Add(_specPill);
+        stack.Children.Add(_stagePanel);
+
+        _score = new TextBlock { Foreground = Charte.InkBrush, FontFamily = Charte.Mono, FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 22, 0, 0), Visibility = Visibility.Collapsed };
+        stack.Children.Add(_score);
+
         var hint = Charte.Caption("Continue sur l'autre écran");
-        hint.Margin = new Thickness(0, 10, 0, 0);
+        hint.Margin = new Thickness(0, 22, 0, 0);
         hint.HorizontalAlignment = HorizontalAlignment.Center;
         stack.Children.Add(hint);
         Content = stack;
@@ -51,5 +93,61 @@ internal sealed class CoverWindow : Window
         if (hwnd == IntPtr.Zero) return;
         var b = _screen.Bounds;
         NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, b.X, b.Y, b.Width, b.Height, NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_NOACTIVATE);
+    }
+
+    public void OnAnswer(bool correct, int streak)
+    {
+        if (correct) _correct++;
+        else _wrong++;
+        _logo.React(correct ? LogoReaction.Correct : LogoReaction.Wrong);
+        _logo.SetStreak(streak);
+        ShowScore(streak);
+    }
+
+    public void OnTransition() => _logo.React(LogoReaction.Hop);
+
+    public void OnSessionEnd() => _logo.React(LogoReaction.Done);
+
+    /// <summary>Nouvelle page : la matière s'affiche ; quand la page l'ANNONCE (début de parcours, changement de
+    /// matière), elle arrive en grand avec un rebond, comme l'annonce plein écran de la page web.</summary>
+    public void OnStage(string subject, string spec, bool announce)
+    {
+        if (string.IsNullOrWhiteSpace(subject)) return;
+        _subject.Text = subject;
+        _spec.Text = spec;
+        _specPill.Visibility = string.IsNullOrWhiteSpace(spec) ? Visibility.Collapsed : Visibility.Visible;
+        _caption.Text = (announce ? "Matière suivante" : "En ce moment").ToUpperInvariant();
+        _stagePanel.Visibility = Visibility.Visible;
+        _logo.React(LogoReaction.Hop);
+        if (!announce || !SystemParameters.ClientAreaAnimation || _stagePanel.RenderTransform is not ScaleTransform s) return;
+        var grow = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(650) };
+        grow.KeyFrames.Add(new EasingDoubleKeyFrame(0.4, KeyTime.FromPercent(0)));
+        grow.KeyFrames.Add(new EasingDoubleKeyFrame(1.12, KeyTime.FromPercent(0.55), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
+        grow.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromPercent(1), new QuadraticEase()));
+        s.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+        s.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+        _stagePanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300)));
+    }
+
+    /// <summary>Écran branché en cours de session : reprend l'état déjà connu (voir LockController).</summary>
+    public void ApplyState(string subject, string spec, int correct, int wrong, int streak)
+    {
+        _correct = correct;
+        _wrong = wrong;
+        if (!string.IsNullOrWhiteSpace(subject))
+        {
+            _subject.Text = subject;
+            _spec.Text = spec;
+            _specPill.Visibility = string.IsNullOrWhiteSpace(spec) ? Visibility.Collapsed : Visibility.Visible;
+            _stagePanel.Visibility = Visibility.Visible;
+        }
+        _logo.SetStreak(streak);
+        if (correct + wrong > 0) ShowScore(streak);
+    }
+
+    private void ShowScore(int streak)
+    {
+        _score.Text = $"✓ {_correct} juste{(_correct > 1 ? "s" : "")}   ✕ {_wrong} à revoir" + (streak >= 3 ? $"   ·   série ×{streak}" : "");
+        _score.Visibility = Visibility.Visible;
     }
 }

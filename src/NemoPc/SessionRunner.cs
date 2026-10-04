@@ -853,7 +853,9 @@ internal sealed class SessionRunner
             // était inaccessible : l'élève n'a alors rien à y retrouver.
             if (end == LockEnd.Completed)
             {
-                _ = OpenClaudeAfterSessionAsync(_lock.ClaudeConversationUrl);
+                // Finie sur CE PC : la page de résultats est restée ouverte, c'est son « Retour à Claude » qui y mène
+                // (avant, Claude s'ouvrait aussitôt par-dessus et le bilan n'était jamais lu). Finie ailleurs : comme avant.
+                if (!_lock.ResultsShown) _ = OpenClaudeAfterSessionAsync(_lock.ClaudeConversationUrl);
                 // Verrou partagé (voir pcLink.js) : les AUTRES PC encore verrouillés sur cette même session se
                 // libèrent à leur prochain sync — sans effet si aucun verrou partagé n'existait pour elle.
                 _ = CompleteSharedLockAsync(session.Id);
@@ -1064,6 +1066,7 @@ internal sealed class SessionRunner
         Action? onShown = null, Action<Exception>? onFailed = null)
     {
         var window = new LockWindow(locked: false, "Nemo — révision") { AllowClose = true };
+        window.ShowBar();
         var cts = new CancellationTokenSource();
         var hasExercise = resumeUrl is not null;
         // État « free » du sync : la fenêtre compte tant qu'elle est ouverte. Libérée une seule fois, à la fermeture OU
@@ -1146,13 +1149,20 @@ internal sealed class SessionRunner
             var restartReason = completed == false ? BuildReason.EarlyStopRestart : BuildReason.CompletionRestart;
             onRestart = () => _ = EnterBuildAsync(restartReason);
             window.ShowNotice(
-                completed == false ? "Série arrêtée — Réitérer, ou terminer ?" : "Terminé — bravo ! Réitérer, ou terminer ?",
-                "Réitérer", offerFinish: true);
+                completed == false ? "Série arrêtée — lis ton bilan, puis retourne voir Claude (ou réitère)." : "Terminé — bravo ! Lis ton bilan, puis « Retour à Claude » pour le débrief.",
+                "Réitérer", offerFinish: true, finishLabel: "Retour à Claude");
         };
         window.RestartRequested += () => onRestart();
-        // Terminé (série finie ou arrêtée puis "Terminer") : on revient directement sur Claude, comme la session
-        // verrouillée — la même conversation si on la connaît (Claude reçoit le résultat et débriefe), sinon une nouvelle.
-        window.FinishRequested += () => { _state.ClearFreeResumable(); _ = OpenClaudeAfterSessionAsync(claudeConversationUrl); window.Close(); };
+        // « Retour à Claude » (bandeau ou bouton de la page de résultats) : la page de résultats est restée affichée
+        // jusque-là ; CETTE fenêtre bascule sur la conversation qui a construit la session (Claude reçoit le résultat et
+        // débriefe), sinon une nouvelle.
+        void BackToClaude()
+        {
+            _state.ClearFreeResumable();
+            window.GoToClaude(claudeConversationUrl ?? "https://claude.ai/new");
+        }
+        window.FinishRequested += BackToClaude;
+        window.BackToClaudeRequested += BackToClaude;
 
         try
         {

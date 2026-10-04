@@ -25,8 +25,12 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 ```
 
 - **Prévenu 2 min avant** (notification de la barre des tâches), puis verrou plein écran sur **tous** les écrans.
-- **Fin de session** : un vrai choix (non bloquant) — **Réitérer** (Claude repart de zéro sur une nouvelle session)
-  ou **Terminer la révision** (déverrouille). Arrêter en cours de route (« Terminer maintenant ») ne déverrouille
+- **Fin de session : la page de résultats reste à l'écran.** Dès que la session est menée au bout, le PC est libéré
+  (écrans secondaires rendus, fenêtre ordinaire, plus de premier plan forcé) mais le bilan de la page reste affiché ;
+  **« Retour à Claude »** (bouton du bandeau, et bouton de la page elle-même via `backToClaude()`) bascule cette même
+  fenêtre sur la conversation qui a construit la session, pour le débrief. Avant, la fenêtre se fermait au tick suivant
+  (250 ms) et Claude s'ouvrait par-dessus : le bilan n'était jamais lu. Même chose pour « Réviser maintenant » (avec
+  « Réitérer » en plus). Arrêter en cours de route (« Terminer maintenant ») ne déverrouille
   pas tant que la session n'est pas allée à son terme une première fois : un bouton « Nouvelle série » relance la
   construction avec Claude.
 - **PC réveillé pendant un créneau** (mise en veille, ou l'app vient de démarrer) : jamais de verrou surprise — une
@@ -55,10 +59,11 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   suite (`localResult`) ; le PC se libère dès que le serveur confirme, ou au bout de 45 s au plus si le réseau ne
   revient pas (le résultat part alors à la prochaine ouverture d'une page nemo). Un arrêt volontaire
   (« Terminer maintenant ») ne libère jamais rien, hors ligne comme en ligne.
-- **À la fin d'une session menée jusqu'au bout, Claude s'ouvre** : la conversation qui a construit la session si elle est
-  connue (c'est là que Claude reçoit le résultat et débriefe), sinon une nouvelle conversation, dans une fenêtre
-  ordinaire (même profil WebView2 que le verrou, donc déjà connectée). Jamais quand le créneau se termine simplement
-  ou que la page était inaccessible.
+- **À la fin d'une session menée jusqu'au bout, Claude est à un clic** : « Retour à Claude » ouvre la conversation qui a
+  construit la session si elle est connue (c'est là que Claude reçoit le résultat et débriefe), sinon une nouvelle
+  conversation (même profil WebView2 que le verrou, donc déjà connectée). Une session finie sur un AUTRE PC (verrou
+  partagé) ouvre Claude directement, comme avant. Jamais quand le créneau se termine simplement ou que la page était
+  inaccessible.
 - Une session **déjà traitée** ne reverrouille pas (même après un redémarrage de l'app) ; un créneau presque fini
   (moins de 5 min) n'est pas rattrapé au réveil du PC.
 - Si la préparation d'une session échoue 3 fois, elle est abandonnée **sans verrou**.
@@ -147,6 +152,23 @@ passer par la fenêtre de paramètres.
   `NemoApiClient`, stockage (état, configuration chiffrée, cache du planning).
 - `src/NemoPc` — WPF + WebView2 : fenêtres du verrou, icône de la barre des tâches, paramètres, orchestration.
 - `tests/NemoPc.Tests` — xUnit sur le cœur.
+
+## Logo et bandeau vivants
+
+Le bandeau du verrou (et de « Réviser maintenant ») et l'écran secondaire suivent la session en direct, grâce aux
+événements que les pages de nemo-https envoient par `onNemoEvent` (`public/static/logofx.js` : `answer`,
+`transition`, `stage`, `sessionEnd` ; voir `WebShim.cs`) :
+
+- **Logo** (`LogoMark.cs`) : la bulle prend exactement la place d'un « o » (centrée sur la hauteur des minuscules,
+  mesurée sur la police) ; bonne réponse = saut + vert, erreur = secousse + rose, transition = petit bond, fin = rebond
+  jaune ; série de 3 bonnes réponses ou plus = pastille corail « ×N ». Sans mouvement si Windows coupe les animations.
+- **Bandeau** : pastille de la matière en cours (« Maths · Second degré »), score « ✓ 5 ✕ 1 », pastille « Série ×4 »,
+  flash vert/rose derrière le contenu à chaque réponse, jaune à la fin.
+- **Écran secondaire** (`CoverWindow.cs`) : grand logo qui réagit pareil, matière en cours — annoncée en grand avec un
+  rebond quand elle change (comme l'annonce plein écran de la page) —, score et série ; un écran branché en cours de
+  route reprend l'état.
+
+Aperçu : `NemoPc.exe --preview lockbar|cover --theme dark|light --shot fichier.png` (état de démonstration).
 
 ## Charte graphique
 

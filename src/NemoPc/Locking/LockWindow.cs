@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -25,6 +26,17 @@ internal sealed class LockWindow : Window
     private readonly Border _noticeHost = new();
     private Button _restart = new();
     private Button _finish = new();
+    private readonly LogoMark _logo;
+    private readonly Border _barFrame;
+    private readonly Border _flash = new() { Opacity = 0, IsHitTestVisible = false };
+    private readonly Border _countdownPill;
+    private readonly TextBlock _stageText = new();
+    private readonly Border _stagePill;
+    private readonly TextBlock _streakText = new();
+    private readonly Border _streakPill;
+    private readonly TextBlock _scoreText = new();
+    private readonly Border _scorePill;
+    private int _correct, _wrong;
     private Forms.Screen? _screen;
     private string _allowedHost = "";
     private int _loadFailures;
@@ -55,10 +67,20 @@ internal sealed class LockWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var bar = new DockPanel { LastChildFill = true, Margin = new Thickness(12, 8, 12, 8) };
-        var logo = Charte.Logo(24);
-        logo.VerticalAlignment = VerticalAlignment.Center;
-        logo.Margin = new Thickness(4, 0, 14, 0);
-        DockPanel.SetDock(logo, Dock.Left);
+        _logo = Charte.Logo(24);
+        _logo.VerticalAlignment = VerticalAlignment.Center;
+        _logo.Margin = new Thickness(4, 0, 22, 0);
+        DockPanel.SetDock(_logo, Dock.Left);
+
+        // Pastilles du bandeau, toutes à texte encre fixe sur fluo : matière en cours (ciel), série (corail), score.
+        _stagePill = MakePill(_stageText, Charte.Ciel, mono: false);
+        _stagePill.Margin = new Thickness(0, 0, 14, 0);
+        DockPanel.SetDock(_stagePill, Dock.Left);
+        _streakPill = MakePill(_streakText, Charte.Corail, mono: true);
+        DockPanel.SetDock(_streakPill, Dock.Right);
+        _scorePill = MakePill(_scoreText, Charte.Card, mono: true);
+        _scoreText.Foreground = Charte.InkBrush; // sur carte : encre du thème (paire carte/encre)
+        DockPanel.SetDock(_scorePill, Dock.Right);
 
         _title.Text = title;
         _title.Foreground = Charte.InkBrush;
@@ -73,13 +95,13 @@ internal sealed class LockWindow : Window
         _countdown.FontFamily = Charte.Mono;
         _countdown.FontSize = 15;
         _countdown.VerticalAlignment = VerticalAlignment.Center;
-        var countdownPill = new Border
+        _countdownPill = new Border
         {
             Background = Charte.CardBrush, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(Charte.Stroke),
             CornerRadius = new CornerRadius(Charte.Radius), Padding = new Thickness(12, 3, 12, 4), Margin = new Thickness(8, 0, 4, 0),
             Child = _countdown
         };
-        DockPanel.SetDock(countdownPill, Dock.Right);
+        DockPanel.SetDock(_countdownPill, Dock.Right);
 
         var restart = Charte.MakeButton("Nouvelle série");
         restart.Padding = new Thickness(14, 4, 14, 5);
@@ -113,21 +135,28 @@ internal sealed class LockWindow : Window
         _noticeHost.Visibility = Visibility.Collapsed;
         _noticeHost.Child = _notice;
 
-        bar.Children.Add(logo);
+        bar.Children.Add(_logo);
         bar.Children.Add(_title);
-        bar.Children.Add(countdownPill);
+        bar.Children.Add(_stagePill);
+        bar.Children.Add(_countdownPill);
         bar.Children.Add(_finish);
         bar.Children.Add(_restart);
+        bar.Children.Add(_streakPill);
+        bar.Children.Add(_scorePill);
         bar.Children.Add(_noticeHost);
-        var barFrame = new Border
+        // Flash vert/rose DERRIÈRE le contenu du bandeau à chaque réponse (la couleur derrière le texte, jamais dedans).
+        var barLayers = new Grid();
+        barLayers.Children.Add(_flash);
+        barLayers.Children.Add(bar);
+        _barFrame = new Border
         {
-            Background = Charte.CardBrush, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(0, 0, 0, Charte.Stroke), Child = bar
+            Background = Charte.CardBrush, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(0, 0, 0, Charte.Stroke), Child = barLayers
         };
-        if (!locked && !previewBar) barFrame.Visibility = Visibility.Collapsed;
+        if (!locked && !previewBar) _barFrame.Visibility = Visibility.Collapsed;
 
-        Grid.SetRow(barFrame, 0);
+        Grid.SetRow(_barFrame, 0);
         Grid.SetRow(_web, 1);
-        root.Children.Add(barFrame);
+        root.Children.Add(_barFrame);
         root.Children.Add(_web);
         Content = root;
 
@@ -162,6 +191,88 @@ internal sealed class LockWindow : Window
     public event Action<bool>? OfflineReadyChanged;
     /// <summary>Nombre de résultats que la page n'a pas encore pu envoyer au serveur.</summary>
     public event Action<int>? PendingResultsChanged;
+    /// <summary>Une réponse vient d'être donnée (juste ou non, série de bonnes réponses en cours) — logofx.js.</summary>
+    public event Action<bool, int>? AnswerReceived;
+    /// <summary>La page passe à la question suivante (transition courte).</summary>
+    public event Action? TransitionReceived;
+    /// <summary>Une page d'exercice / étape s'ouvre : matière, ce qu'on va voir (vide si rien), et si la page l'annonce.</summary>
+    public event Action<string, string, bool>? StageReceived;
+    /// <summary>L'exercice ou le parcours est terminé côté page (avant même l'envoi du résultat).</summary>
+    public event Action? SessionEndReceived;
+    /// <summary>« Retour à Claude » cliqué (bouton de la page de résultats ou du bandeau).</summary>
+    public event Action? BackToClaudeRequested;
+
+    private static Border MakePill(TextBlock text, Color fill, bool mono)
+    {
+        text.Foreground = Charte.FixedInkBrush;
+        text.FontFamily = mono ? Charte.Mono : Charte.Body;
+        text.FontSize = 14;
+        text.FontWeight = mono ? FontWeights.Normal : FontWeights.Bold;
+        text.VerticalAlignment = VerticalAlignment.Center;
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        return new Border
+        {
+            Background = Charte.B(fill), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(Charte.Stroke),
+            CornerRadius = new CornerRadius(Charte.Radius), Padding = new Thickness(12, 3, 12, 4), Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center, MaxWidth = 420, Child = text, Visibility = Visibility.Collapsed,
+            RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1)
+        };
+    }
+
+    private static void Bump(Border pill)
+    {
+        if (!SystemParameters.ClientAreaAnimation || pill.RenderTransform is not ScaleTransform s) return;
+        var a = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(360) };
+        a.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromPercent(0)));
+        a.KeyFrames.Add(new EasingDoubleKeyFrame(1.18, KeyTime.FromPercent(0.4), new QuadraticEase()));
+        a.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromPercent(1), new QuadraticEase()));
+        s.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+        s.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+    }
+
+    /// <summary>Bandeau : flash de couleur derrière le contenu (vert = juste, rose = faux, jaune = fin).</summary>
+    private void Flash(Color color)
+    {
+        _flash.Background = Charte.B(color);
+        var a = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(SystemParameters.ClientAreaAnimation ? 750 : 400) };
+        a.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.55, KeyTime.FromPercent(0)));
+        a.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromPercent(1), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
+        _flash.BeginAnimation(OpacityProperty, a);
+    }
+
+    /// <summary>Le logo et le bandeau réagissent à la page (réponse, transition, matière, fin) — voir WebShim.</summary>
+    public void OnAnswer(bool correct, int streak)
+    {
+        if (correct) _correct++;
+        else _wrong++;
+        _logo.React(correct ? LogoReaction.Correct : LogoReaction.Wrong);
+        _logo.SetStreak(streak);
+        Flash(correct ? Charte.Vert : Charte.Rose);
+        _scoreText.Text = $"✓ {_correct}   ✕ {_wrong}";
+        _scorePill.Visibility = Visibility.Visible;
+        _streakText.Text = $"Série ×{streak}";
+        _streakPill.Visibility = streak >= 3 ? Visibility.Visible : Visibility.Collapsed;
+        if (streak >= 3) Bump(_streakPill);
+    }
+
+    public void OnTransition() => _logo.React(LogoReaction.Hop);
+
+    public void OnStage(string subject, string spec, bool announce)
+    {
+        var label = string.IsNullOrWhiteSpace(spec) ? subject : $"{subject} · {spec}";
+        _stageText.Text = label;
+        _stagePill.Visibility = string.IsNullOrWhiteSpace(label) ? Visibility.Collapsed : Visibility.Visible;
+        // La matière dit déjà où on en est : le titre générique (« Session de révision ») laisse la place au score et à la série.
+        _title.Visibility = string.IsNullOrWhiteSpace(label) ? Visibility.Visible : Visibility.Collapsed;
+        _logo.React(LogoReaction.Hop);
+        if (announce) Bump(_stagePill);
+    }
+
+    public void OnSessionEnd()
+    {
+        _logo.React(LogoReaction.Done);
+        Flash(Charte.Jaune);
+    }
 
     /// <summary>L'adresse actuellement affichée (null avant l'initialisation) — sert à retenir la conversation Claude.</summary>
     public string? CurrentUrl => _web.CoreWebView2?.Source;
@@ -243,13 +354,53 @@ internal sealed class LockWindow : Window
     /// <param name="restartLabel">Texte du bouton restart, ou null pour le cacher (« Nouvelle série » pendant la
     /// construction/un arrêt anticipé, « Réitérer » après une session finie).</param>
     /// <param name="offerFinish">Affiche « Terminer la révision » — uniquement après une vraie fin de session.</param>
-    public void ShowNotice(string text, string? restartLabel, bool offerFinish)
+    /// <param name="finishLabel">Texte du bouton principal (« Terminer la révision » par défaut, « Retour à Claude » sur la
+    /// page de résultats).</param>
+    public void ShowNotice(string text, string? restartLabel, bool offerFinish, string? finishLabel = null)
     {
         _notice.Text = text;
         _noticeHost.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
         _restart.Content = restartLabel ?? "Nouvelle série";
         _restart.Visibility = restartLabel is null ? Visibility.Collapsed : Visibility.Visible;
+        _finish.Content = finishLabel ?? "Terminer la révision";
         _finish.Visibility = offerFinish ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Session menée au bout : le PC est LIBÉRÉ mais la page de résultats RESTE affichée (avant, la fenêtre se fermait
+    /// aussitôt et Claude s'ouvrait par-dessus : le bilan n'était jamais lu). Fenêtre ordinaire (bordure, barre des
+    /// tâches, plus au premier plan forcé), bandeau visible avec « Retour à Claude ».
+    /// </summary>
+    public void EnterResultsMode(string text)
+    {
+        AllowClose = true;
+        Topmost = false;
+        ShowInTaskbar = true;
+        WindowStyle = WindowStyle.SingleBorderWindow;
+        ResizeMode = ResizeMode.CanResize;
+        WindowState = WindowState.Maximized;
+        Title = "Nemo — résultats";
+        _countdownPill.Visibility = Visibility.Collapsed;
+        _barFrame.Visibility = Visibility.Visible;
+        ShowNotice(text, null, offerFinish: true, finishLabel: "Retour à Claude");
+    }
+
+    /// <summary>Fenêtre libre (« Réviser maintenant ») : le bandeau s'affiche aussi — logo vivant, matière, série, score,
+    /// avis de construction et « Retour à Claude » à la fin — sans le compte à rebours d'un verrou.</summary>
+    public void ShowBar()
+    {
+        _countdownPill.Visibility = _locked ? Visibility.Visible : Visibility.Collapsed;
+        _barFrame.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Bascule CETTE fenêtre sur la conversation Claude (débrief), sans bandeau : une fenêtre de plus serait du bruit.</summary>
+    public void GoToClaude(string url)
+    {
+        RestrictNavigation = false; // connexion/SSO éventuels, comme la fenêtre Claude d'après session
+        SetAllowedHost("claude.ai");
+        _barFrame.Visibility = Visibility.Collapsed;
+        Title = "Nemo — Claude";
+        Navigate(url);
     }
 
     public Task<string> RunScriptAsync(string script) => _web.CoreWebView2.ExecuteScriptAsync(script);
@@ -284,12 +435,45 @@ internal sealed class LockWindow : Window
                 case "outbox":
                     if (root.TryGetProperty("pending", out var p) && p.TryGetInt32(out var pending)) PendingResultsChanged?.Invoke(pending);
                     break;
+                case "answer":
+                    var correct = root.TryGetProperty("correct", out var ok) && ok.ValueKind == System.Text.Json.JsonValueKind.True;
+                    var streak = root.TryGetProperty("streak", out var st) && st.TryGetInt32(out var n) ? Math.Clamp(n, 0, 999) : 0;
+                    OnAnswer(correct, streak);
+                    AnswerReceived?.Invoke(correct, streak);
+                    break;
+                case "transition":
+                    OnTransition();
+                    TransitionReceived?.Invoke();
+                    break;
+                case "stage":
+                    // Texte de la page (donc d'un exercice) : borné, jamais interprété — affiché tel quel dans des TextBlock.
+                    var subject = TextField(root, "subject");
+                    var spec = TextField(root, "spec");
+                    var announce = root.TryGetProperty("announce", out var an) && an.ValueKind == System.Text.Json.JsonValueKind.True;
+                    OnStage(subject, spec, announce);
+                    StageReceived?.Invoke(subject, spec, announce);
+                    break;
+                case "sessionEnd":
+                    OnSessionEnd();
+                    SessionEndReceived?.Invoke();
+                    break;
+                case "backToClaude":
+                    Log.Info("« Retour à Claude » cliqué sur la page de résultats.");
+                    BackToClaudeRequested?.Invoke();
+                    break;
             }
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)
         {
             Log.Warn("Message de la page illisible : " + ex.Message);
         }
+    }
+
+    private static string TextField(System.Text.Json.JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var v) || v.ValueKind != System.Text.Json.JsonValueKind.String) return "";
+        var s = (v.GetString() ?? "").Trim();
+        return s.Length > 80 ? s[..80] + "…" : s;
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
