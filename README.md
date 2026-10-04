@@ -162,8 +162,11 @@ Le bandeau du verrou (et de « Réviser maintenant ») et l'écran secondaire su
 - **Logo** (`LogoMark.cs`) : la bulle prend exactement la place d'un « o » (centrée sur la hauteur des minuscules,
   mesurée sur la police) ; bonne réponse = saut + vert, erreur = secousse + rose, transition = petit bond, fin = rebond
   jaune ; série de 3 bonnes réponses ou plus = pastille corail « ×N ». Sans mouvement si Windows coupe les animations.
-- **Bandeau** : pastille de la matière en cours (« Maths · Second degré »), score « ✓ 5 ✕ 1 », pastille « Série ×4 »,
-  flash vert/rose derrière le contenu à chaque réponse, jaune à la fin.
+- **Bandeau** : depuis la mise en page « jauge » de nemo-https, la page d'exercice a son PROPRE bandeau de jeu (série
+  gardée entre les étapes et les sessions, multiplicateur d'XP, niveau, progression, score, effets qui envahissent
+  l'écran). Le bandeau natif se réduit alors au compte à rebours, aux avis et aux boutons du verrou (l'événement `stage`
+  porte `gameBar: true`) ; il retrouve logo, matière, score et série sur une page qui n'a pas de bandeau de jeu (fiche
+  imprimable) et pendant la construction avec Claude.
 - **Écran secondaire** (`CoverWindow.cs`) : grand logo qui réagit pareil, matière en cours — annoncée en grand avec un
   rebond quand elle change (comme l'annonce plein écran de la page) —, score et série ; un écran branché en cours de
   route reprend l'état.

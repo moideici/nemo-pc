@@ -243,6 +243,7 @@ internal sealed class LockWindow : Window
     /// <summary>Le logo et le bandeau réagissent à la page (réponse, transition, matière, fin) — voir WebShim.</summary>
     public void OnAnswer(bool correct, int streak)
     {
+        if (_pageGameBar) return; // la page a son propre bandeau de jeu (série, score, effets) : pas de doublon natif
         if (correct) _correct++;
         else _wrong++;
         _logo.React(correct ? LogoReaction.Correct : LogoReaction.Wrong);
@@ -257,8 +258,32 @@ internal sealed class LockWindow : Window
 
     public void OnTransition() => _logo.React(LogoReaction.Hop);
 
-    public void OnStage(string subject, string spec, bool announce)
+    /// <summary>
+    /// Vrai quand la page affichée est un exercice nemo : elle porte son propre bandeau de jeu (logo, matière, série,
+    /// niveau, score, effets — src/templates/play.js de nemo-https). Le bandeau natif se réduit alors à ce que la page
+    /// ne sait pas (compte à rebours, avis, boutons du verrou) ; l'écran secondaire, lui, garde son grand logo vivant.
+    /// </summary>
+    private bool _pageGameBar;
+    private void SetPageGameBar(bool on)
     {
+        _pageGameBar = on;
+        var v = on ? Visibility.Collapsed : Visibility.Visible;
+        _logo.Visibility = v;
+        _title.Visibility = v;
+        if (on)
+        {
+            _stagePill.Visibility = Visibility.Collapsed;
+            _scorePill.Visibility = Visibility.Collapsed;
+            _streakPill.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <param name="gameBar">La page a son propre bandeau de jeu (exercice) ; faux pour une fiche imprimable, qui n'en a pas :
+    /// le bandeau natif garde alors son logo et affiche la matière.</param>
+    public void OnStage(string subject, string spec, bool announce, bool gameBar)
+    {
+        SetPageGameBar(gameBar);
+        if (gameBar) return;
         var label = string.IsNullOrWhiteSpace(spec) ? subject : $"{subject} · {spec}";
         _stageText.Text = label;
         _stagePill.Visibility = string.IsNullOrWhiteSpace(label) ? Visibility.Collapsed : Visibility.Visible;
@@ -270,6 +295,7 @@ internal sealed class LockWindow : Window
 
     public void OnSessionEnd()
     {
+        if (_pageGameBar) return;
         _logo.React(LogoReaction.Done);
         Flash(Charte.Jaune);
     }
@@ -311,7 +337,10 @@ internal sealed class LockWindow : Window
             {
                 Log.Warn($"Navigation bloquée vers {uri.Host}");
                 e.Cancel = true;
+                return;
             }
+            // Chaque nouvelle page redit si elle a son bandeau de jeu (événement « stage ») : d'ici là, bandeau natif complet.
+            if (_pageGameBar) Dispatcher.BeginInvoke(() => SetPageGameBar(false));
         };
         core.NavigationCompleted += OnNavigationCompleted;
         core.ProcessFailed += (_, e) =>
@@ -450,7 +479,8 @@ internal sealed class LockWindow : Window
                     var subject = TextField(root, "subject");
                     var spec = TextField(root, "spec");
                     var announce = root.TryGetProperty("announce", out var an) && an.ValueKind == System.Text.Json.JsonValueKind.True;
-                    OnStage(subject, spec, announce);
+                    var gameBar = root.TryGetProperty("gameBar", out var gb) && gb.ValueKind == System.Text.Json.JsonValueKind.True;
+                    OnStage(subject, spec, announce, gameBar);
                     StageReceived?.Invoke(subject, spec, announce);
                     break;
                 case "sessionEnd":

@@ -14,7 +14,8 @@ namespace NemoPc;
 ///   - offlineReady : le service worker a téléchargé TOUTES les étapes du parcours (une coupure ne peut plus le casser) ;
 ///   - outbox       : nombre de résultats encore en attente d'envoi.
 /// Et, pour le logo et le bandeau natifs (envoyés par public/static/logofx.js de nemo-https) : answer (juste/faux,
-/// série), transition (question suivante), stage (matière, ce qu'on va voir, annonce ou non), sessionEnd.
+/// série — la vraie, gardée entre les étapes, envoyée par game/combo.js), transition (question suivante), stage (matière,
+/// ce qu'on va voir, annonce ou non, gameBar : la page a son propre bandeau de jeu), sessionEnd.
 ///
 /// Troisième méthode, backToClaude() : la page de résultats l'appelle depuis son bouton « Retour à Claude » (le bouton
 /// n'apparaît que si la méthode existe) — la page de résultats reste affichée tant que l'élève ne l'a pas cliqué.

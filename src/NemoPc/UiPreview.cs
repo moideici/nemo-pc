@@ -96,7 +96,7 @@ internal static class UiPreview
         };
         w.SetCountdown(TimeSpan.FromSeconds(1342), DateTimeOffset.Now.AddSeconds(1342));
         w.ShowNotice("Claude prépare ta session…", "Relancer", true);
-        w.OnStage("Maths", "Second degré", announce: false);
+        w.OnStage("Maths", "Second degré", announce: false, gameBar: false);
         foreach (var ok in new[] { true, false, true, true, true }) w.OnAnswer(ok, ok ? 0 : 0);
         w.OnAnswer(true, 4);
         return w;
