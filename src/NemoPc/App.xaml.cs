@@ -27,16 +27,20 @@ namespace NemoPc;
 ///                            avec --theme dark|light et --shot fichier.png (capture puis quitte) — voir UiPreview
 ///   --cache-reserve URL      pré-visite URL (service worker de nemo-https) et l'enregistre comme réserve
 ///                            hors ligne — rejouable seul, sans reconstruire une session via --test-prewarm
+///   --test-limits SPEC       vérifie en vrai le suivi des limites de temps (fenêtre au premier plan, app
+///                            ouverte, notification à 5 min, fermeture d'une app) SANS serveur ni fichier hosts :
+///                            SPEC = « type:minutes:valeur » séparés par des virgules, ex.
+///                            « app:1:notepad.exe,site:1:claude.ai » — voir RunTestLimitsAsync
 /// « --apply-hosts » (interne, voir HostsBlocker) est intercepté encore plus tôt, dans Program.cs, avant
 /// toute initialisation WPF — jamais vu ici.
 /// </summary>
-internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null)
+internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null, string? TestLimits = null)
 {
     public static Options Parse(string[] args)
     {
         string? Value(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         int? Int(string name) => int.TryParse(Value(name), out var n) ? n : null;
-        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"));
+        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"), Value("--test-limits"));
     }
 }
 
@@ -79,6 +83,7 @@ public partial class App : System.Windows.Application
             if (options.TestLockSeconds is { } seconds) await RunTestLockAsync(options, seconds);
             else if (options.TestPrewarm) await RunTestPrewarmAsync();
             else if (options.CacheReserveUrl is { } reserveUrl) await RunCacheReserveAsync(reserveUrl);
+            else if (options.TestLimits is { } limitsSpec) await RunTestLimitsAsync(limitsSpec);
             else RunNormal(options);
         }
         catch (Exception ex)
@@ -280,6 +285,56 @@ public partial class App : System.Windows.Application
     private async Task RunCacheReserveAsync(string url)
     {
         await CacheAsReserveAsync(url);
+        Shutdown(0);
+    }
+
+    /// <summary>
+    /// Outil de dev (voir --test-limits ci-dessus) : fait tourner pour de vrai ce que FocusRunner fait pour les
+    /// limites de temps — sonde Windows (<see cref="LimitProbe"/>), décompte (<see cref="LimitTracker"/>),
+    /// notifications du tray, fermeture d'une app (<see cref="ProcessWatchdog.CloseByName"/>) — mais SANS serveur
+    /// ni fichier hosts (donc sans élévation : pour un site épuisé, journalise seulement les domaines qui
+    /// seraient bloqués). Jamais d'état écrit. S'arrête dès que tout est épuisé (ou après 10 min).
+    /// </summary>
+    private async Task RunTestLimitsAsync(string spec)
+    {
+        var limits = spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select((part, i) =>
+        {
+            var fields = part.Split(':', 3); // kind:minutes:valeur — la valeur peut contenir « : » (chemin Windows)
+            if (fields.Length != 3 || !int.TryParse(fields[1], out var minutes)) throw new ArgumentException($"Limite « {part} » : attendu type:minutes:valeur.");
+            return new Core.Focus.FocusLimit { Id = $"t{i}", Kind = fields[0], Minutes = minutes, Value = fields[2], Label = fields[2] };
+        }).ToList();
+
+        using var tray = new TrayController();
+        var tracker = new Core.Focus.LimitTracker(null, DateTimeOffset.Now);
+        var watchdog = new ProcessWatchdog();
+        var deadline = DateTimeOffset.Now.AddMinutes(10);
+        Log.Info($"TEST LIMITES : {limits.Count} limite(s) — " + string.Join(", ", limits.Select(l => $"{l.Kind} {l.Value} {l.Minutes} min")));
+
+        var ticksAfterAllExhausted = 0;
+        while (DateTimeOffset.Now < deadline && ticksAfterAllExhausted < 3)
+        {
+            var now = DateTimeOffset.Now;
+            var active = Focus.LimitProbe.ActiveIds(limits);
+            var events = tracker.Update(limits, active, now, paused: false);
+            foreach (var l in limits)
+                Log.Info($"TEST LIMITES : {l.Kind} {l.Value} — {(active.Contains(l.Id) ? "EN USAGE" : "inactif")}, reste {tracker.RemainingSeconds(l):0} s");
+            foreach (var e in events)
+            {
+                Log.Info($"TEST LIMITES : événement {e.Kind} sur {e.Limit.Value} (reste {e.RemainingMinutes} min)");
+                tray.Notify(e.Kind == Core.Focus.LimitEventKind.Warning ? "Limite de temps" : "Limite de temps atteinte",
+                    e.Kind == Core.Focus.LimitEventKind.Warning ? $"Il te reste {e.RemainingMinutes} min sur {e.Limit.DisplayName} aujourd'hui." : $"{e.Limit.DisplayName} est bloqué jusqu'à demain.");
+            }
+
+            var exhausted = tracker.ExhaustedIds(limits);
+            var apps = limits.Where(l => l.IsApp && exhausted.Contains(l.Id)).Select(l => Core.Focus.LimitTargets.ProcessName(l.Value)).ToList();
+            if (apps.Count > 0) watchdog.CloseByName(apps);
+            var domains = limits.Where(l => l.IsSite && exhausted.Contains(l.Id)).SelectMany(l => Core.Focus.LimitTargets.Domains(l.Value)).ToList();
+            if (domains.Count > 0) Log.Info("TEST LIMITES : hosts bloquerait " + string.Join(", ", domains));
+
+            ticksAfterAllExhausted = exhausted.Count == limits.Count ? ticksAfterAllExhausted + 1 : 0;
+            await Task.Delay(TimeSpan.FromSeconds(5));
+        }
+        Log.Info("TEST LIMITES : terminé.");
         Shutdown(0);
     }
 

@@ -47,6 +47,38 @@ public class NemoApiClientTests
     }
 
     [Fact]
+    public async Task GetFocusConfig_lit_regles_creneaux_et_limites_de_temps()
+    {
+        const string body = """
+        {
+          "rules": { "inclusion": [{ "id": "r1", "label": "Word", "value": "WINWORD.EXE" }], "exclusion": [] },
+          "zones": [{ "id": "z1", "mode": "exclusion", "days": [1, 2], "start": "17:00", "end": "20:00", "label": "Soirée" }],
+          "limits": [
+            { "id": "l1", "kind": "site", "label": "YouTube", "value": "youtube.com", "minutes": 30 },
+            { "id": "l2", "kind": "app", "label": "Ryujinx", "value": "Ryujinx.exe", "minutes": 90 }
+          ]
+        }
+        """;
+        var (client, handler) = Make(_ => Json(HttpStatusCode.OK, body));
+        var config = await client.GetFocusConfigAsync();
+
+        Assert.Equal("https://nemo.test/api/focus/config", Assert.Single(handler.Calls).Url);
+        Assert.Single(config.Zones);
+        Assert.Equal(2, config.Limits.Count);
+        Assert.True(config.Limits[0].IsSite);
+        Assert.Equal(("youtube.com", 30), (config.Limits[0].Value, config.Limits[0].Minutes));
+        Assert.True(config.Limits[1].IsApp);
+        Assert.Equal("Ryujinx", config.Limits[1].DisplayName);
+    }
+
+    [Fact]
+    public async Task GetFocusConfig_d_un_ancien_serveur_sans_limites_donne_une_liste_vide()
+    {
+        var (client, _) = Make(_ => Json(HttpStatusCode.OK, """{ "rules": { "inclusion": [], "exclusion": [] }, "zones": [] }"""));
+        Assert.Empty((await client.GetFocusConfigAsync()).Limits);
+    }
+
+    [Fact]
     public async Task ClaimReviewNotice_dit_si_c_est_a_ce_PC_de_notifier()
     {
         var (client, handler) = Make(_ => Json(HttpStatusCode.OK, "{\"claimed\":false}"));

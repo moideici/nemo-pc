@@ -29,8 +29,27 @@ public sealed record FocusZone
     public string Label { get; init; } = "";
 }
 
+/// <summary>Une limite de temps QUOTIDIENNE sur un site ou une app (voir focusPlan.js, normalizeFocusLimit côté
+/// nemo-https) : <see cref="Value"/> est un domaine (<see cref="Kind"/> "site", ex. "youtube.com") ou un nom de
+/// processus (<see cref="Kind"/> "app", ex. "Ryujinx.exe"). Au-delà de <see cref="Minutes"/> d'usage dans la
+/// journée, la cible est bloquée jusqu'au lendemain — hors créneaux école/maison, voir <see cref="LimitTracker"/>.</summary>
+public sealed record FocusLimit
+{
+    public string Id { get; init; } = "";
+    public string Kind { get; init; } = ""; // "site" | "app"
+    public string Label { get; init; } = "";
+    public string Value { get; init; } = "";
+    public int Minutes { get; init; }
+
+    public bool IsApp => Kind == "app";
+    public bool IsSite => Kind == "site";
+    /// <summary>Nom à afficher dans les notifications (le libellé, à défaut la valeur brute).</summary>
+    public string DisplayName => Label.Length > 0 ? Label : Value;
+}
+
 public sealed record FocusConfig
 {
     public FocusRules Rules { get; init; } = new();
     public List<FocusZone> Zones { get; init; } = new();
+    public List<FocusLimit> Limits { get; init; } = new();
 }

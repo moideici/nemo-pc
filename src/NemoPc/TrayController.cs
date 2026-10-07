@@ -12,6 +12,7 @@ internal sealed class TrayController : IDisposable
     private readonly Forms.ToolStripMenuItem _next = new() { Enabled = false };
     private readonly Forms.ToolStripMenuItem _status = new() { Enabled = false };
     private readonly Forms.ToolStripMenuItem _focusStatus = new() { Enabled = false, Visible = false };
+    private readonly Forms.ToolStripMenuItem _limitsStatus = new() { Enabled = false, Visible = false };
     private readonly Forms.ToolStripMenuItem _bypass = new() { Visible = false };
     private readonly Forms.ToolStripMenuItem _autostart = new("Démarrer avec Windows") { CheckOnClick = true };
     private readonly Forms.ToolStripMenuItem _quit = new("Quitter");
@@ -22,6 +23,8 @@ internal sealed class TrayController : IDisposable
     public Func<bool> IsLocked { get; set; } = () => false;
     /// <summary>Texte du mode concentration actif ("" = aucun, masque aussi le bypass — voir FocusRunner).</summary>
     public Func<string> FocusStatusText { get; set; } = () => "";
+    /// <summary>Temps restant aujourd'hui sur les sites/apps limités ("" = aucune limite configurée).</summary>
+    public Func<string> LimitsStatusText { get; set; } = () => "";
     /// <summary>Libellé du bypass ("Bypass 5 min (N restants)" / "Bypass épuisés — revient demain") et s'il est cliquable.</summary>
     public Func<(string Text, bool Enabled)> BypassState { get; set; } = () => ("", false);
     public Action<BuildReason>? OnStartFree { get; set; }
@@ -77,7 +80,7 @@ internal sealed class TrayController : IDisposable
 
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            _next, _status, _focusStatus, _bypass, new Forms.ToolStripSeparator(), free, lastExercise, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _longPrompts, _quit
+            _next, _status, _focusStatus, _limitsStatus, _bypass, new Forms.ToolStripSeparator(), free, lastExercise, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _longPrompts, _quit
         });
         menu.Opening += (_, _) =>
         {
@@ -92,6 +95,9 @@ internal sealed class TrayController : IDisposable
             var focusText = FocusStatusText();
             _focusStatus.Visible = focusText.Length > 0;
             _focusStatus.Text = focusText;
+            var limitsText = LimitsStatusText();
+            _limitsStatus.Visible = limitsText.Length > 0;
+            _limitsStatus.Text = limitsText;
             var (bypassText, bypassEnabled) = BypassState();
             _bypass.Visible = _focusStatus.Visible;
             _bypass.Text = bypassText;

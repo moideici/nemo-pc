@@ -141,6 +141,14 @@ Options de test (ne servent qu'au développement) :
 | `--dev` | Esc ×3 déverrouille |
 | `--test-lock N --test-url URL` | verrouille N secondes sur une page, sans serveur ni planning |
 | `--self-complete MS` | après MS ms, la page poste elle-même un résultat « terminé » (teste le déverrouillage de bout en bout) |
+| `--test-limits type:minutes:valeur,…` | vérifie en vrai les **limites de temps** (ex. `app:1:notepad.exe,site:1:claude.ai`) : fenêtre au premier plan, app ouverte, notification à 5 min restantes, fermeture d'une app — sans serveur ni fichier hosts (un site épuisé journalise seulement les domaines qui seraient bloqués). À lancer avec `NEMO_PC_DATA` vers un dossier jetable |
+
+**Limites de temps** (configurées sur `/planning`, onglet *Concentration PC*) : un temps maximum par jour sur un site ou
+une app. `FocusRunner` compte l'usage toutes les 5 s (`LimitProbe` : app = fenêtre visible non réduite, site = nom du
+site dans le titre de la fenêtre au premier plan ; `LimitTracker` : décompte pur, reprend après un redémarrage, repart de
+zéro chaque jour), notifie à 5 min restantes puis réutilise les blocages existants — fichier hosts + extension Zen pour un
+site (mêmes domaines que le mode exclusion, fusionnés), fermeture du processus (toutes les 2 s) pour une app. Rien n'est
+compté ni bloqué pendant un verrou de révision ou un bypass.
 
 `NEMO_PC_DATA` redirige le dossier de données ; `NEMO_PC_URL` / `NEMO_PC_TOKEN` fournissent la configuration sans
 passer par la fenêtre de paramètres.
