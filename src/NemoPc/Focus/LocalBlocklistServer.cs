@@ -78,8 +78,24 @@ internal sealed class LocalBlocklistServer
     private static void HandleRequest(HttpListenerContext context, IReadOnlyList<string> domains)
     {
         context.Response.AddHeader("Access-Control-Allow-Origin", "*");
+        // Chrome (acces reseau local) : une page https qui sonde 127.0.0.1 envoie un preflight qui doit l'autoriser.
+        context.Response.AddHeader("Access-Control-Allow-Private-Network", "true");
 
-        if (context.Request.HttpMethod == "GET" && context.Request.Url?.AbsolutePath == "/blocklist")
+        if (context.Request.HttpMethod == "OPTIONS")
+        {
+            context.Response.AddHeader("Access-Control-Allow-Methods", "GET");
+            context.Response.AddHeader("Access-Control-Allow-Headers", "*");
+            context.Response.StatusCode = 204;
+        }
+        else if (context.Request.HttpMethod == "GET" && context.Request.Url?.AbsolutePath == "/ping")
+        {
+            // Sonde de presence : le site Nemo n'affiche certains boutons (ex. « QCM sur cette fiche ») que si l'app PC tourne.
+            var bytes = Encoding.UTF8.GetBytes("{\"app\":\"nemo-pc\"}");
+            context.Response.ContentType = "application/json";
+            context.Response.ContentLength64 = bytes.Length;
+            context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+        }
+        else if (context.Request.HttpMethod == "GET" && context.Request.Url?.AbsolutePath == "/blocklist")
         {
             var json = JsonSerializer.Serialize(new { domains });
             var bytes = Encoding.UTF8.GetBytes(json);
