@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
+using NemoPc.Core.Assistants;
 using Microsoft.Web.WebView2.Wpf;
 using Forms = System.Windows.Forms;
 
@@ -411,7 +412,7 @@ internal sealed class LockWindow : Window
         Title = "Nemo — résultats";
         _countdownPill.Visibility = Visibility.Collapsed;
         _barFrame.Visibility = Visibility.Visible;
-        ShowNotice(text, null, offerFinish: true, finishLabel: "Retour à Claude");
+        ShowNotice(text, null, offerFinish: true, finishLabel: $"Retour à {AssistantSite.Current.Label}");
     }
 
     /// <summary>Fenêtre libre (« Réviser maintenant ») : le bandeau s'affiche aussi — logo vivant, matière, série, score,
@@ -426,9 +427,9 @@ internal sealed class LockWindow : Window
     public void GoToClaude(string url)
     {
         RestrictNavigation = false; // connexion/SSO éventuels, comme la fenêtre Claude d'après session
-        SetAllowedHost("claude.ai");
+        SetAllowedHost(AssistantSite.Current.Host);
         _barFrame.Visibility = Visibility.Collapsed;
-        Title = "Nemo — Claude";
+        Title = $"Nemo — {AssistantSite.Current.Label}";
         Navigate(url);
     }
 

@@ -1,3 +1,4 @@
+using NemoPc.Core.Assistants;
 using NemoPc.Core.Models;
 using NemoPc.Locking;
 
@@ -32,11 +33,11 @@ internal sealed class BackgroundBuilder
         try
         {
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée (même hors écran)
-            await window.InitializeAsync("claude.ai");
-            window.Navigate("https://claude.ai/new");
+            await window.InitializeAsync(AssistantSite.Current.Host);
+            window.Navigate(AssistantSite.Current.NewChatUrl);
             var since = DateTimeOffset.Now;
             var prompt = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject);
-            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(AssistantSite.Current.Adapt(prompt)));
             return await waitForBuiltExerciseAsync(since, _ => { }, ct);
         }
         catch (OperationCanceledException)

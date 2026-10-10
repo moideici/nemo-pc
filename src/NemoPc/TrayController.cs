@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using NemoPc.Core.Assistants;
 using NemoPc.Core.Models;
 using Forms = System.Windows.Forms;
 
@@ -52,7 +53,7 @@ internal sealed class TrayController : IDisposable
         planning.Click += (_, _) => OnOpenPlanning?.Invoke();
         var refresh = new Forms.ToolStripMenuItem("Actualiser le planning");
         refresh.Click += (_, _) => OnRefresh?.Invoke();
-        var connectClaude = new Forms.ToolStripMenuItem("Se connecter à Claude…");
+        var connectClaude = new Forms.ToolStripMenuItem($"Se connecter à {AssistantSite.Current.Label}…");
         connectClaude.Click += (_, _) => OnConnectClaude?.Invoke();
         var lastExercise = new Forms.ToolStripMenuItem("Dernier exercice");
         lastExercise.Click += (_, _) => OnLastExercise?.Invoke();

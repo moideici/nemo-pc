@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using NemoPc.Core.Api;
+using NemoPc.Core.Assistants;
 using NemoPc.Core.Scheduling;
 using NemoPc.Core.Storage;
 
@@ -11,6 +12,7 @@ internal sealed class SettingsWindow : Window
 {
     private readonly TextBox _url = new();
     private readonly PasswordBox _token = new();
+    private readonly CheckBox _chatGpt = new() { Content = "Construire les sessions avec ChatGPT au lieu de Claude" };
     private readonly Border _status = new() { Margin = new Thickness(0, 12, 3, 0), Visibility = Visibility.Collapsed };
     private readonly Button _test = Charte.MakeButton("Tester la connexion");
     private readonly Button _save = Charte.MakeButton("Enregistrer", ButtonKind.Primary);
@@ -31,6 +33,9 @@ internal sealed class SettingsWindow : Window
 
         _url.Text = current?.ServerUrl ?? AppConfig.DefaultServerUrl;
         _token.Password = current?.Token ?? "";
+        _chatGpt.IsChecked = AssistantSite.From(current?.Assistant) == AssistantSite.ChatGpt;
+        _chatGpt.Foreground = Charte.InkBrush;
+        _chatGpt.FontFamily = Charte.Body;
         Charte.StyleField(_url);
         Charte.StyleField(_token);
 
@@ -53,6 +58,12 @@ internal sealed class SettingsWindow : Window
         hint.FontSize = 13;
         hint.Margin = new Thickness(0, 8, 0, 0);
         form.Children.Add(hint);
+        _chatGpt.Margin = new Thickness(0, 14, 0, 0);
+        form.Children.Add(_chatGpt);
+        var gptHint = Charte.Body14("ChatGPT Plus avec le mode développeur et le connecteur Nemo ajouté. Relance l'application après le changement.", muted: true);
+        gptHint.FontSize = 13;
+        gptHint.Margin = new Thickness(0, 4, 0, 0);
+        form.Children.Add(gptHint);
         panel.Children.Add(Charte.Card3(form, Charte.Ink));
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
@@ -82,7 +93,7 @@ internal sealed class SettingsWindow : Window
             Fail("Colle ton jeton.");
             return null;
         }
-        return new AppConfig(url, token);
+        return new AppConfig(url, token, _chatGpt.IsChecked == true ? AssistantSite.ChatGpt.Id : null);
     }
 
     private async Task TestAsync()
