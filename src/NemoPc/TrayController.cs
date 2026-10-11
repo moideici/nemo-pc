@@ -34,6 +34,7 @@ internal sealed class TrayController : IDisposable
     public Action? OnSettings { get; set; }
     public Action? OnConnectClaude { get; set; }
     public Action? OnAddToChatGpt { get; set; }
+    public Action<AssistantSite>? OnAssistantChanged { get; set; }
     public Action? OnLastExercise { get; set; }
     public Action? OnBypass { get; set; }
     public Action? OnQuit { get; set; }
@@ -57,6 +58,19 @@ internal sealed class TrayController : IDisposable
         planning.Click += (_, _) => OnOpenPlanning?.Invoke();
         var refresh = new Forms.ToolStripMenuItem("Actualiser le planning");
         refresh.Click += (_, _) => OnRefresh?.Invoke();
+        var assistantMenu = new Forms.ToolStripMenuItem();
+        var claude = new Forms.ToolStripMenuItem("Claude");
+        var chatGpt = new Forms.ToolStripMenuItem("ChatGPT");
+        claude.Click += (_, _) => OnAssistantChanged?.Invoke(AssistantSite.Claude);
+        chatGpt.Click += (_, _) => OnAssistantChanged?.Invoke(AssistantSite.ChatGpt);
+        assistantMenu.DropDownItems.AddRange(new Forms.ToolStripItem[] { claude, chatGpt });
+        void RefreshAssistant()
+        {
+            assistantMenu.Text = $"Assistant : {AssistantSite.Current.Label}";
+            claude.Checked = AssistantSite.Current == AssistantSite.Claude;
+            chatGpt.Checked = AssistantSite.Current == AssistantSite.ChatGpt;
+        }
+        RefreshAssistant();
         var connectClaude = new Forms.ToolStripMenuItem($"Se connecter à {AssistantSite.Current.Label}…");
         connectClaude.Click += (_, _) => OnConnectClaude?.Invoke();
         var addToChatGpt = new Forms.ToolStripMenuItem("Ajouter Nemo à ChatGPT…");
@@ -87,12 +101,14 @@ internal sealed class TrayController : IDisposable
             _next, _status, _focusStatus, _limitsStatus, _bypass,
             new Forms.ToolStripSeparator(),
             free, lastExercise, planning, refresh,
-            connectClaude, addToChatGpt,
+            assistantMenu, connectClaude, addToChatGpt,
             new Forms.ToolStripSeparator(),
             settings, _autostart, _longPrompts, _quit
         });
         menu.Opening += (_, _) =>
         {
+            RefreshAssistant();
+            connectClaude.Text = $"Se connecter à {AssistantSite.Current.Label}…";
             _next.Text = NextSessionText();
             _status.Text = StatusText();
             _autostart.Checked = Autostart.IsEnabled();

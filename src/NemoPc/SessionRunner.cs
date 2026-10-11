@@ -932,6 +932,7 @@ internal sealed class SessionRunner
     /// </summary>
     private async Task CustomizeUpcomingSessionAsync(PlanSession session)
     {
+        var assistant = AssistantSite.Current;
         if (_pendingBuildSession?.Id == session.Id && _pendingBuild is { } divergedBuild)
         {
             _pendingBuildSession = null;
@@ -948,10 +949,10 @@ internal sealed class SessionRunner
         try
         {
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
-            await window.InitializeAsync(AssistantSite.Current.Host);
-            window.Navigate(AssistantSite.Current.NewChatUrl);
+            await window.InitializeAsync(assistant.Host);
+            window.Navigate(assistant.NewChatUrl);
             var prompt = ClaudeBuildPrompt.BuildPromptText(BuildReason.Scheduled, session.Minutes, session.EndsAt);
-            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(AssistantSite.Current.Adapt(prompt)));
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt)));
 
             var url = await WaitForBuiltExerciseAsync(DateTimeOffset.Now, _ => { }, cts.Token);
             if (url is null) return;
@@ -1067,6 +1068,8 @@ internal sealed class SessionRunner
     private async Task RunFreeWindowAsync(BuildReason reason, string? resumeUrl, string? subject = null, int minutes = 30,
         Action? onShown = null, Action<Exception>? onFailed = null)
     {
+        var assistant = AssistantSite.Current;
+        Log.Info($"Session libre ({reason}) : assistant {assistant.Label}.");
         var window = new LockWindow(locked: false, "Nemo — révision") { AllowClose = true };
         window.ShowBar();
         var cts = new CancellationTokenSource();
@@ -1091,7 +1094,7 @@ internal sealed class SessionRunner
         {
             if (hasExercise) return; // l'exercice affiché est déjà mémorisé (resumable) : fermer est sans risque
             if (!ConfirmDialog.Ask(window, "Fermer Nemo ?",
-                    $"La construction avec {AssistantSite.Current.Label} est encore en cours : fermer maintenant l'abandonne (tu pourras reprendre au prochain « Réviser maintenant »).",
+                    $"La construction avec {assistant.Label} est encore en cours : fermer maintenant l'abandonne (tu pourras reprendre au prochain « Réviser maintenant »).",
                     "Fermer", "Rester"))
                 e.Cancel = true;
         };
@@ -1105,16 +1108,16 @@ internal sealed class SessionRunner
         {
             hasExercise = false;
             onRestart = () => _ = EnterBuildAsync(r); // "ça n'avance pas, relancer" pendant CETTE construction
-            window.SetAllowedHost(AssistantSite.Current.Host);
-            window.ShowNotice($"Ouverture de {AssistantSite.Current.Label} pour préparer ta session…", "Relancer", false);
-            window.Navigate(AssistantSite.Current.NewChatUrl);
+            window.SetAllowedHost(assistant.Host);
+            window.ShowNotice($"Ouverture de {assistant.Label} pour préparer ta session…", "Relancer", false);
+            window.Navigate(assistant.NewChatUrl);
 
             var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject);
-            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(AssistantSite.Current.Adapt(prompt)));
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt)));
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
             timeoutCts.CancelAfter(TimeSpan.FromMinutes(10));
-            using var progress = new BuildProgressNotice(text => window.ShowNotice(text, "Relancer", false));
+            using var progress = new BuildProgressNotice(text => window.ShowNotice(text, "Relancer", false), assistant);
             string? url;
             try
             {
@@ -1123,7 +1126,7 @@ internal sealed class SessionRunner
             catch (OperationCanceledException)
             {
                 if (cts.IsCancellationRequested) return; // fenêtre fermée : rien à faire
-                window.ShowNotice($"{AssistantSite.Current.Label} met du temps à répondre (10 min passées) — réessaie plus tard.", "Relancer", false);
+                window.ShowNotice($"{assistant.Label} met du temps à répondre (10 min passées) — réessaie plus tard.", "Relancer", false);
                 return;
             }
             if (cts.IsCancellationRequested || url is null) return;
@@ -1137,7 +1140,7 @@ internal sealed class SessionRunner
             hasExercise = true;
             // Juste avant de quitter claude.ai pour l'exercice : c'est le seul moment où la fenêtre montre encore
             // l'URL de LA conversation qui vient de construire cette session (même logique que LockController).
-            if (AssistantSite.Current.ConversationUrl(window.CurrentUrl) is { } conversation) claudeConversationUrl = conversation;
+            if (assistant.ConversationUrl(window.CurrentUrl) is { } conversation) claudeConversationUrl = conversation;
             _state.SaveFreeResumable(new FreeResumable(r, url, DateTimeOffset.Now));
             window.SetAllowedHost(new Uri(url).Host);
             window.Navigate(url);
@@ -1148,8 +1151,8 @@ internal sealed class SessionRunner
             var restartReason = completed == false ? BuildReason.EarlyStopRestart : BuildReason.CompletionRestart;
             onRestart = () => _ = EnterBuildAsync(restartReason);
             window.ShowNotice(
-                completed == false ? $"Série arrêtée — lis ton bilan, puis retourne voir {AssistantSite.Current.Label} (ou réitère)." : $"Terminé — bravo ! Lis ton bilan, puis « Retour à {AssistantSite.Current.Label} » pour le débrief.",
-                "Réitérer", offerFinish: true, finishLabel: $"Retour à {AssistantSite.Current.Label}");
+                completed == false ? $"Série arrêtée — lis ton bilan, puis retourne voir {assistant.Label} (ou réitère)." : $"Terminé — bravo ! Lis ton bilan, puis « Retour à {assistant.Label} » pour le débrief.",
+                "Réitérer", offerFinish: true, finishLabel: $"Retour à {assistant.Label}");
         };
         window.RestartRequested += () => onRestart();
         // « Retour à Claude » (bandeau ou bouton de la page de résultats) : la page de résultats est restée affichée
@@ -1158,7 +1161,7 @@ internal sealed class SessionRunner
         void BackToClaude()
         {
             _state.ClearFreeResumable();
-            window.GoToClaude(claudeConversationUrl ?? AssistantSite.Current.NewChatUrl);
+            window.GoToClaude(claudeConversationUrl ?? assistant.NewChatUrl);
         }
         window.FinishRequested += BackToClaude;
         window.BackToClaudeRequested += BackToClaude;
@@ -1171,7 +1174,7 @@ internal sealed class SessionRunner
                 window.Activate();
                 NativeMethods.ForceForeground(window.Handle);
             }
-            await window.InitializeAsync(resumeUrl is not null ? new Uri(resumeUrl).Host : AssistantSite.Current.Host);
+            await window.InitializeAsync(resumeUrl is not null ? new Uri(resumeUrl).Host : assistant.Host);
             onShown?.Invoke();
             if (resumeUrl is not null)
             {
@@ -1235,12 +1238,13 @@ internal sealed class SessionRunner
     /// </summary>
     private async Task ConnectClaudeAsync()
     {
+        var assistant = AssistantSite.Current;
         try
         {
-            var window = new LockWindow(locked: false, $"Nemo — connexion à {AssistantSite.Current.Label}") { RestrictNavigation = false, AllowClose = true };
+            var window = new LockWindow(locked: false, $"Nemo — connexion à {assistant.Label}") { RestrictNavigation = false, AllowClose = true };
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
-            await window.InitializeAsync(AssistantSite.Current.Host);
-            window.Navigate(AssistantSite.Current.HomeUrl);
+            await window.InitializeAsync(assistant.Host);
+            window.Navigate(assistant.HomeUrl);
         }
         catch (Exception ex)
         {
@@ -1329,23 +1333,24 @@ internal sealed class SessionRunner
     /// </summary>
     private async Task OpenClaudeAfterSessionAsync(string? conversationUrl)
     {
+        var assistant = AssistantSite.Current;
         try
         {
-            var url = conversationUrl ?? AssistantSite.Current.NewChatUrl;
-            var window = new LockWindow(locked: false, $"Nemo — {AssistantSite.Current.Label}") { RestrictNavigation = false, AllowClose = true };
+            var url = conversationUrl ?? assistant.NewChatUrl;
+            var window = new LockWindow(locked: false, $"Nemo — {assistant.Label}") { RestrictNavigation = false, AllowClose = true };
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
             window.Activate();
             NativeMethods.ForceForeground(window.Handle);
-            await window.InitializeAsync(AssistantSite.Current.Host);
+            await window.InitializeAsync(assistant.Host);
             window.Navigate(url);
             Log.Info(conversationUrl is null
-                ? $"Session terminée : {AssistantSite.Current.Label} ouvert (nouvelle conversation)."
-                : $"Session terminée : conversation {AssistantSite.Current.Label} rouverte.");
+                ? $"Session terminée : {assistant.Label} ouvert (nouvelle conversation)."
+                : $"Session terminée : conversation {assistant.Label} rouverte.");
         }
         catch (Exception ex)
         {
             Log.Error("Ouverture de Claude après la session impossible", ex);
-            _tray.Notify("Nemo", $"Impossible d'ouvrir {AssistantSite.Current.Label} : " + ex.Message);
+            _tray.Notify("Nemo", $"Impossible d'ouvrir {assistant.Label} : " + ex.Message);
         }
     }
 

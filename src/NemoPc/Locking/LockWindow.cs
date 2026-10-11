@@ -42,6 +42,9 @@ internal sealed class LockWindow : Window
     private string _allowedHost = "";
     private int _loadFailures;
 
+    /// <summary>Le choix au moment de l'ouverture : une bascule du menu ne détourne pas une session déjà ouverte.</summary>
+    public AssistantSite Assistant { get; } = AssistantSite.Current;
+
     public LockWindow(bool locked, string title, bool previewBar = false)
     {
         _locked = locked;
@@ -414,7 +417,7 @@ internal sealed class LockWindow : Window
         Title = "Nemo — résultats";
         _countdownPill.Visibility = Visibility.Collapsed;
         _barFrame.Visibility = Visibility.Visible;
-        ShowNotice(text, null, offerFinish: true, finishLabel: $"Retour à {AssistantSite.Current.Label}");
+        ShowNotice(text, null, offerFinish: true, finishLabel: $"Retour à {Assistant.Label}");
     }
 
     /// <summary>Fenêtre libre (« Réviser maintenant ») : le bandeau s'affiche aussi — logo vivant, matière, série, score,
@@ -429,9 +432,9 @@ internal sealed class LockWindow : Window
     public void GoToClaude(string url)
     {
         RestrictNavigation = false; // connexion/SSO éventuels, comme la fenêtre Claude d'après session
-        SetAllowedHost(AssistantSite.Current.Host);
+        SetAllowedHost(Assistant.Host);
         _barFrame.Visibility = Visibility.Collapsed;
-        Title = $"Nemo — {AssistantSite.Current.Label}";
+        Title = $"Nemo — {Assistant.Label}";
         Navigate(url);
     }
 

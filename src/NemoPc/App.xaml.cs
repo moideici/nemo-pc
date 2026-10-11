@@ -118,17 +118,42 @@ public partial class App : System.Windows.Application
         }
 
         AssistantSite.Current = AssistantSite.From(config.Assistant ?? (firstRun ? null : store.Load()?.Assistant));
+        config = config with { Assistant = AssistantSite.Current.Id };
         Log.Info("Assistant : " + AssistantSite.Current.Label);
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
         _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
+        _tray.OnAssistantChanged = assistant =>
+        {
+            if (assistant == AssistantSite.Current) return;
+            try
+            {
+                store.SaveAssistant(assistant.Id, config);
+                config = config with { Assistant = assistant.Id };
+                AssistantSite.Current = assistant;
+                Log.Info("Assistant changé : " + assistant.Label);
+                _tray.Notify("Nemo", $"{assistant.Label} sera utilisé pour les prochaines sessions, manuelles et programmées.");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Changement d'assistant impossible", ex);
+                _tray.Notify("Nemo", "Impossible d'enregistrer le choix d'assistant : " + ex.Message);
+            }
+        };
         _tray.OnSettings = () =>
         {
-            var dialog = new SettingsWindow(config);
+            var dialog = new SettingsWindow(store.Load() ?? config);
             if (dialog.ShowDialog() == true && dialog.Result is { } updated)
             {
                 store.Save(updated);
-                _tray.Notify("Nemo", "Paramètres enregistrés : relance l'application pour les appliquer.");
+                var assistant = AssistantSite.From(updated.Assistant);
+                var connectionChanged = updated.ServerUrl != config.ServerUrl || updated.Token != config.Token;
+                config = config with { Assistant = assistant.Id };
+                AssistantSite.Current = assistant;
+                Log.Info("Assistant : " + assistant.Label);
+                _tray.Notify("Nemo", connectionChanged
+                    ? $"Assistant : {assistant.Label}. Relance l'application pour appliquer le changement de serveur ou de jeton."
+                    : $"Assistant : {assistant.Label}. Choix appliqué aux prochaines sessions, sans redémarrage.");
             }
         };
         _tray.OnQuit = () =>

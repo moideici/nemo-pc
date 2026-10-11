@@ -13,7 +13,7 @@ public sealed record AssistantSite(string Id, string Label, string Host, string 
     public static readonly AssistantSite Claude = new("claude", "Claude", "claude.ai", "https://claude.ai/new", "https://claude.ai", "/chat/");
     public static readonly AssistantSite ChatGpt = new("chatgpt", "ChatGPT", "chatgpt.com", "https://chatgpt.com/", "https://chatgpt.com/", "/c/");
 
-    /// <summary>L'assistant choisi dans les paramètres, fixé au démarrage (voir App.RunNormal) ; Claude tant que rien n'est choisi.</summary>
+    /// <summary>L'assistant choisi dans le menu ou les paramètres pour les prochaines sessions ; Claude par défaut.</summary>
     public static AssistantSite Current { get; set; } = Claude;
 
     /// <summary>L'assistant d'un identifiant enregistré (« chatgpt »), Claude pour tout le reste (vide, inconnu).</summary>

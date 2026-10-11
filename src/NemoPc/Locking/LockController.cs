@@ -80,10 +80,10 @@ internal sealed class LockController
         ResultsShown = false;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
+        var main = new LockWindow(locked: true, "Session de révision");
         var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host
             : pendingBuild is not null && waitingPageUrl is not null ? new Uri(waitingPageUrl).Host
-            : AssistantSite.Current.Host;
-        var main = new LockWindow(locked: true, "Session de révision");
+            : main.Assistant.Host;
         var covers = new List<CoverWindow>();
         var done = new TaskCompletionSource<LockEnd>();
         var buildPhaseCts = new CancellationTokenSource();
@@ -110,7 +110,7 @@ internal sealed class LockController
         /// juste avant de basculer sur l'exercice) : c'est celle qu'on rouvrira à la fin.</summary>
         void RememberConversation()
         {
-            if (AssistantSite.Current.ConversationUrl(main.CurrentUrl) is { } conversation) ClaudeConversationUrl = conversation;
+            if (main.Assistant.ConversationUrl(main.CurrentUrl) is { } conversation) ClaudeConversationUrl = conversation;
         }
 
         /// <summary>Bascule sur la réserve hors ligne si la construction échoue totalement — jamais si un exercice
@@ -172,8 +172,8 @@ internal sealed class LockController
                 c.Close();
             }
             covers.Clear();
-            main.EnterResultsMode($"Session terminée — bravo ! Lis ton bilan, puis « Retour à {AssistantSite.Current.Label} » pour le débrief.");
-            var claudeUrl = ClaudeConversationUrl ?? AssistantSite.Current.NewChatUrl;
+            main.EnterResultsMode($"Session terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief.");
+            var claudeUrl = ClaudeConversationUrl ?? main.Assistant.NewChatUrl;
             var gone = false;
             void Back()
             {
@@ -238,16 +238,16 @@ internal sealed class LockController
         {
             if (done.Task.IsCompleted) return;
             onRestart = () => _ = EnterBuildPhaseAsync(reason); // "ça n'avance pas, relancer" pendant CETTE construction
-            main.SetAllowedHost(AssistantSite.Current.Host);
-            main.ShowNotice($"Ouverture de {AssistantSite.Current.Label} pour préparer ta session…", "Relancer", false);
+            main.SetAllowedHost(main.Assistant.Host);
+            main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta session…", "Relancer", false);
             var since = DateTimeOffset.Now;
-            await NavigateAndWaitLoadedAsync(AssistantSite.Current.NewChatUrl);
+            await NavigateAndWaitLoadedAsync(main.Assistant.NewChatUrl);
             if (done.Task.IsCompleted) return;
 
             var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject);
-            _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(AssistantSite.Current.Adapt(prompt)));
+            _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(main.Assistant.Adapt(prompt)));
 
-            using var progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false));
+            using var progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false), main.Assistant);
             string? url;
             try
             {
