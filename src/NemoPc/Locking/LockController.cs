@@ -1,5 +1,6 @@
 using System.Windows.Threading;
 using Microsoft.Win32;
+using NemoPc.Core.Assistants;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
 using Forms = System.Windows.Forms;
@@ -81,7 +82,7 @@ internal sealed class LockController
 
         var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host
             : pendingBuild is not null && waitingPageUrl is not null ? new Uri(waitingPageUrl).Host
-            : "claude.ai";
+            : AssistantSite.Current.Host;
         var main = new LockWindow(locked: true, "Session de révision");
         var covers = new List<CoverWindow>();
         var done = new TaskCompletionSource<LockEnd>();
@@ -109,10 +110,7 @@ internal sealed class LockController
         /// juste avant de basculer sur l'exercice) : c'est celle qu'on rouvrira à la fin.</summary>
         void RememberConversation()
         {
-            if (Uri.TryCreate(main.CurrentUrl, UriKind.Absolute, out var current)
-                && string.Equals(current.Host, "claude.ai", StringComparison.OrdinalIgnoreCase)
-                && current.AbsolutePath.StartsWith("/chat/", StringComparison.Ordinal))
-                ClaudeConversationUrl = current.GetLeftPart(UriPartial.Path);
+            if (AssistantSite.Current.ConversationUrl(main.CurrentUrl) is { } conversation) ClaudeConversationUrl = conversation;
         }
 
         /// <summary>Bascule sur la réserve hors ligne si la construction échoue totalement — jamais si un exercice
@@ -174,8 +172,8 @@ internal sealed class LockController
                 c.Close();
             }
             covers.Clear();
-            main.EnterResultsMode("Session terminée — bravo ! Lis ton bilan, puis « Retour à Claude » pour le débrief.");
-            var claudeUrl = ClaudeConversationUrl ?? "https://claude.ai/new";
+            main.EnterResultsMode($"Session terminée — bravo ! Lis ton bilan, puis « Retour à {AssistantSite.Current.Label} » pour le débrief.");
+            var claudeUrl = ClaudeConversationUrl ?? AssistantSite.Current.NewChatUrl;
             var gone = false;
             void Back()
             {
@@ -240,14 +238,14 @@ internal sealed class LockController
         {
             if (done.Task.IsCompleted) return;
             onRestart = () => _ = EnterBuildPhaseAsync(reason); // "ça n'avance pas, relancer" pendant CETTE construction
-            main.SetAllowedHost("claude.ai");
-            main.ShowNotice("Ouverture de Claude pour préparer ta session…", "Relancer", false);
+            main.SetAllowedHost(AssistantSite.Current.Host);
+            main.ShowNotice($"Ouverture de {AssistantSite.Current.Label} pour préparer ta session…", "Relancer", false);
             var since = DateTimeOffset.Now;
-            await NavigateAndWaitLoadedAsync("https://claude.ai/new");
+            await NavigateAndWaitLoadedAsync(AssistantSite.Current.NewChatUrl);
             if (done.Task.IsCompleted) return;
 
             var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject);
-            _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
+            _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(AssistantSite.Current.Adapt(prompt)));
 
             using var progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false));
             string? url;

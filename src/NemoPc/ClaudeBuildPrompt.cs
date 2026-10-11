@@ -229,7 +229,7 @@ internal static class ClaudeBuildPrompt
             var tries = 0;
             var timer = setInterval(function () {
                 tries++;
-                var el = document.querySelector('div[contenteditable="true"]');
+                var el = composer();
                 if (el) {
                     clearInterval(timer);
                     el.focus();
@@ -241,7 +241,14 @@ internal static class ClaudeBuildPrompt
                 }
             }, 250);
 
+            // ChatGPT (#prompt-textarea) d'abord, puis l'editeur de Claude (voir AssistantSite).
+            function composer() {
+                return document.querySelector('#prompt-textarea[contenteditable="true"]') || document.querySelector('div[contenteditable="true"]');
+            }
+
             function sendMessage() {
+                var testId = document.querySelector('button[data-testid="send-button"]');
+                if (testId && !testId.disabled) { testId.click(); return; }
                 var byLabel = Array.prototype.filter.call(document.querySelectorAll('button[aria-label]'), function (b) {
                     var label = b.getAttribute('aria-label').toLowerCase();
                     return label.indexOf('send') !== -1 || label.indexOf('envoyer') !== -1;
@@ -249,10 +256,10 @@ internal static class ClaudeBuildPrompt
                 var btn = byLabel.find(function (b) { return !b.disabled; }) || byLabel[0];
                 if (btn) { btn.click(); return; }
                 // Repli : simule Entree (beaucoup d'editeurs de chat envoient sur Entree sans Maj).
-                var composer = document.querySelector('div[contenteditable="true"]');
-                if (!composer) return;
+                var box = composer();
+                if (!box) return;
                 ['keydown', 'keypress', 'keyup'].forEach(function (type) {
-                    composer.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+                    box.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
                 });
             }
         })();
