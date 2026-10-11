@@ -61,6 +61,12 @@ public partial class App : System.Windows.Application
             args.Handled = true; // un plantage pendant un créneau ne doit pas laisser l'app dans un état incohérent
         };
 
+        // L'icône de la zone de notification et son menu sont en WinForms : une exception dans leurs callbacks ne passe
+        // PAS par DispatcherUnhandledException mais par la boîte « Microsoft .NET Framework — Continuer / Quitter »,
+        // sans trace dans le journal. On la journalise (avec la pile) et on continue, comme côté WPF.
+        System.Windows.Forms.Application.SetUnhandledExceptionMode(System.Windows.Forms.UnhandledExceptionMode.CatchException);
+        System.Windows.Forms.Application.ThreadException += (_, args) => Log.Error("Exception non gérée (WinForms / zone de notification)", args.Exception);
+
         var options = Options.Parse(e.Args);
         if (options.Theme is { } theme) Charte.IsDark = string.Equals(theme, "dark", StringComparison.OrdinalIgnoreCase);
         if (options.Preview is { } preview)
