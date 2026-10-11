@@ -109,6 +109,7 @@ internal sealed class SessionRunner
         _tray.OnStartFree = reason => _ = StartFreeSessionAsync(reason);
         _tray.OnOpenPlanning = OpenPlanning;
         _tray.OnConnectClaude = () => _ = ConnectClaudeAsync();
+        _tray.OnAddToChatGpt = () => _ = AddNemoToChatGptAsync();
         _tray.OnLastExercise = () => _ = OpenLastExerciseAsync();
         // Prompts : commandes courtes /nemo-prompt-… par defaut, ancien texte complet en repli (menu du tray).
         ClaudeBuildPrompt.LongPrompts = _state.LongPrompts;
@@ -1244,6 +1245,79 @@ internal sealed class SessionRunner
         catch (Exception ex)
         {
             Log.Error("Ouverture de la connexion Claude impossible", ex);
+        }
+    }
+
+    private LockWindow? _gptSetupWindow;
+
+    /// <summary>
+    /// « Ajouter Nemo à ChatGPT » : ouvre chatgpt.com/plugins dans le profil WebView2 de l'app (celui où l'élève est
+    /// connecté) et y exécute le script du serveur qui remplit seul le formulaire « serveur MCP personnalisé » avec
+    /// l'adresse de CE profil (voir ChatGptConnector). Pas connecté : la fenêtre reste sur la connexion, puis revient
+    /// d'elle-même aux plugins. Le script bloque à une étape : la fenêtre reste ouverte sur le formulaire, avec ce
+    /// qu'il reste à faire à la main.
+    /// </summary>
+    private async Task AddNemoToChatGptAsync()
+    {
+        if (_gptSetupWindow is { } open)
+        {
+            open.Activate();
+            return;
+        }
+        try
+        {
+            var script = await _http.GetStringAsync(ChatGptConnector.ScriptUrl(_config));
+            var window = new LockWindow(locked: false, "Nemo — ajout à ChatGPT") { RestrictNavigation = false, AllowClose = true };
+            _gptSetupWindow = window;
+            window.Closed += (_, _) => _gptSetupWindow = null;
+            var redirects = 0;
+            var finished = false;
+            window.PageLoaded += () =>
+            {
+                if (finished) return;
+                switch (ChatGptConnector.OnPageLoaded(window.CurrentUrl, redirects))
+                {
+                    case ChatGptConnector.PageAction.RunScript:
+                        window.ShowNotice("Nemo remplit le formulaire de ChatGPT, ne touche à rien…", null, offerFinish: false);
+                        _ = window.RunScriptAsync(ChatGptConnector.Prelude(_config) + script);
+                        break;
+                    case ChatGptConnector.PageAction.GoToPlugins:
+                        redirects++;
+                        window.Navigate(ChatGptConnector.PluginsUrl);
+                        break;
+                    default:
+                        window.ShowNotice("Connecte-toi à ChatGPT : Nemo reprendra tout seul ensuite.", null, offerFinish: false);
+                        break;
+                }
+            };
+            window.GptSetupReported += json =>
+            {
+                if (ChatGptConnector.ParseReport(json) is not { } report) return;
+                Log.Info($"Ajout à ChatGPT : {report.State} — {report.Message}");
+                window.ShowNotice(report.Message, null, offerFinish: false);
+                if (report.State is "done" or "already")
+                {
+                    finished = true;
+                    _tray.Notify("Nemo", report.Message + " Choisis-le dans une conversation ChatGPT (bouton +).");
+                    var close = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                    close.Tick += (_, _) =>
+                    {
+                        close.Stop();
+                        window.Close();
+                    };
+                    close.Start();
+                }
+            };
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
+            await window.InitializeAsync(AssistantSite.ChatGpt.Host);
+            window.ShowBar();
+            window.Navigate(ChatGptConnector.PluginsUrl);
+        }
+        catch (Exception ex)
+        {
+            _gptSetupWindow?.Close();
+            Log.Error("Ajout de Nemo à ChatGPT impossible", ex);
+            _tray.Notify("Nemo", "Impossible d'ajouter Nemo à ChatGPT : " + ex.Message);
         }
     }
 

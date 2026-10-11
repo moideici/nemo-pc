@@ -60,7 +60,7 @@ internal sealed class SettingsWindow : Window
         form.Children.Add(hint);
         _chatGpt.Margin = new Thickness(0, 14, 0, 0);
         form.Children.Add(_chatGpt);
-        var gptHint = Charte.Body14("ChatGPT Plus avec le mode développeur et le connecteur Nemo ajouté. Relance l'application après le changement.", muted: true);
+        var gptHint = Charte.Body14("ChatGPT, même gratuit : ajoute d'abord le connecteur avec « Ajouter Nemo à ChatGPT… » (menu de l'icône Nemo). Relance l'application après le changement.", muted: true);
         gptHint.FontSize = 13;
         gptHint.Margin = new Thickness(0, 4, 0, 0);
         form.Children.Add(gptHint);
