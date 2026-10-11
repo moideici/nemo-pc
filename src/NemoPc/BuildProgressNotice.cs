@@ -34,7 +34,9 @@ internal sealed class BuildProgressNotice : IDisposable
         var elapsed = DateTimeOffset.Now - _startedAt;
         _show(_error is not null
             ? $"Le serveur ne répond pas ({elapsed:m\\:ss}) : {_error}"
-            : $"{_assistant.Label} prépare ta session… ({elapsed:m\\:ss})");
+            : elapsed >= TimeSpan.FromMinutes(10)
+                ? $"{_assistant.Label} met du temps — Nemo attend toujours ta session ({(int)elapsed.TotalMinutes}:{elapsed.Seconds:00})."
+                : $"{_assistant.Label} prépare ta session… ({elapsed:m\\:ss})");
     }
 
     public void Dispose() => _timer.Stop();

@@ -43,6 +43,10 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   sessions manuelles et programmées ; les fenêtres déjà ouvertes gardent leur assistant),
   **« Se connecter à Claude… »** ou **« Se connecter à ChatGPT… »**, **« Ajouter Nemo à ChatGPT… »**,
   paramètres, démarrage avec Windows.
+- La génération ouvre automatiquement la séance publiée et affiche une notification quand elle est prête. Les boutons
+  « Commencer ma séance Nemo » de ChatGPT ouvrent la séance dans la fenêtre de révision, même s'ils demandent une
+  nouvelle fenêtre. Une génération manuelle longue reste surveillée après dix minutes, jusqu'à sa publication,
+  la fermeture de la fenêtre ou « Relancer » ; ce dernier abandonne l'ancienne attente.
 - **« Ajouter Nemo à ChatGPT… »** : ouvre chatgpt.com/plugins (connexion d'abord si besoin, la fenêtre y revient seule)
   et remplit tout seul le formulaire « Ajouter un serveur MCP personnalisé » avec l'adresse du MCP de CE profil
   (`<serveur>/mcp?key=<jeton>`, authentification « Aucune ») — possible même sur un compte ChatGPT gratuit. Le script

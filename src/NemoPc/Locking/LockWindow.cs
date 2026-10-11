@@ -41,6 +41,10 @@ internal sealed class LockWindow : Window
     private Forms.Screen? _screen;
     private string _allowedHost = "";
     private int _loadFailures;
+    private bool _closed;
+    private DispatcherTimer? _navigationRetry;
+    private string? _exerciseServerUrl;
+    private event Action<string>? ExerciseLinkRequested;
 
     /// <summary>Le choix au moment de l'ouverture : une bascule du menu ne détourne pas une session déjà ouverte.</summary>
     public AssistantSite Assistant { get; } = AssistantSite.Current;
@@ -167,6 +171,11 @@ internal sealed class LockWindow : Window
         Closing += (_, e) =>
         {
             if (_locked && !AllowClose) e.Cancel = true; // Alt+F4 n'ouvre aucune porte
+        };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _navigationRetry?.Stop();
         };
     }
 
@@ -312,6 +321,8 @@ internal sealed class LockWindow : Window
     /// <summary>Recharge la page après une coupure : repart de zéro sur le compteur d'essais internes.</summary>
     public void Retry()
     {
+        if (_closed || _web.CoreWebView2 is null) return;
+        _navigationRetry?.Stop();
         _loadFailures = 0;
         _web.Reload();
     }
@@ -333,9 +344,18 @@ internal sealed class LockWindow : Window
         await core.AddScriptToExecuteOnDocumentCreatedAsync(WebShim.Script);
 
         core.WebMessageReceived += OnWebMessage;
-        core.NewWindowRequested += (_, e) => e.Handled = true; // aucune nouvelle fenêtre : ce serait une porte de sortie
+        core.NewWindowRequested += (_, e) =>
+        {
+            e.Handled = true; // jamais de nouvelle fenêtre libre, même pendant un verrou
+            TryOpenExerciseLink(e.Uri);
+        };
         core.NavigationStarting += (_, e) =>
         {
+            if (TryOpenExerciseLink(e.Uri))
+            {
+                e.Cancel = true; // la construction basculera dans CETTE fenêtre, avec le bon hôte autorisé
+                return;
+            }
             // La fenêtre n'affiche QU'UN SEUL hôte à la fois (nemo, ou claude.ai pendant la construction) : un lien
             // externe (ou une redirection) en ferait sinon un navigateur ordinaire. RestrictNavigation=false
             // uniquement pour la connexion Claude hors verrou (le login passe souvent par un domaine tiers).
@@ -352,13 +372,55 @@ internal sealed class LockWindow : Window
         core.ProcessFailed += (_, e) =>
         {
             Log.Warn($"Processus WebView2 en échec : {e.ProcessFailedKind}");
-            Dispatcher.BeginInvoke(() => _web.Reload());
+            Dispatcher.BeginInvoke(Retry);
         };
     }
 
     /// <summary>Change l'hôte autorisé (bascule entre la phase Claude et la phase exercice, par ex.) : à appeler
     /// AVANT <see cref="Navigate"/> vers ce nouvel hôte.</summary>
     public void SetAllowedHost(string host) => _allowedHost = host;
+
+    private bool TryOpenExerciseLink(string url)
+    {
+        if (ExerciseLinkRequested is not { } open || !ExerciseLink.IsTrusted(url, _exerciseServerUrl)) return false;
+        Dispatcher.BeginInvoke(() => open(url));
+        return true;
+    }
+
+    /// <summary>La publication détectée sur le serveur et le bouton de l'assistant aboutissent au même parcours.
+    /// Une fois un lien choisi, l'autre attente est annulée : elle ne doit pas remplacer la session après coup.</summary>
+    public async Task<string?> WaitForExerciseAsync(string? serverUrl, DateTimeOffset since, Action<string?> onStatus,
+        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> poll, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clicked = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Open(string url) => clicked.TrySetResult(url);
+        _exerciseServerUrl = serverUrl;
+        ExerciseLinkRequested += Open;
+        using var cancellation = ct.Register(() => clicked.TrySetCanceled(ct));
+        Task<string?>? polling = null;
+        try
+        {
+            polling = poll(since, onStatus, pending.Token);
+            var completed = await Task.WhenAny((Task)polling, clicked.Task);
+            return completed == polling ? await polling : await clicked.Task;
+        }
+        finally
+        {
+            ExerciseLinkRequested -= Open;
+            pending.Cancel();
+            if (polling is not null)
+            {
+                try { await polling; }
+                catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+                catch (Exception ex) when (clicked.Task.IsCompletedSuccessfully)
+                {
+                    Log.Warn("Vérification interrompue après le bouton d'ouverture : " + ex.Message);
+                }
+            }
+        }
+    }
 
     public void PlaceOn(Forms.Screen screen)
     {
@@ -377,6 +439,7 @@ internal sealed class LockWindow : Window
 
     public void Navigate(string url)
     {
+        _navigationRetry?.Stop();
         _loadFailures = 0;
         _web.CoreWebView2.Navigate(url);
     }
@@ -517,8 +580,10 @@ internal sealed class LockWindow : Window
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        if (_closed || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
         if (e.IsSuccess)
         {
+            _navigationRetry?.Stop();
             _loadFailures = 0;
             PageLoaded?.Invoke();
             return;
@@ -532,11 +597,12 @@ internal sealed class LockWindow : Window
             LoadFailed?.Invoke();
             return;
         }
-        var retry = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _navigationRetry?.Stop();
+        var retry = _navigationRetry = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         retry.Tick += (_, _) =>
         {
             retry.Stop();
-            _web.Reload();
+            if (!_closed && _web.CoreWebView2 is not null) _web.Reload();
         };
         retry.Start();
     }

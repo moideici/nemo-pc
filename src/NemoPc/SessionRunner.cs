@@ -837,7 +837,9 @@ internal sealed class SessionRunner
             if (onStarted is not null) onStarted(lockSession);
             else _tray.Notify("Session de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
-                resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject);
+                resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject,
+                exerciseServerUrl: _config.ServerUrl,
+                onGenerated: () => _tray.Notify("Ta session Nemo est prête", "La génération est terminée : ta révision est ouverte."));
             lockRan = true;
 
             _state.MarkHandled(session.Id, DateTimeOffset.Now);
@@ -950,17 +952,19 @@ internal sealed class SessionRunner
         {
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
             await window.InitializeAsync(assistant.Host);
+            var since = DateTimeOffset.Now;
             window.Navigate(assistant.NewChatUrl);
             var prompt = ClaudeBuildPrompt.BuildPromptText(BuildReason.Scheduled, session.Minutes, session.EndsAt);
             _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt)));
 
-            var url = await WaitForBuiltExerciseAsync(DateTimeOffset.Now, _ => { }, cts.Token);
-            if (url is null) return;
+            var url = await window.WaitForExerciseAsync(_config.ServerUrl, since, _ => { }, WaitForBuiltExerciseAsync, cts.Token);
+            if (cts.IsCancellationRequested || url is null) return;
             _customizedForSession[session.Id] = url;
             window.SetAllowedHost(new Uri(url).Host);
             window.Navigate(url);
             _tray.Notify("Nemo", "Session personnalisée prête — elle se lancera à l'heure prévue.");
         }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         catch (Exception ex)
         {
             Log.Error("Personnalisation de la session impossible", ex);
@@ -1074,6 +1078,7 @@ internal sealed class SessionRunner
         window.ShowBar();
         var cts = new CancellationTokenSource();
         var hasExercise = resumeUrl is not null;
+        CancellationTokenSource? currentBuild = null;
         // État « free » du sync : la fenêtre compte tant qu'elle est ouverte. Libérée une seule fois, à la fermeture OU
         // à l'échec de l'ouverture (une fenêtre jamais affichée ne se fermerait jamais : le PC resterait « occupé »).
         _freeWindows++;
@@ -1106,6 +1111,10 @@ internal sealed class SessionRunner
 
         async Task EnterBuildAsync(BuildReason r)
         {
+            currentBuild?.Cancel(); // relancer abandonne uniquement l'attente de la construction précédente
+            using var buildCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            currentBuild = buildCts;
+            var since = DateTimeOffset.Now;
             hasExercise = false;
             onRestart = () => _ = EnterBuildAsync(r); // "ça n'avance pas, relancer" pendant CETTE construction
             window.SetAllowedHost(assistant.Host);
@@ -1115,21 +1124,22 @@ internal sealed class SessionRunner
             var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject);
             _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt)));
 
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
-            timeoutCts.CancelAfter(TimeSpan.FromMinutes(10));
             using var progress = new BuildProgressNotice(text => window.ShowNotice(text, "Relancer", false), assistant);
             string? url;
             try
             {
-                url = await WaitForBuiltExerciseAsync(DateTimeOffset.Now, progress.ReportStatus, timeoutCts.Token);
+                // Pas de coupure à dix minutes : ChatGPT peut publier plus tard, ou après un « réessaie ».
+                url = await window.WaitForExerciseAsync(_config.ServerUrl, since, progress.ReportStatus, WaitForBuiltExerciseAsync, buildCts.Token);
             }
             catch (OperationCanceledException)
             {
-                if (cts.IsCancellationRequested) return; // fenêtre fermée : rien à faire
-                window.ShowNotice($"{assistant.Label} met du temps à répondre (10 min passées) — réessaie plus tard.", "Relancer", false);
                 return;
             }
-            if (cts.IsCancellationRequested || url is null) return;
+            finally
+            {
+                if (ReferenceEquals(currentBuild, buildCts)) currentBuild = null;
+            }
+            if (buildCts.IsCancellationRequested || url is null) return;
 
             // Arrete le minuteur AVANT d'effacer le bandeau (pas apres, via le `using` en fin de methode) —
             // meme course que LockController.EnterBuildPhaseAsync, ici a fenetre bien plus etroite (pas
@@ -1144,6 +1154,14 @@ internal sealed class SessionRunner
             _state.SaveFreeResumable(new FreeResumable(r, url, DateTimeOffset.Now));
             window.SetAllowedHost(new Uri(url).Host);
             window.Navigate(url);
+            Log.Info($"Session libre ({r}) prête — publication détectée avec {assistant.Label}.");
+            _tray.NotifyActionable("Ta session Nemo est prête", $"{assistant.Label} a préparé ta session. Clique pour la retrouver.", () =>
+            {
+                if (cts.IsCancellationRequested) { _ = RunFreeWindowAsync(r, url); return; }
+                if (window.WindowState == System.Windows.WindowState.Minimized) window.WindowState = System.Windows.WindowState.Normal;
+                window.Activate();
+                NativeMethods.ForceForeground(window.Handle);
+            });
         }
 
         window.ResultPosted += completed =>
