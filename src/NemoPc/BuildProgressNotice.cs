@@ -1,4 +1,5 @@
 using System.Windows.Threading;
+using NemoPc.Core.Assistants;
 
 namespace NemoPc;
 
@@ -31,7 +32,7 @@ internal sealed class BuildProgressNotice : IDisposable
         var elapsed = DateTimeOffset.Now - _startedAt;
         _show(_error is not null
             ? $"Le serveur ne répond pas ({elapsed:m\\:ss}) : {_error}"
-            : $"Claude prépare ta session… ({elapsed:m\\:ss})");
+            : $"{AssistantSite.Current.Label} prépare ta session… ({elapsed:m\\:ss})");
     }
 
     public void Dispose() => _timer.Stop();

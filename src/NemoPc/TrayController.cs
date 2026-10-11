@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using NemoPc.Core.Assistants;
 using NemoPc.Core.Models;
 using Forms = System.Windows.Forms;
 
@@ -32,6 +33,7 @@ internal sealed class TrayController : IDisposable
     public Action? OnRefresh { get; set; }
     public Action? OnSettings { get; set; }
     public Action? OnConnectClaude { get; set; }
+    public Action? OnAddToChatGpt { get; set; }
     public Action? OnLastExercise { get; set; }
     public Action? OnBypass { get; set; }
     public Action? OnQuit { get; set; }
@@ -55,8 +57,10 @@ internal sealed class TrayController : IDisposable
         planning.Click += (_, _) => OnOpenPlanning?.Invoke();
         var refresh = new Forms.ToolStripMenuItem("Actualiser le planning");
         refresh.Click += (_, _) => OnRefresh?.Invoke();
-        var connectClaude = new Forms.ToolStripMenuItem("Se connecter à Claude…");
+        var connectClaude = new Forms.ToolStripMenuItem($"Se connecter à {AssistantSite.Current.Label}…");
         connectClaude.Click += (_, _) => OnConnectClaude?.Invoke();
+        var addToChatGpt = new Forms.ToolStripMenuItem("Ajouter Nemo à ChatGPT…");
+        addToChatGpt.Click += (_, _) => OnAddToChatGpt?.Invoke();
         var lastExercise = new Forms.ToolStripMenuItem("Dernier exercice");
         lastExercise.Click += (_, _) => OnLastExercise?.Invoke();
         var settings = new Forms.ToolStripMenuItem("Paramètres…");
@@ -80,7 +84,12 @@ internal sealed class TrayController : IDisposable
 
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            _next, _status, _focusStatus, _limitsStatus, _bypass, new Forms.ToolStripSeparator(), free, lastExercise, planning, refresh, connectClaude, new Forms.ToolStripSeparator(), settings, _autostart, _longPrompts, _quit
+            _next, _status, _focusStatus, _limitsStatus, _bypass,
+            new Forms.ToolStripSeparator(),
+            free, lastExercise, planning, refresh,
+            connectClaude, addToChatGpt,
+            new Forms.ToolStripSeparator(),
+            settings, _autostart, _longPrompts, _quit
         });
         menu.Opening += (_, _) =>
         {
@@ -91,6 +100,7 @@ internal sealed class TrayController : IDisposable
             _quit.Enabled = !IsLocked(); // pas de sortie pendant un verrou
             free.Enabled = !IsLocked();
             lastExercise.Enabled = !IsLocked();
+            addToChatGpt.Enabled = !IsLocked();
 
             var focusText = FocusStatusText();
             _focusStatus.Visible = focusText.Length > 0;

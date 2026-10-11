@@ -9,7 +9,8 @@ public interface ISecretProtector
     byte[] Unprotect(byte[] protectedData);
 }
 
-public sealed record AppConfig(string ServerUrl, string Token)
+/// <param name="Assistant">L'assistant piloté pour construire les sessions (« claude » ou « chatgpt », voir AssistantSite) ; null = Claude.</param>
+public sealed record AppConfig(string ServerUrl, string Token, string? Assistant = null)
 {
     public const string DefaultServerUrl = "https://nemo.moideici.tech";
 
@@ -54,7 +55,7 @@ public sealed class ConfigStore
             var file = JsonSerializer.Deserialize<ConfigFile>(File.ReadAllText(_path));
             if (file is null || string.IsNullOrWhiteSpace(file.ServerUrl) || string.IsNullOrWhiteSpace(file.TokenProtected)) return null;
             var token = System.Text.Encoding.UTF8.GetString(_protector.Unprotect(Convert.FromBase64String(file.TokenProtected)));
-            return new AppConfig(file.ServerUrl, token);
+            return new AppConfig(file.ServerUrl, token, file.Assistant);
         }
         catch (Exception ex) when (ex is JsonException or IOException or FormatException or System.Security.Cryptography.CryptographicException)
         {
@@ -66,12 +67,13 @@ public sealed class ConfigStore
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
         var protectedToken = Convert.ToBase64String(_protector.Protect(System.Text.Encoding.UTF8.GetBytes(config.Token)));
-        File.WriteAllText(_path, JsonSerializer.Serialize(new ConfigFile { ServerUrl = config.ServerUrl, TokenProtected = protectedToken }));
+        File.WriteAllText(_path, JsonSerializer.Serialize(new ConfigFile { ServerUrl = config.ServerUrl, TokenProtected = protectedToken, Assistant = config.Assistant }));
     }
 
     private sealed class ConfigFile
     {
         public string ServerUrl { get; set; } = "";
         public string TokenProtected { get; set; } = "";
+        public string? Assistant { get; set; }
     }
 }

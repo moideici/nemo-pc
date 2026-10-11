@@ -39,7 +39,13 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   neutre) une fenêtre propose de reprendre ou de repartir de zéro ; un nouveau créneau actif abandonne l'ancien sans
   rien demander.
 - **Icône de la barre des tâches** : prochaine session, état de la connexion, « Réviser maintenant (sans verrou) »,
-  ouvrir le planning, **« Se connecter à Claude… »** (une fois, voir Installer), paramètres, démarrage avec Windows.
+  ouvrir le planning, **« Se connecter à Claude… »** (une fois, voir Installer), **« Ajouter Nemo à ChatGPT… »**,
+  paramètres, démarrage avec Windows.
+- **« Ajouter Nemo à ChatGPT… »** : ouvre chatgpt.com/plugins (connexion d'abord si besoin, la fenêtre y revient seule)
+  et remplit tout seul le formulaire « Ajouter un serveur MCP personnalisé » avec l'adresse du MCP de CE profil
+  (`<serveur>/mcp?key=<jeton>`, authentification « Aucune ») — possible même sur un compte ChatGPT gratuit. Le script
+  qui pilote la page est servi par nemo-https (`/static/chatgpt-connecteur.js`), pas embarqué : si ChatGPT change sa
+  page, on le corrige côté serveur. S'il bloque, la fenêtre reste ouverte sur le formulaire avec ce qu'il reste à faire.
 
 ## Garde-fous (pour ne jamais t'enfermer)
 

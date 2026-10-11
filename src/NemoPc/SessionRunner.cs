@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using NemoPc.Core.Assistants;
 using NemoPc.Core.Api;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
@@ -108,6 +109,7 @@ internal sealed class SessionRunner
         _tray.OnStartFree = reason => _ = StartFreeSessionAsync(reason);
         _tray.OnOpenPlanning = OpenPlanning;
         _tray.OnConnectClaude = () => _ = ConnectClaudeAsync();
+        _tray.OnAddToChatGpt = () => _ = AddNemoToChatGptAsync();
         _tray.OnLastExercise = () => _ = OpenLastExerciseAsync();
         // Prompts : commandes courtes /nemo-prompt-… par defaut, ancien texte complet en repli (menu du tray).
         ClaudeBuildPrompt.LongPrompts = _state.LongPrompts;
@@ -265,7 +267,7 @@ internal sealed class SessionRunner
             var questions = Math.Min(summary.Due, 20);
             _tray.NotifyActionable(
                 $"{summary.Due} notion{(summary.Due > 1 ? "s" : "")} à revoir aujourd'hui",
-                $"{top.Title}{(summary.Lists.Count > 1 ? $" et {summary.Lists.Count - 1} autre(s) liste(s)" : "")} — environ {Math.Max(3, questions / 2)} min. Clique : Claude construit ta révision.",
+                $"{top.Title}{(summary.Lists.Count > 1 ? $" et {summary.Lists.Count - 1} autre(s) liste(s)" : "")} — environ {Math.Max(3, questions / 2)} min. Clique : {AssistantSite.Current.Label} construit ta révision.",
                 () => _ = StartFreeSessionAsync(BuildReason.ReviewToday)); // Claude construit « Revoir aujourd'hui » (jamais 3 questions sèches)
         }
         catch (NemoApiException ex)
@@ -551,7 +553,7 @@ internal sealed class SessionRunner
                 await RunFreeWindowAsync(BuildReason.FreeNormal, resumeUrl: null, decision.Subject, decision.Minutes,
                     onShown: () =>
                     {
-                        _tray.Notify("Session lancée depuis ton planning", "Claude prépare ta session, dans une fenêtre ordinaire (sans verrou).");
+                        _tray.Notify("Session lancée depuis ton planning", $"{AssistantSite.Current.Label} prépare ta session, dans une fenêtre ordinaire (sans verrou).");
                         _ = AckAsync(request.Id, RemoteAck.Started, null, null);
                     },
                     onFailed: Failed);
@@ -946,10 +948,10 @@ internal sealed class SessionRunner
         try
         {
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
-            await window.InitializeAsync("claude.ai");
-            window.Navigate("https://claude.ai/new");
+            await window.InitializeAsync(AssistantSite.Current.Host);
+            window.Navigate(AssistantSite.Current.NewChatUrl);
             var prompt = ClaudeBuildPrompt.BuildPromptText(BuildReason.Scheduled, session.Minutes, session.EndsAt);
-            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(AssistantSite.Current.Adapt(prompt)));
 
             var url = await WaitForBuiltExerciseAsync(DateTimeOffset.Now, _ => { }, cts.Token);
             if (url is null) return;
@@ -1089,7 +1091,7 @@ internal sealed class SessionRunner
         {
             if (hasExercise) return; // l'exercice affiché est déjà mémorisé (resumable) : fermer est sans risque
             if (!ConfirmDialog.Ask(window, "Fermer Nemo ?",
-                    "La construction avec Claude est encore en cours : fermer maintenant l'abandonne (tu pourras reprendre au prochain « Réviser maintenant »).",
+                    $"La construction avec {AssistantSite.Current.Label} est encore en cours : fermer maintenant l'abandonne (tu pourras reprendre au prochain « Réviser maintenant »).",
                     "Fermer", "Rester"))
                 e.Cancel = true;
         };
@@ -1103,12 +1105,12 @@ internal sealed class SessionRunner
         {
             hasExercise = false;
             onRestart = () => _ = EnterBuildAsync(r); // "ça n'avance pas, relancer" pendant CETTE construction
-            window.SetAllowedHost("claude.ai");
-            window.ShowNotice("Ouverture de Claude pour préparer ta session…", "Relancer", false);
-            window.Navigate("https://claude.ai/new");
+            window.SetAllowedHost(AssistantSite.Current.Host);
+            window.ShowNotice($"Ouverture de {AssistantSite.Current.Label} pour préparer ta session…", "Relancer", false);
+            window.Navigate(AssistantSite.Current.NewChatUrl);
 
             var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject);
-            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(prompt));
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(AssistantSite.Current.Adapt(prompt)));
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
             timeoutCts.CancelAfter(TimeSpan.FromMinutes(10));
@@ -1121,7 +1123,7 @@ internal sealed class SessionRunner
             catch (OperationCanceledException)
             {
                 if (cts.IsCancellationRequested) return; // fenêtre fermée : rien à faire
-                window.ShowNotice("Claude met du temps à répondre (10 min passées) — réessaie plus tard.", "Relancer", false);
+                window.ShowNotice($"{AssistantSite.Current.Label} met du temps à répondre (10 min passées) — réessaie plus tard.", "Relancer", false);
                 return;
             }
             if (cts.IsCancellationRequested || url is null) return;
@@ -1135,10 +1137,7 @@ internal sealed class SessionRunner
             hasExercise = true;
             // Juste avant de quitter claude.ai pour l'exercice : c'est le seul moment où la fenêtre montre encore
             // l'URL de LA conversation qui vient de construire cette session (même logique que LockController).
-            if (Uri.TryCreate(window.CurrentUrl, UriKind.Absolute, out var current)
-                && string.Equals(current.Host, "claude.ai", StringComparison.OrdinalIgnoreCase)
-                && current.AbsolutePath.StartsWith("/chat/", StringComparison.Ordinal))
-                claudeConversationUrl = current.GetLeftPart(UriPartial.Path);
+            if (AssistantSite.Current.ConversationUrl(window.CurrentUrl) is { } conversation) claudeConversationUrl = conversation;
             _state.SaveFreeResumable(new FreeResumable(r, url, DateTimeOffset.Now));
             window.SetAllowedHost(new Uri(url).Host);
             window.Navigate(url);
@@ -1149,8 +1148,8 @@ internal sealed class SessionRunner
             var restartReason = completed == false ? BuildReason.EarlyStopRestart : BuildReason.CompletionRestart;
             onRestart = () => _ = EnterBuildAsync(restartReason);
             window.ShowNotice(
-                completed == false ? "Série arrêtée — lis ton bilan, puis retourne voir Claude (ou réitère)." : "Terminé — bravo ! Lis ton bilan, puis « Retour à Claude » pour le débrief.",
-                "Réitérer", offerFinish: true, finishLabel: "Retour à Claude");
+                completed == false ? $"Série arrêtée — lis ton bilan, puis retourne voir {AssistantSite.Current.Label} (ou réitère)." : $"Terminé — bravo ! Lis ton bilan, puis « Retour à {AssistantSite.Current.Label} » pour le débrief.",
+                "Réitérer", offerFinish: true, finishLabel: $"Retour à {AssistantSite.Current.Label}");
         };
         window.RestartRequested += () => onRestart();
         // « Retour à Claude » (bandeau ou bouton de la page de résultats) : la page de résultats est restée affichée
@@ -1159,7 +1158,7 @@ internal sealed class SessionRunner
         void BackToClaude()
         {
             _state.ClearFreeResumable();
-            window.GoToClaude(claudeConversationUrl ?? "https://claude.ai/new");
+            window.GoToClaude(claudeConversationUrl ?? AssistantSite.Current.NewChatUrl);
         }
         window.FinishRequested += BackToClaude;
         window.BackToClaudeRequested += BackToClaude;
@@ -1172,7 +1171,7 @@ internal sealed class SessionRunner
                 window.Activate();
                 NativeMethods.ForceForeground(window.Handle);
             }
-            await window.InitializeAsync(resumeUrl is not null ? new Uri(resumeUrl).Host : "claude.ai");
+            await window.InitializeAsync(resumeUrl is not null ? new Uri(resumeUrl).Host : AssistantSite.Current.Host);
             onShown?.Invoke();
             if (resumeUrl is not null)
             {
@@ -1238,14 +1237,87 @@ internal sealed class SessionRunner
     {
         try
         {
-            var window = new LockWindow(locked: false, "Nemo — connexion à Claude") { RestrictNavigation = false, AllowClose = true };
+            var window = new LockWindow(locked: false, $"Nemo — connexion à {AssistantSite.Current.Label}") { RestrictNavigation = false, AllowClose = true };
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
-            await window.InitializeAsync("claude.ai");
-            window.Navigate("https://claude.ai");
+            await window.InitializeAsync(AssistantSite.Current.Host);
+            window.Navigate(AssistantSite.Current.HomeUrl);
         }
         catch (Exception ex)
         {
             Log.Error("Ouverture de la connexion Claude impossible", ex);
+        }
+    }
+
+    private LockWindow? _gptSetupWindow;
+
+    /// <summary>
+    /// « Ajouter Nemo à ChatGPT » : ouvre chatgpt.com/plugins dans le profil WebView2 de l'app (celui où l'élève est
+    /// connecté) et y exécute le script du serveur qui remplit seul le formulaire « serveur MCP personnalisé » avec
+    /// l'adresse de CE profil (voir ChatGptConnector). Pas connecté : la fenêtre reste sur la connexion, puis revient
+    /// d'elle-même aux plugins. Le script bloque à une étape : la fenêtre reste ouverte sur le formulaire, avec ce
+    /// qu'il reste à faire à la main.
+    /// </summary>
+    private async Task AddNemoToChatGptAsync()
+    {
+        if (_gptSetupWindow is { } open)
+        {
+            open.Activate();
+            return;
+        }
+        try
+        {
+            var script = await _http.GetStringAsync(ChatGptConnector.ScriptUrl(_config));
+            var window = new LockWindow(locked: false, "Nemo — ajout à ChatGPT") { RestrictNavigation = false, AllowClose = true };
+            _gptSetupWindow = window;
+            window.Closed += (_, _) => _gptSetupWindow = null;
+            var redirects = 0;
+            var finished = false;
+            window.PageLoaded += () =>
+            {
+                if (finished) return;
+                switch (ChatGptConnector.OnPageLoaded(window.CurrentUrl, redirects))
+                {
+                    case ChatGptConnector.PageAction.RunScript:
+                        window.ShowNotice("Nemo remplit le formulaire de ChatGPT, ne touche à rien…", null, offerFinish: false);
+                        _ = window.RunScriptAsync(ChatGptConnector.Prelude(_config) + script);
+                        break;
+                    case ChatGptConnector.PageAction.GoToPlugins:
+                        redirects++;
+                        window.Navigate(ChatGptConnector.PluginsUrl);
+                        break;
+                    default:
+                        window.ShowNotice("Connecte-toi à ChatGPT : Nemo reprendra tout seul ensuite.", null, offerFinish: false);
+                        break;
+                }
+            };
+            window.GptSetupReported += json =>
+            {
+                if (ChatGptConnector.ParseReport(json) is not { } report) return;
+                Log.Info($"Ajout à ChatGPT : {report.State} — {report.Message}");
+                window.ShowNotice(report.Message, null, offerFinish: false);
+                if (report.State is "done" or "already")
+                {
+                    finished = true;
+                    _tray.Notify("Nemo", report.Message + " Choisis-le dans une conversation ChatGPT (bouton +).");
+                    var close = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                    close.Tick += (_, _) =>
+                    {
+                        close.Stop();
+                        window.Close();
+                    };
+                    close.Start();
+                }
+            };
+            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
+            await window.InitializeAsync(AssistantSite.ChatGpt.Host);
+            window.ShowBar();
+            window.Navigate(ChatGptConnector.PluginsUrl);
+        }
+        catch (Exception ex)
+        {
+            _gptSetupWindow?.Close();
+            Log.Error("Ajout de Nemo à ChatGPT impossible", ex);
+            _tray.Notify("Nemo", "Impossible d'ajouter Nemo à ChatGPT : " + ex.Message);
         }
     }
 
@@ -1259,21 +1331,21 @@ internal sealed class SessionRunner
     {
         try
         {
-            var url = conversationUrl ?? "https://claude.ai/new";
-            var window = new LockWindow(locked: false, "Nemo — Claude") { RestrictNavigation = false, AllowClose = true };
+            var url = conversationUrl ?? AssistantSite.Current.NewChatUrl;
+            var window = new LockWindow(locked: false, $"Nemo — {AssistantSite.Current.Label}") { RestrictNavigation = false, AllowClose = true };
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
             window.Activate();
             NativeMethods.ForceForeground(window.Handle);
-            await window.InitializeAsync("claude.ai");
+            await window.InitializeAsync(AssistantSite.Current.Host);
             window.Navigate(url);
             Log.Info(conversationUrl is null
-                ? "Session terminée : Claude ouvert (nouvelle conversation)."
-                : "Session terminée : conversation Claude rouverte.");
+                ? $"Session terminée : {AssistantSite.Current.Label} ouvert (nouvelle conversation)."
+                : $"Session terminée : conversation {AssistantSite.Current.Label} rouverte.");
         }
         catch (Exception ex)
         {
             Log.Error("Ouverture de Claude après la session impossible", ex);
-            _tray.Notify("Nemo", "Impossible d'ouvrir Claude : " + ex.Message);
+            _tray.Notify("Nemo", $"Impossible d'ouvrir {AssistantSite.Current.Label} : " + ex.Message);
         }
     }
 

@@ -3,6 +3,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 using NemoPc.Core.Api;
+using NemoPc.Core.Assistants;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
 using NemoPc.Core.Storage;
@@ -116,6 +117,8 @@ public partial class App : System.Windows.Application
             store.Save(config);
         }
 
+        AssistantSite.Current = AssistantSite.From(config.Assistant ?? (firstRun ? null : store.Load()?.Assistant));
+        Log.Info("Assistant : " + AssistantSite.Current.Label);
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
         _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
