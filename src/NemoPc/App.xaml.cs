@@ -51,6 +51,11 @@ public partial class App : System.Windows.Application
     private TrayController? _tray;
     private SessionRunner? _runner;
     private FocusRunner? _focus;
+    private HomeWindow? _home;
+    private bool _ownsMutex;
+    private string? _activationName;
+    private EventWaitHandle? _activation;
+    private RegisteredWaitHandle? _activationWait;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -77,9 +82,15 @@ public partial class App : System.Windows.Application
             return;
         }
         var name = "NemoPc-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppPaths.DataDir)))[..16];
+        _activationName = name + "-OpenHome";
         _singleInstance = new Mutex(true, name, out var first);
+        _ownsMutex = first;
         if (!first)
         {
+            if (!options.Tray && EventWaitHandle.TryOpenExisting(_activationName, out var signal))
+            {
+                using (signal) signal.Set();
+            }
             Log.Info("Déjà lancée : cette instance se ferme.");
             Shutdown();
             return;
@@ -123,6 +134,15 @@ public partial class App : System.Windows.Application
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
         _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
+        _tray.OnOpenHome = () =>
+        {
+            _home ??= new HomeWindow(_tray, _runner);
+            _home.Open();
+            Log.Info("Accueil Nemo ouvert.");
+        };
+        _activation = new EventWaitHandle(false, EventResetMode.AutoReset, _activationName);
+        _activationWait = ThreadPool.RegisterWaitForSingleObject(_activation,
+            (_, _) => Dispatcher.BeginInvoke(() => _tray?.OnOpenHome?.Invoke()), null, Timeout.Infinite, executeOnlyOnce: false);
         _tray.OnAssistantChanged = assistant =>
         {
             if (assistant == AssistantSite.Current) return;
@@ -162,12 +182,14 @@ public partial class App : System.Windows.Application
             _runner.Stop();
             _focus.Stop();
             _tray.Dispose();
+            _home?.Exit();
             Shutdown();
         };
 
         _tray.OnAutostartChanged = enabled => _runner.SetAutostartOptOut(!enabled);
         _runner.Start();
         _focus.Start();
+        if (!options.Tray) _tray.OnOpenHome();
         // Démarrage avec Windows : si ce n'est pas (ou plus) en place et que l'élève ne l'a pas refusé, on réessaie à CHAQUE
         // lancement — un premier essai raté (droits) ne doit pas laisser le PC non surveillé après chaque redémarrage.
         if (!firstRun && !options.Dev && !_runner.AutostartOptOut)
@@ -390,8 +412,10 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _activationWait?.Unregister(null);
+        _activation?.Dispose();
         _tray?.Dispose();
-        _singleInstance?.ReleaseMutex();
+        if (_ownsMutex) _singleInstance?.ReleaseMutex();
         _singleInstance?.Dispose();
         base.OnExit(e);
     }

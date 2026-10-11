@@ -38,7 +38,15 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   (session déjà construite) : reprise sur le même exercice si le créneau est toujours d'actualité, sinon (heure
   neutre) une fenêtre propose de reprendre ou de repartir de zéro ; un nouveau créneau actif abandonne l'ancien sans
   rien demander.
-- **Icône de la barre des tâches** : prochaine session, état de la connexion, « Réviser maintenant (sans verrou) »,
+- **Fenêtre principale Nemo** : accueil, assistant, planning, concentration/limites et réglages. Lancement normal :
+  l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Double-cliquer l'icône système ou
+  relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives.
+- **Modèles de session** : session complète, revoir aujourd'hui ou approfondir, avec durée et matière facultative.
+  Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
+- **Assistant sans modèle** : ouvre Claude ou ChatGPT dans Nemo sans remplir ni envoyer de message. La détection
+  de publication reste active. Après « Retour à l'assistant », elle reprend pour permettre de demander un autre test.
+  Les liens d'anciens exercices et les boutons ChatGPT restent utilisables pendant toute la conversation.
+- **Icône de la barre des tâches** : ouvrir Nemo, ouvrir l'assistant sans modèle, prochaine session, état de la connexion, « Réviser maintenant (sans verrou) »,
   ouvrir le planning, **« Assistant : Claude / ChatGPT »** (choix sauvegardé, appliqué sans redémarrage aux prochaines
   sessions manuelles et programmées ; les fenêtres déjà ouvertes gardent leur assistant),
   **« Se connecter à Claude… »** ou **« Se connecter à ChatGPT… »**, **« Ajouter Nemo à ChatGPT… »**,

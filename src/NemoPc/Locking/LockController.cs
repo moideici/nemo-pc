@@ -74,7 +74,9 @@ internal sealed class LockController
         Func<LockWindow, Task>? afterLoad = null,
         string? subject = null,
         string? exerciseServerUrl = null,
-        Action? onGenerated = null)
+        Action? onGenerated = null,
+        Action<LockWindow, string>? onExerciseLink = null,
+        Action? onHomeRequested = null)
     {
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
@@ -82,7 +84,9 @@ internal sealed class LockController
         ResultsShown = false;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
-        var main = new LockWindow(locked: true, "Session de révision");
+        var main = new LockWindow(locked: true, "Session de révision") { ExerciseServerUrl = exerciseServerUrl };
+        main.HomeRequested += () => onHomeRequested?.Invoke();
+        if (onExerciseLink is not null) main.ExerciseOpenRequested += url => onExerciseLink(main, url);
         var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host
             : pendingBuild is not null && waitingPageUrl is not null ? new Uri(waitingPageUrl).Host
             : main.Assistant.Host;

@@ -30,6 +30,8 @@ internal sealed class TrayController : IDisposable
     public Func<(string Text, bool Enabled)> BypassState { get; set; } = () => ("", false);
     public Action<BuildReason>? OnStartFree { get; set; }
     public Action? OnOpenPlanning { get; set; }
+    public Action? OnOpenHome { get; set; }
+    public Action? OnOpenAssistant { get; set; }
     public Action? OnRefresh { get; set; }
     public Action? OnSettings { get; set; }
     public Action? OnConnectClaude { get; set; }
@@ -46,6 +48,10 @@ internal sealed class TrayController : IDisposable
     public TrayController()
     {
         var menu = new Forms.ContextMenuStrip { Font = TrayTheme.MenuFont(), Renderer = TrayTheme.Renderer(), ShowImageMargin = false, ShowCheckMargin = true };
+        var home = new Forms.ToolStripMenuItem("Ouvrir Nemo");
+        home.Click += (_, _) => OnOpenHome?.Invoke();
+        var openAssistant = new Forms.ToolStripMenuItem();
+        openAssistant.Click += (_, _) => OnOpenAssistant?.Invoke();
         var free = new Forms.ToolStripMenuItem("Réviser maintenant (sans verrou)");
         var freeNormal = new Forms.ToolStripMenuItem("Session complète");
         var freeReview = new Forms.ToolStripMenuItem("Revoir aujourd'hui");
@@ -98,16 +104,18 @@ internal sealed class TrayController : IDisposable
 
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            _next, _status, _focusStatus, _limitsStatus, _bypass,
+            home, _next, _status, _focusStatus, _limitsStatus, _bypass,
             new Forms.ToolStripSeparator(),
             free, lastExercise, planning, refresh,
-            assistantMenu, connectClaude, addToChatGpt,
+            assistantMenu, openAssistant, connectClaude, addToChatGpt,
             new Forms.ToolStripSeparator(),
             settings, _autostart, _longPrompts, _quit
         });
         menu.Opening += (_, _) =>
         {
             RefreshAssistant();
+            openAssistant.Text = $"Ouvrir {AssistantSite.Current.Label} sans modèle";
+            openAssistant.Enabled = free.Enabled = !IsLocked();
             connectClaude.Text = $"Se connecter à {AssistantSite.Current.Label}…";
             _next.Text = NextSessionText();
             _status.Text = StatusText();
@@ -131,7 +139,7 @@ internal sealed class TrayController : IDisposable
         };
 
         _icon = new Forms.NotifyIcon { Icon = MakeIcon(), Text = "Nemo — révision espacée", Visible = true, ContextMenuStrip = menu };
-        _icon.DoubleClick += (_, _) => OnOpenPlanning?.Invoke();
+        _icon.DoubleClick += (_, _) => OnOpenHome?.Invoke();
         _icon.BalloonTipClicked += (_, _) =>
         {
             var handler = _onNextBalloonClicked;
