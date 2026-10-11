@@ -202,6 +202,8 @@ internal sealed class LockWindow : Window
     public event Action? SessionEndReceived;
     /// <summary>« Retour à Claude » cliqué (bouton de la page de résultats ou du bandeau).</summary>
     public event Action? BackToClaudeRequested;
+    /// <summary>Message du script « Ajouter Nemo à ChatGPT » (JSON brut, lu par ChatGptConnector.ParseReport).</summary>
+    public event Action<string>? GptSetupReported;
 
     private static Border MakePill(TextBlock text, Color fill, bool mono)
     {
@@ -487,6 +489,9 @@ internal sealed class LockWindow : Window
                 case "sessionEnd":
                     OnSessionEnd();
                     SessionEndReceived?.Invoke();
+                    break;
+                case "gptSetup":
+                    GptSetupReported?.Invoke(root.GetRawText());
                     break;
                 case "backToClaude":
                     Log.Info("« Retour à Claude » cliqué sur la page de résultats.");
