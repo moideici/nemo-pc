@@ -122,13 +122,19 @@ Blocage des touches Win/Alt+Tab et relance automatique si l'app est tuée : phas
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
+**L'app n'est construite que par GitHub Actions** (`.github/workflows/pc-build.yml` : tests puis publication Release
+win-x64, artefact `nemo-pc-win-x64` avec `version.txt` = `0.1.<numéro du build> <commit>`), comme les APK de nemo-app
+(décision du 12/10/2026 : une seule origine pour chaque version installée). Le script télécharge avec `gh` (connecté :
+dépôt privé) l'artefact du dernier build réussi de la branche par défaut — `-Run <id>` pour un build précis — et ne
+touche à l'app en place qu'une fois le téléchargement réussi. En local, seulement `dotnet test`.
+
 Une instance déjà lancée est arrêtée avant la mise à jour. Deux processus tournent depuis ce dossier : l'app
 (tâche `NemoPc`, **sans** privilèges) et le surveillant du blocage de sites (`--hosts-watch`, tâche
 `NemoPcHostsHelper`, **en administrateur** : seul moyen d'écrire le fichier `hosts`). Le surveillant s'arrête quand le
 script crée `%LOCALAPPDATA%\NemoPc\hosts-watch.stop` (pas de fenêtre UAC) et est relancé à la fin par sa tâche. Une
 ancienne version sans ce signal est arrêtée avec élévation (fenêtre UAC) ; refusée, le script s'arrête avec un
-message clair au lieu d'un « fichier verrouillé » à la compilation.
-Compile dans `%LOCALAPPDATA%\Programs\NemoPc` (dossier stable, pour le démarrage automatique) et lance l'app. Au premier
+message clair au lieu d'un « fichier verrouillé » à la copie.
+Copie dans `%LOCALAPPDATA%\Programs\NemoPc` (dossier stable, pour le démarrage automatique) et lance l'app. Au premier
 démarrage, elle demande l'adresse du serveur et **ton jeton** (celui d'un profil de nemo ; il doit avoir accès
 EcoleDirecte pour que les cours soient pris en compte), puis active le démarrage avec Windows (décochable dans le
 menu). Le jeton est chiffré sur le disque avec DPAPI (compte Windows). Prérequis : Windows 11 (WebView2 inclus) et le
