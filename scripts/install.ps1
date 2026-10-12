@@ -89,6 +89,11 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 if (-not $NoStart) {
-    Start-Process -FilePath "$InstallDir\NemoPc.exe"
+    # Par la tâche de démarrage quand elle existe : l'app tourne alors dans le contexte Windows normal, même si ce script
+    # est lancé depuis une application « packagée » (Claude Desktop, par exemple) qui voit une copie privée de
+    # %LOCALAPPDATA% — une instance lancée directement de là utiliserait une autre configuration et un autre journal.
+    & schtasks.exe /Query /TN NemoPc 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { & schtasks.exe /Run /TN NemoPc | Out-Null }
+    else { Start-Process -FilePath "$InstallDir\NemoPc.exe" }
     Write-Host "Lancé. Au premier démarrage, l'app demande l'adresse du serveur et ton jeton, puis active le démarrage avec Windows."
 }

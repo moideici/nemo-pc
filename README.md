@@ -156,9 +156,11 @@ illisible, les lignes vont dans `%TEMP%\nemo-pc-secours.log`. Au démarrage du P
 lu (réseau pas prêt, « Hôte inconnu ») et que celui en cache est trop vieux pour verrouiller, un nouvel essai a lieu
 toutes les 30 s au lieu de 5 min.
 
-> Diagnostic : un outil qui lit ce dossier depuis un bac à sable (Claude Code, par exemple) peut en voir une **copie
-> figée** — le 12/10, le journal y semblait muet depuis le 04/10 alors que le vrai journal était à jour. En cas de
-> doute, le copier depuis une tâche planifiée ou un PowerShell ordinaire.
+> Diagnostic : une application Windows « packagée » (MSIX — Claude Desktop, par exemple) et tout ce qu'elle lance voient
+> une **copie privée** de `%LOCALAPPDATA%\NemoPc` (le dossier de l'app installée, lui, est partagé). Le 12/10, le journal
+> y semblait muet depuis le 04/10 alors que le vrai journal était à jour, et une instance lancée de là tournait avec sa
+> propre configuration. Pour lire le vrai dossier : le copier depuis une tâche planifiée ou un PowerShell ordinaire.
+> `install.ps1` relance donc l'app par sa tâche `NemoPc` (contexte Windows normal).
 
 ## Développement
 
