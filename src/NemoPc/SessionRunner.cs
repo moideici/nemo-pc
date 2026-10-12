@@ -161,10 +161,10 @@ internal sealed class SessionRunner
 
     /// <summary>
     /// Au démarrage de l'app et à chaque réveil du PC : que faire d'une éventuelle session interrompue (mise en
-    /// veille/fermeture pendant un verrou) — proposer de la reprendre (même créneau), un vrai choix (heure
-    /// neutre), ou l'abandonner silencieusement (un autre créneau est actif / jour différent). Le cas « créneau
-    /// jamais démarré faute d'avoir été averti à temps » est géré séparément par <see cref="TickAsync"/>
-    /// (<see cref="ActionKind.OfferStart"/>), pas ici.
+    /// veille/fermeture pendant un verrou) — la reprendre verrouillée (même créneau ; simple proposition si le
+    /// verrouillage est coupé), un vrai choix (heure neutre), ou l'abandonner silencieusement (un autre créneau est
+    /// actif / jour différent). Le cas « créneau jamais démarré faute d'avoir été averti à temps » est géré par
+    /// <see cref="TickAsync"/> (il verrouille aussi), pas ici.
     /// </summary>
     private void ReconcileAfterWake()
     {
@@ -172,8 +172,16 @@ internal sealed class SessionRunner
         switch (SessionScheduler.DecideResume(resumable, _plan, DateTimeOffset.Now, _schedulerOptions))
         {
             case SessionScheduler.ResumeDecision.SameSlot:
-                _tray.NotifyActionable("Reprendre ta session de révision ?", "Elle a été interrompue (PC en veille). Clique pour la reprendre.",
-                    () => _ = BeginOrFreeAsync(resumable.Session, resumable.ExerciseUrl));
+                // PC rallumé / réveillé dans le créneau de la session interrompue : elle reprend, verrouillée, là où elle en
+                // était. Verrouillage coupé ou suspendu entre-temps : simple proposition (sans verrou), comme avant.
+                if (_schedulerOptions.CanLock(DateTimeOffset.Now) && !_starting)
+                {
+                    Log.Info($"Session {resumable.Session.Id} : PC rallumé en plein créneau — reprise du verrou sur la session interrompue.");
+                    _ = BeginSessionAsync(resumable.Session, resumable.ExerciseUrl);
+                }
+                else if (!_starting)
+                    _tray.NotifyActionable("Reprendre ta session de révision ?", "Elle a été interrompue (PC en veille). Clique pour la reprendre.",
+                        () => _ = BeginOrFreeAsync(resumable.Session, resumable.ExerciseUrl));
                 break;
             case SessionScheduler.ResumeDecision.Neutral:
                 var description = string.IsNullOrEmpty(resumable.Session.Start) ? "Ta session de révision" : $"Ta session de révision ({resumable.Session.Start})";
@@ -230,7 +238,55 @@ internal sealed class SessionRunner
         }
         await RefreshReserveExerciseAsync();
         await RefreshPlanConfigAsync();
+        CheckLockSetup();
         await CheckDailyReviewAsync();
+    }
+
+    /// <summary>Dernier « blocage pas configuré » notifié (en mémoire : chaque lancement — donc chaque démarrage du PC — le redit une fois).</summary>
+    private string? _lastSetupNotice;
+    private DateTimeOffset? _lastSetupNoticeAt;
+
+    /// <summary>
+    /// « Blocage pas configuré » : si rien ne verrouillera jamais ce PC (verrouillage désactivé, planning non fiable ou illisible, aucun
+    /// créneau, pas de démarrage avec Windows…), une notification le dit — au lancement, puis au plus une fois par jour, ou dès que la
+    /// raison change. Cliquée, elle ouvre l'endroit où corriger. Règles dans <see cref="LockSetupCheck"/>.
+    /// </summary>
+    private void CheckLockSetup()
+    {
+        if (_lock.IsLocked) return;
+        var now = DateTimeOffset.Now;
+        bool autostartOff;
+        try { autostartOff = !_devEscape && !Autostart.IsEnabled(); } catch { autostartOff = false; }
+        var problem = LockSetupCheck.Problem(_plan, _planObtainedAt, now, _schedulerOptions, _lastPlanError.Length > 0, autostartOff);
+        if (problem is null) { _lastSetupNotice = null; return; }
+        if (!LockSetupCheck.ShouldNotify(problem, _lastSetupNotice, _lastSetupNoticeAt, now)) return;
+        _lastSetupNotice = problem.Message;
+        _lastSetupNoticeAt = now;
+        Log.Warn($"{LockSetupCheck.Title} : {problem.Message}");
+        Action fix = problem.Fix switch
+        {
+            LockSetupFix.Settings => () => _tray.OnSettings?.Invoke(),
+            LockSetupFix.Autostart => ReenableAutostart,
+            _ => OpenPlanning
+        };
+        _tray.NotifyActionable(LockSetupCheck.Title, problem.Message, fix);
+    }
+
+    /// <summary>Clic sur « Nemo ne démarre pas avec Windows » : on le réactive (et on oublie le refus de l'élève, qui vient de dire oui).</summary>
+    private void ReenableAutostart()
+    {
+        try
+        {
+            Autostart.Set(true);
+            _state.SetAutostartOptOut(false);
+            _lastSetupNotice = null;
+            _tray.Notify("Nemo", "Démarrage avec Windows réactivé.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Réactivation du démarrage automatique impossible", ex);
+            _tray.Notify("Nemo", "Impossible de réactiver le démarrage avec Windows : " + ex.Message);
+        }
     }
 
     /// <summary>
@@ -678,19 +734,18 @@ internal sealed class SessionRunner
                 await BeginSharedSessionAsync(action.Session);
                 break;
             case ActionKind.OfferStart:
-                // Jamais averti (le PC dormait pendant le préavis) : pas de verrou surprise, juste une notification
-                // cliquable — une seule fois tant qu'elle n'est pas cliquée. Pas de pré-construction possible ici
-                // (on le découvre a posteriori), donc pas de repli sur du prêt : le clic construit normalement.
-                // Verrouillage désactivé (interrupteur de /planning) : même proposition, mais sans verrou — y compris
-                // pour une session déjà avertie, que le planificateur aurait sinon démarrée tout seul.
+                // Verrouillage désactivé (interrupteur de /planning), ou créneau actif pendant une pause / couvert par une
+                // session à la demande (voir _noAutoStart) : pas de verrou de lui-même, juste une notification cliquable —
+                // une seule fois tant qu'elle n'est pas cliquée. Un créneau simplement jamais averti (PC éteint ou en veille
+                // pendant le préavis) n'arrive plus ici : il verrouille (Start).
                 if (_offered.Add(action.Session!.Id))
                 {
                     var offered = action.Session;
                     var lockable = _schedulerOptions.CanLock(now);
-                    Log.Info($"Session {offered.Id} : créneau déjà commencé sans préavis (PC éteint, en veille ou app lancée en cours de route) — PAS de verrou automatique, simple proposition{(lockable ? "" : " sans verrou (verrouillage désactivé ou suspendu)")}.");
+                    Log.Info($"Session {offered.Id} : créneau en cours, PAS de verrou automatique, simple proposition{(lockable ? " (pause finie ou session à la demande pendant le créneau)" : " sans verrou (verrouillage désactivé ou suspendu)")}.");
                     _tray.NotifyActionable(lockable ? "Reprendre ta session de révision ?" : "C'est l'heure de ta session de révision",
                         lockable
-                            ? $"Le créneau a commencé sans que tu sois prévenu à temps. Clique pour verrouiller jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}."
+                            ? $"Le créneau est en cours. Clique pour verrouiller jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}."
                             : $"Le verrouillage est désactivé : clique pour la lancer sans verrou (créneau jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}).",
                         () => { _offered.Remove(offered.Id); _ = AcceptOfferAsync(offered, lockable); });
                 }

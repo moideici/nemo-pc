@@ -33,11 +33,17 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   « Réitérer » en plus). Arrêter en cours de route (« Terminer maintenant ») ne déverrouille
   pas tant que la session n'est pas allée à son terme une première fois : un bouton « Nouvelle série » relance la
   construction avec Claude.
-- **PC réveillé pendant un créneau** (mise en veille, ou l'app vient de démarrer) : jamais de verrou surprise — une
-  notification « Reprendre » ; le verrou ne se déclenche que si tu cliques dessus. Interrompu en cours de route
-  (session déjà construite) : reprise sur le même exercice si le créneau est toujours d'actualité, sinon (heure
-  neutre) une fenêtre propose de reprendre ou de repartir de zéro ; un nouveau créneau actif abandonne l'ancien sans
-  rien demander.
+- **PC allumé ou réveillé pendant un créneau** (éteint ou en veille pendant le préavis, ou l'app vient de démarrer) :
+  **il se verrouille aussitôt** (depuis le 12/10/2026 ; avant, une simple notification « Reprendre »). Claude construit
+  alors la session sur l'écran de verrou, comme d'habitude. Un créneau à moins de 5 min de sa fin n'est pas rattrapé.
+  Interrompu en cours de route (session déjà construite) : reprise **verrouillée** sur le même exercice si le créneau
+  est toujours d'actualité, sinon (heure neutre) une fenêtre propose de reprendre ou de repartir de zéro ; un nouveau
+  créneau actif abandonne l'ancien sans rien demander. Verrouillage désactivé ou suspendu : simple proposition, sans verrou.
+- **« Blocage pas configuré »** : si rien ne verrouillera jamais ce PC, une notification le dit — au lancement de l'app
+  (donc à chaque démarrage du PC), puis au plus une fois par jour, ou dès que la raison change. Raisons, dans l'ordre
+  (`LockSetupCheck`, testé) : planning jamais lu (serveur injoignable ou jeton refusé → clic : Paramètres), Nemo ne
+  démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
+  en cache trop vieux, aucun créneau à venir (clic : page Planning). Une pause n'en est pas une : elle a une fin.
 - **Icône de la barre des tâches** : prochaine session, état de la connexion, « Réviser maintenant (sans verrou) »,
   ouvrir le planning, **« Se connecter à Claude… »** (une fois, voir Installer), **« Ajouter Nemo à ChatGPT… »**,
   paramètres, démarrage avec Windows.
@@ -94,7 +100,8 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
 - **Suspendre / désactiver le verrouillage.** Le sync renvoie l'interrupteur et la pause (`lockEnabled`,
   `pausedUntil`) : appliqués aussitôt, sans attendre les 5 min du rafraîchissement du planning, et retenus pour un
   redémarrage hors ligne. *Suspendu* : ni préavis, ni pré-construction, ni verrou ; si la pause prend fin en plein
-  créneau, la session est seulement proposée (pas de verrou surprise, tant que l'app a tourné pendant la pause). *Désactivé* : préavis et pré-construction
+  créneau, la session est seulement proposée (pas de verrou surprise, tant que l'app a tourné pendant la pause — un PC
+  rallumé après la pause, lui, verrouille). *Désactivé* : préavis et pré-construction
   restent, mais le PC ne se verrouille jamais tout seul — la session est proposée (notification cliquable) et lancée sans
   verrou, y compris la reprise d'une session interrompue. Un verrou déjà en cours n'est pas levé. Le menu de la barre
   des tâches dit « Verrouillage suspendu jusqu'à … » ou « Verrouillage désactivé ».

@@ -39,13 +39,13 @@ public class SessionSchedulerTests
     }
 
     [Fact]
-    public void Une_session_active_jamais_avertie_propose_seulement_ne_verrouille_pas_direct()
+    public void Une_session_active_jamais_avertie_verrouille_aussi()
     {
-        // Le PC dormait pendant les 2 minutes de préavis (ou l'app vient de démarrer en plein dedans) :
-        // pas de verrou surprise au réveil, juste une proposition (notification cliquable côté SessionRunner).
+        // Le PC était éteint / en veille pendant le préavis (ou l'app vient de démarrer en plein dedans) :
+        // allumer le PC en pleine session le verrouille.
         var s = Session("s1", Now.AddMinutes(-1));
         var action = Decide(PlanOf(true, s), Now);
-        Assert.Equal(ActionKind.OfferStart, action.Kind);
+        Assert.Equal(ActionKind.Start, action.Kind);
         Assert.Equal("s1", action.Session!.Id);
     }
 
@@ -99,10 +99,9 @@ public class SessionSchedulerTests
     [Fact]
     public void Un_creneau_avec_assez_de_temps_restant_est_rattrape_apres_un_demarrage_tardif()
     {
-        // Rattrapage jamais averti -> propose (OfferStart), ne verrouille pas tout seul (voir le test dédié
-        // ci-dessus) ; averti -> démarre comme d'habitude.
+        // PC rallumé 20 min après le début d'un créneau de 40 : verrou, averti ou non.
         var s = Session("s1", Now.AddMinutes(-20), minutes: 40);
-        Assert.Equal(ActionKind.OfferStart, Decide(PlanOf(true, s), Now).Kind);
+        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, s), Now).Kind);
         Assert.Equal(ActionKind.Start, Decide(PlanOf(true, s), Now, warned: new HashSet<string> { "s1" }).Kind);
     }
 
@@ -202,7 +201,7 @@ public class SessionSchedulerTests
         foreach (var (plan, warned) in new[]
                  {
                      (PlanOf(true, running), S1Warned),   // Start
-                     (PlanOf(true, running), None),        // OfferStart
+                     (PlanOf(true, running), None),        // Start (jamais averti)
                      (PlanOf(true, upcoming), None),       // Warn
                      (PlanOf(true, later), None),          // rien
                      (PlanOf(false, running), S1Warned)    // planning non fiable : rien
@@ -247,7 +246,7 @@ public class SessionSchedulerTests
 
         var expired = new SchedulerOptions { PausedUntil = Now.AddMinutes(-30) };
         Assert.Equal(ActionKind.Start, Decide(PlanOf(true, running), Now, warned: S1Warned, options: expired).Kind);
-        Assert.Equal(ActionKind.OfferStart, Decide(PlanOf(true, running), Now, options: expired).Kind);
+        Assert.Equal(ActionKind.Start, Decide(PlanOf(true, running), Now, options: expired).Kind);
         Assert.Equal(ActionKind.Warn, Decide(PlanOf(true, upcoming), Now, options: expired).Kind);
     }
 

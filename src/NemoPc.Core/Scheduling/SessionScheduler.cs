@@ -8,12 +8,14 @@ public enum ActionKind
 {
     None,
     Warn,
-    /// <summary>Verrouille tout de suite : le préavis a eu lieu (PC resté allumé), comportement inchangé.</summary>
+    /// <summary>Verrouille tout de suite : un créneau est en cours, qu'il ait été averti (PC resté allumé) ou non (PC
+    /// allumé, réveillé, ou app lancée en plein créneau).</summary>
     Start,
     /// <summary>
-    /// Un créneau est actif mais n'a JAMAIS été averti (le PC dormait pendant le préavis, ou l'app vient de
-    /// démarrer en plein dedans) : ne pas verrouiller directement, juste proposer (notification) — sinon rouvrir
-    /// l'écran pourrait déclencher un verrou surprise.
+    /// Un créneau est actif mais le planificateur ne doit pas verrouiller de lui-même (interrupteur « Verrouiller le PC »
+    /// coupé) : juste proposer (notification), la session se lance alors sans verrou. Un créneau jamais averti (PC éteint
+    /// ou en veille pendant le préavis, app lancée en plein dedans) n'en fait PLUS partie : allumer le PC en pleine
+    /// session le verrouille (choix de l'élève, 12/10/2026).
     /// </summary>
     OfferStart
 }
@@ -85,9 +87,8 @@ public static class SessionScheduler
         var active = pending.FirstOrDefault(s => s.StartsAt <= now && now < s.EndsAt - options.MinRemainingToStart);
         if (active is not null)
         {
-            // Verrou désactivé : on ne démarre jamais tout seul, même une session déjà avertie — on la propose.
-            var start = warned.Contains(active.Id) && options.LockEnabled;
-            return new SchedulerAction(start ? ActionKind.Start : ActionKind.OfferStart, active);
+            // Averti ou non (PC allumé / réveillé en plein créneau) : on verrouille. Verrou désactivé : jamais tout seul, on propose.
+            return new SchedulerAction(options.LockEnabled ? ActionKind.Start : ActionKind.OfferStart, active);
         }
 
         var upcoming = pending.FirstOrDefault(s => s.StartsAt > now && s.StartsAt - now <= options.WarnLead && !warned.Contains(s.Id));
