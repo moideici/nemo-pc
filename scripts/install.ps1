@@ -13,11 +13,24 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
-$running = Get-Process -Name NemoPc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir*" }
+# Une instance lancée EN ADMINISTRATEUR (tâche planifiée « plus hauts privilèges ») n'expose pas son chemin à un
+# PowerShell normal ($_.Path vide) et refuse Stop-Process : avant, le script la sautait sans rien dire et la
+# compilation échouait sur « fichier verrouillé ». Chemin illisible = on la considère comme la nôtre ; refus
+# d'arrêt = on redemande avec élévation (fenêtre UAC).
+$running = Get-Process -Name NemoPc -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -like "$InstallDir*" }
 if ($running) {
     Write-Host 'Nemo PC tourne déjà : arrêt avant mise à jour...'
-    $running | Stop-Process -Force
-    Start-Sleep -Seconds 1
+    foreach ($p in $running) {
+        try {
+            Stop-Process -Id $p.Id -Force -ErrorAction Stop
+        } catch {
+            Write-Host "Nemo PC (PID $($p.Id)) tourne en administrateur : arrêt avec élévation (accepte la fenêtre Windows)..."
+            Start-Process -FilePath taskkill.exe -ArgumentList "/PID $($p.Id) /F" -Verb RunAs -Wait -WindowStyle Hidden
+        }
+    }
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Process -Id $running.Id -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    if (Get-Process -Id $running.Id -ErrorAction SilentlyContinue) { throw "Nemo PC n'a pas pu être arrêté : quitte-le (icône > Quitter) puis relance ce script." }
 }
 
 Write-Host "Compilation vers $InstallDir ..."

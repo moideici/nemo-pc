@@ -122,6 +122,8 @@ Blocage des touches Win/Alt+Tab et relance automatique si l'app est tuée : phas
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
+Une instance déjà lancée est arrêtée avant la mise à jour, même lancée en administrateur (une fenêtre UAC le
+demande ; refusée, le script s'arrête avec un message clair au lieu d'un « fichier verrouillé » à la compilation).
 Compile dans `%LOCALAPPDATA%\Programs\NemoPc` (dossier stable, pour le démarrage automatique) et lance l'app. Au premier
 démarrage, elle demande l'adresse du serveur et **ton jeton** (celui d'un profil de nemo ; il doit avoir accès
 EcoleDirecte pour que les cours soient pris en compte), puis active le démarrage avec Windows (décochable dans le
