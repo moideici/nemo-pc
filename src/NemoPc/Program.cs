@@ -14,6 +14,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Chaque lancement laisse une trace, AVANT tout le reste : une instance démarrée par la tâche de connexion qui
+        // mourait sans un mot laissait le PC sans surveillance pendant des jours (constaté du 05/10 au 12/10).
+        Log.Info($"Lancement : pid {Environment.ProcessId}, session {System.Diagnostics.Process.GetCurrentProcess().SessionId}, arguments [{string.Join(' ', args)}], dossier {Environment.CurrentDirectory}.");
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("Plantage (exception non gérée)", e.ExceptionObject as Exception);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Log.Info($"Fin du processus {Environment.ProcessId} (code {Environment.ExitCode}).");
         if (args.Contains("--hosts-setup"))
         {
             Focus.HostsBlocker.RunSetupElevated();

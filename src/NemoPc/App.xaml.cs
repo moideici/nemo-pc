@@ -44,6 +44,7 @@ internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string
 public partial class App : System.Windows.Application
 {
     private Mutex? _singleInstance;
+    private bool _ownsSingleInstance;
     private TrayController? _tray;
     private SessionRunner? _runner;
     private FocusRunner? _focus;
@@ -68,6 +69,7 @@ public partial class App : System.Windows.Application
         }
         var name = "NemoPc-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppPaths.DataDir)))[..16];
         _singleInstance = new Mutex(true, name, out var first);
+        _ownsSingleInstance = first;
         if (!first)
         {
             Log.Info("Déjà lancée : cette instance se ferme.");
@@ -305,7 +307,8 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         _tray?.Dispose();
-        _singleInstance?.ReleaseMutex();
+        // Seule l'instance qui POSSÈDE le mutex le rend : une seconde instance (« Déjà lancée ») levait une exception ici.
+        if (_ownsSingleInstance) _singleInstance?.ReleaseMutex();
         _singleInstance?.Dispose();
         base.OnExit(e);
     }

@@ -235,11 +235,31 @@ internal sealed class SessionRunner
         {
             _lastPlanError = ex.Message;
             Log.Warn("Planning non rafraîchi : " + ex.Message);
+            ScheduleQuickPlanRetry();
         }
         await RefreshReserveExerciseAsync();
         await RefreshPlanConfigAsync();
         CheckLockSetup();
         await CheckDailyReviewAsync();
+    }
+
+    /// <summary>Nouvel essai rapproché du planning (30 s) tant qu'il échoue et que celui en mémoire est absent ou trop vieux pour
+    /// verrouiller : au démarrage du PC le réseau n'est souvent pas prêt (« Hôte inconnu »), et attendre les 5 min du
+    /// rafraîchissement laissait un créneau en cours sans verrou.</summary>
+    private DispatcherTimer? _quickRetry;
+
+    private void ScheduleQuickPlanRetry()
+    {
+        var usable = _plan is not null && DateTimeOffset.Now - _planObtainedAt <= _schedulerOptions.MaxPlanAge;
+        if (usable || _quickRetry is not null) return;
+        _quickRetry = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _quickRetry.Tick += (_, _) =>
+        {
+            _quickRetry!.Stop();
+            _quickRetry = null;
+            _ = RefreshPlanAsync();
+        };
+        _quickRetry.Start();
     }
 
     /// <summary>Dernier « blocage pas configuré » notifié (en mémoire : chaque lancement — donc chaque démarrage du PC — le redit une fois).</summary>

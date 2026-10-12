@@ -13,10 +13,18 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
-# Une instance lancée EN ADMINISTRATEUR (tâche planifiée « plus hauts privilèges ») n'expose pas son chemin à un
-# PowerShell normal ($_.Path vide) et refuse Stop-Process : avant, le script la sautait sans rien dire et la
-# compilation échouait sur « fichier verrouillé ». Chemin illisible = on la considère comme la nôtre ; refus
-# d'arrêt = on redemande avec élévation (fenêtre UAC).
+# Le surveillant du blocage de sites (--hosts-watch) tourne EN ADMINISTRATEUR depuis ce même dossier et en verrouille
+# les fichiers. On lui demande de s'arrêter par un fichier signal (il le surveille, voir HostsBlocker.RunWatchElevated) :
+# pas de fenêtre UAC. Il est relancé à la fin (tâche NemoPcHostsHelper).
+$dataDir = Join-Path $env:LOCALAPPDATA 'NemoPc'
+if (Test-Path $dataDir) {
+    New-Item -ItemType File -Force (Join-Path $dataDir 'hosts-watch.stop') | Out-Null
+    Start-Sleep -Seconds 2
+}
+
+# Une instance élevée encore là (ancienne version sans fichier signal) n'expose pas son chemin à un PowerShell normal
+# ($_.Path vide) et refuse Stop-Process : chemin illisible = on la considère comme la nôtre ; refus d'arrêt = on
+# redemande avec élévation (fenêtre UAC), une dernière fois.
 $running = Get-Process -Name NemoPc -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -like "$InstallDir*" }
 if ($running) {
     Write-Host 'Nemo PC tourne déjà : arrêt avant mise à jour...'
@@ -49,6 +57,13 @@ $shortcut.IconLocation = "$InstallDir\NemoPc.exe,0"
 $shortcut.Description = 'Nemo - révision espacée'
 $shortcut.Save()
 Write-Host "Raccourci menu Démarrer : $shortcutPath"
+
+Remove-Item (Join-Path $dataDir 'hosts-watch.stop') -ErrorAction SilentlyContinue
+& schtasks.exe /Query /TN NemoPcHostsHelper 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+    & schtasks.exe /Run /TN NemoPcHostsHelper | Out-Null
+    Write-Host 'Surveillant du blocage de sites relancé.'
+}
 
 if (-not $NoStart) {
     Start-Process -FilePath "$InstallDir\NemoPc.exe"

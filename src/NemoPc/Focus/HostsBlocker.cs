@@ -32,6 +32,8 @@ internal static class HostsBlocker
     private const string EndMarker = "# NEMO-FOCUS-END";
     private static readonly string HostsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts");
     private static readonly string LockPath = Path.Combine(AppPaths.DataDir, "hosts-watch.lock");
+    /// <summary>Créé par scripts\install.ps1 : le surveillant élevé s'arrête (voir RunWatchElevated).</summary>
+    private static readonly string StopPath = Path.Combine(AppPaths.DataDir, "hosts-watch.stop");
 
     /// <summary>null = jamais tenté cette session, true = surveillant actif, false = élévation refusée/impossible
     /// (compte non admin, UAC annulé…) — ne redemande alors plus jusqu'au prochain lancement de l'app, pour ne
@@ -242,6 +244,17 @@ internal static class HostsBlocker
         // abonnement le tout premier chargement (fait directement par ApplyFromRequestFile ci-dessus)
         // fonctionnait mais aucune mise a jour ulterieure n'etait jamais detectee.
         watcher.Renamed += Debounced;
+
+        // Arrêt demandé par scripts\install.ps1 (non élevé) : ce process élevé tourne depuis le dossier d'installation et en
+        // verrouillait les fichiers — chaque mise à jour exigeait de le tuer avec une fenêtre UAC. Le script relance la
+        // tâche NemoPcHostsHelper juste après. Un fichier resté d'avant est effacé au démarrage (ne tue pas le suivant).
+        try { File.Delete(StopPath); } catch (IOException) { }
+        using var stopWatcher = new FileSystemWatcher(AppPaths.DataDir, Path.GetFileName(StopPath)) { EnableRaisingEvents = true };
+        stopWatcher.Created += (_, _) =>
+        {
+            Log.Info("Surveillant de blocage de sites : arrêt demandé (mise à jour de l'app).");
+            Environment.Exit(0);
+        };
 
         Log.Info("Surveillant de blocage de sites actif.");
         Thread.Sleep(Timeout.Infinite); // tourne jusqu'a la fin de session (Windows termine le process a la deconnexion)

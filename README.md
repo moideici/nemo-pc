@@ -122,8 +122,12 @@ Blocage des touches Win/Alt+Tab et relance automatique si l'app est tuée : phas
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-Une instance déjà lancée est arrêtée avant la mise à jour, même lancée en administrateur (une fenêtre UAC le
-demande ; refusée, le script s'arrête avec un message clair au lieu d'un « fichier verrouillé » à la compilation).
+Une instance déjà lancée est arrêtée avant la mise à jour. Deux processus tournent depuis ce dossier : l'app
+(tâche `NemoPc`, **sans** privilèges) et le surveillant du blocage de sites (`--hosts-watch`, tâche
+`NemoPcHostsHelper`, **en administrateur** : seul moyen d'écrire le fichier `hosts`). Le surveillant s'arrête quand le
+script crée `%LOCALAPPDATA%\NemoPc\hosts-watch.stop` (pas de fenêtre UAC) et est relancé à la fin par sa tâche. Une
+ancienne version sans ce signal est arrêtée avec élévation (fenêtre UAC) ; refusée, le script s'arrête avec un
+message clair au lieu d'un « fichier verrouillé » à la compilation.
 Compile dans `%LOCALAPPDATA%\Programs\NemoPc` (dossier stable, pour le démarrage automatique) et lance l'app. Au premier
 démarrage, elle demande l'adresse du serveur et **ton jeton** (celui d'un profil de nemo ; il doit avoir accès
 EcoleDirecte pour que les cours soient pris en compte), puis active le démarrage avec Windows (décochable dans le
@@ -141,6 +145,14 @@ Sans ça, le verrou s'ouvre quand même sur claude.ai, mais Claude ne peut pas c
 ou pas d'accès à tes données).
 
 Fichiers de l'app : `%LOCALAPPDATA%\NemoPc` (`config.json`, `state.json`, `plan-cache.json`, `nemo-pc.log`).
+Le journal note chaque lancement (pid, session, arguments) et chaque fin de processus avec son code ; s'il est
+illisible, les lignes vont dans `%TEMP%\nemo-pc-secours.log`. Au démarrage du PC, tant que le planning ne peut pas être
+lu (réseau pas prêt, « Hôte inconnu ») et que celui en cache est trop vieux pour verrouiller, un nouvel essai a lieu
+toutes les 30 s au lieu de 5 min.
+
+> Diagnostic : un outil qui lit ce dossier depuis un bac à sable (Claude Code, par exemple) peut en voir une **copie
+> figée** — le 12/10, le journal y semblait muet depuis le 04/10 alors que le vrai journal était à jour. En cas de
+> doute, le copier depuis une tâche planifiée ou un PowerShell ordinaire.
 
 ## Développement
 

@@ -22,9 +22,16 @@ internal static class Log
                 File.AppendAllText(AppPaths.LogFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {level} {message}{Environment.NewLine}");
             }
         }
-        catch (IOException)
+        catch (Exception ex)
         {
-            // un journal qui échoue ne doit jamais faire tomber l'app (ni la laisser verrouillée)
+            // Un journal qui échoue ne doit jamais faire tomber l'app (ni la laisser verrouillée) — mais il ne doit plus se
+            // taire non plus : repli dans %TEMP%, avec la raison de l'échec.
+            try
+            {
+                File.AppendAllText(Path.Combine(Path.GetTempPath(), "nemo-pc-secours.log"),
+                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {level} {message} [journal principal illisible : {ex.GetType().Name} {ex.Message}]{Environment.NewLine}");
+            }
+            catch { /* plus rien à faire */ }
         }
     }
 }
