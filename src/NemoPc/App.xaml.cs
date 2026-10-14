@@ -6,6 +6,7 @@ using NemoPc.Core.Api;
 using NemoPc.Core.Assistants;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
+using NemoPc.Core.Startup;
 using NemoPc.Core.Storage;
 using NemoPc.Focus;
 using NemoPc.Locking;
@@ -45,6 +46,7 @@ public partial class App : System.Windows.Application
 {
     private Mutex? _singleInstance;
     private bool _ownsSingleInstance;
+    private EventWaitHandle? _wake;
     private TrayController? _tray;
     private SessionRunner? _runner;
     private FocusRunner? _focus;
@@ -72,10 +74,14 @@ public partial class App : System.Windows.Application
         _ownsSingleInstance = first;
         if (!first)
         {
-            Log.Info("Déjà lancée : cette instance se ferme.");
+            // Lancée à la main (menu Démarrer…) alors qu'elle tourne déjà : on réveille l'instance en cours, qui ouvre le planning.
+            var woke = SecondLaunch.WantsToShowRunningInstance(e.Args) && WakeRunningInstance(SecondLaunch.WakeEventName(name));
+            Log.Info(woke ? "Déjà lancée : l'instance en cours a été réveillée, cette instance se ferme." : "Déjà lancée : cette instance se ferme.");
             Shutdown();
             return;
         }
+        // L'événement existe avant tout le reste : un second lancement pendant le démarrage trouve déjà de quoi réveiller (le signal attend).
+        _wake = new EventWaitHandle(false, EventResetMode.AutoReset, SecondLaunch.WakeEventName(name));
 
         try
         {
@@ -132,6 +138,7 @@ public partial class App : System.Windows.Application
         };
 
         _tray.OnAutostartChanged = enabled => _runner.SetAutostartOptOut(!enabled);
+        StartWakeListener();
         _runner.Start();
         _focus.Start();
         // Démarrage avec Windows : si ce n'est pas (ou plus) en place et que l'élève ne l'a pas refusé, on réessaie à CHAQUE
@@ -163,6 +170,44 @@ public partial class App : System.Windows.Application
             }
             _tray.Notify("Nemo est lancé", "Il tourne dans la barre des tâches (clic droit sur l'icône).");
         }
+    }
+
+    /// <summary>Signale à l'instance en cours qu'on a relancé l'app à la main. Faux si elle n'écoute pas (encore) : on se ferme sans bruit.</summary>
+    private static bool WakeRunningInstance(string eventName)
+    {
+        try
+        {
+            using var handle = EventWaitHandle.OpenExisting(eventName);
+            return handle.Set();
+        }
+        catch (Exception ex) when (ex is WaitHandleCannotBeOpenedException or UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Un second lancement manuel arrive : comme un double-clic sur l'icône, on ouvre le planning (et on dit que Nemo tourne déjà).</summary>
+    private void StartWakeListener()
+    {
+        var wake = _wake;
+        if (wake is null) return;
+        var thread = new Thread(() =>
+        {
+            while (true)
+            {
+                try { wake.WaitOne(); } catch (ObjectDisposedException) { return; }
+                try
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _tray?.Notify("Nemo tourne déjà", "Il vit dans la barre des tâches (icône près de l'horloge). J'ouvre ton planning.");
+                        _tray?.OnOpenPlanning?.Invoke();
+                    }));
+                }
+                catch (Exception ex) { Log.Error("Réveil par un second lancement impossible", ex); }
+            }
+        }) { IsBackground = true, Name = "NemoWake" };
+        thread.Start();
     }
 
     /// <summary>Vérifie le verrou sans serveur ni planning : une fausse session de N secondes sur une page donnée.</summary>
@@ -308,6 +353,7 @@ public partial class App : System.Windows.Application
     {
         _tray?.Dispose();
         // Seule l'instance qui POSSÈDE le mutex le rend : une seconde instance (« Déjà lancée ») levait une exception ici.
+        _wake?.Dispose();
         if (_ownsSingleInstance) _singleInstance?.ReleaseMutex();
         _singleInstance?.Dispose();
         base.OnExit(e);

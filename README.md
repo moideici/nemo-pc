@@ -47,6 +47,11 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Icône de la barre des tâches** : prochaine session, état de la connexion, « Réviser maintenant (sans verrou) »,
   ouvrir le planning, **« Se connecter à Claude… »** (une fois, voir Installer), **« Ajouter Nemo à ChatGPT… »**,
   paramètres, démarrage avec Windows.
+- **Relancer l'app alors qu'elle tourne déjà** (menu Démarrer, raccourci) : Nemo n'a pas de fenêtre principale, il vit dans la
+  barre des tâches (l'icône peut être cachée dans la flèche « ^ »). Un lancement **manuel** (sans argument) réveille l'instance en
+  cours, qui ouvre ton **planning** (comme un double-clic sur l'icône) et affiche « Nemo tourne déjà ». Avant, la seconde
+  instance se fermait sans rien montrer. Le démarrage avec Windows (`--tray`), les modes de test et les modes internes ne réveillent
+  jamais rien : pas de fenêtre à l'ouverture de session (`SecondLaunch`, `test/…AutostartAndDiagnosticTests`).
 - **« Ajouter Nemo à ChatGPT… »** : ouvre chatgpt.com/plugins (connexion d'abord si besoin, la fenêtre y revient seule)
   et remplit tout seul le formulaire « Ajouter un serveur MCP personnalisé » avec l'adresse du MCP de CE profil
   (`<serveur>/mcp?key=<jeton>`, authentification « Aucune ») — possible même sur un compte ChatGPT gratuit. Le script
