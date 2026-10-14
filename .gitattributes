@@ -1,0 +1,15 @@
+# Fins de ligne : toujours LF dans le dépôt ET dans la copie de travail (fini les avertissements « LF will be replaced by CRLF » à chaque commit).
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.apk binary
+*.jks binary
+*.pdf binary
+*.woff2 binary
+*.woff binary
+*.ttf binary

@@ -118,6 +118,9 @@ internal static class ClaudeBuildPrompt
     /// </summary>
     internal static bool LongPrompts { get; set; }
 
+    /// <summary>L'appareil transmis à chaque commande (`appareil:pc`) : le serveur adapte alors la forme de la session à un grand écran.</summary>
+    internal const string Device = "pc";
+
     /// <summary>La commande d'un scénario, suivie de ses arguments (<c>/nemo-prompt-full minutes:45 matiere:Maths</c>).</summary>
     internal static string Command(string name, params (string Key, string? Value)[] args)
     {
@@ -139,15 +142,18 @@ internal static class ClaudeBuildPrompt
     internal static string BuildCommandPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject)
     {
         var name = Clean(subject);
+        // `appareil:pc` / `device:"pc"` : le serveur ajoute sa consigne d'appareil (grand écran) aux règles du brief.
+        var dev = ("appareil", (string?)Device);
+        var deviceArg = ("device", (object?)Device);
         var (command, call) = reason switch
         {
             BuildReason.Scheduled or BuildReason.FreeNormal => (
-                Command("nemo-prompt-full", ("minutes", minutes.ToString()), ("matiere", name)) + (reason == BuildReason.Scheduled ? $"   (session programmée, jusqu'à {endsAt.ToLocalTime():HH:mm})" : ""),
-                ToolCall("prepare_full_session", ("minutes", minutes), ("subject", name))),
-            BuildReason.ReviewToday => (Command("nemo-prompt-today", ("matiere", name)), ToolCall("prepare_review_today", ("subject", name))),
-            BuildReason.DeepDive => (Command("nemo-prompt-deep", ("matieres", name)), ToolCall("prepare_deep_dive", ("subjects", name is null ? null : new[] { name }))),
-            BuildReason.EarlyStopRestart => (Command("nemo-prompt-easier"), ToolCall("prepare_restart", ("mode", "easier"))),
-            BuildReason.CompletionRestart => (Command("nemo-prompt-further"), ToolCall("prepare_restart", ("mode", "deeper"))),
+                Command("nemo-prompt-full", ("minutes", minutes.ToString()), ("matiere", name), dev) + (reason == BuildReason.Scheduled ? $"   (session programmée, jusqu'à {endsAt.ToLocalTime():HH:mm})" : ""),
+                ToolCall("prepare_full_session", ("minutes", minutes), ("subject", name), deviceArg)),
+            BuildReason.ReviewToday => (Command("nemo-prompt-today", ("matiere", name), dev), ToolCall("prepare_review_today", ("subject", name), deviceArg)),
+            BuildReason.DeepDive => (Command("nemo-prompt-deep", ("matieres", name), dev), ToolCall("prepare_deep_dive", ("subjects", name is null ? null : new[] { name }), deviceArg)),
+            BuildReason.EarlyStopRestart => (Command("nemo-prompt-easier", dev), ToolCall("prepare_restart", ("mode", "easier"), deviceArg)),
+            BuildReason.CompletionRestart => (Command("nemo-prompt-further", dev), ToolCall("prepare_restart", ("mode", "deeper"), deviceArg)),
             _ => throw new ArgumentOutOfRangeException(nameof(reason))
         };
         return $"{command}\n\n{CommandFallback(call)}{TrailingBlank}";

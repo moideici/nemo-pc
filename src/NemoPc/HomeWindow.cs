@@ -25,7 +25,7 @@ internal sealed class HomeWindow : Window
     /// <summary>Une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre) : l'écran n'est plus gris.</summary>
     private static readonly Dictionary<string, System.Windows.Media.Color> SectionColors = new()
     {
-        ["Accueil"] = Charte.Jaune, ["Assistant"] = Charte.Corail, ["Planning"] = Charte.Ciel, ["Protection"] = Charte.Vert, ["Réglages"] = Charte.Rose
+        ["Accueil"] = Charte.Jaune, ["Ma session"] = Charte.Corail, ["Planning"] = Charte.Ciel, ["Protection"] = Charte.Vert, ["Réglages"] = Charte.Rose
     };
     private static readonly System.Windows.Media.Color[] Cycle = [Charte.Ciel, Charte.Jaune, Charte.Rose, Charte.Vert, Charte.Corail];
     private string _planSignature = "";
@@ -58,7 +58,7 @@ internal sealed class HomeWindow : Window
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(185) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var sidebar = new StackPanel { Margin = new Thickness(18, 24, 18, 16) };
-        foreach (var name in new[] { "Accueil", "Assistant", "Planning", "Protection", "Réglages" })
+        foreach (var name in new[] { "Accueil", "Ma session", "Planning", "Protection", "Réglages" })
         {
             var navigation = Charte.MakeButton(name);
             var dot = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Fill = Charte.B(SectionColors[name]), Stroke = Charte.InkBrush, StrokeThickness = 1.5, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -114,7 +114,7 @@ internal sealed class HomeWindow : Window
         switch (section)
         {
             case "Accueil": Home(); break;
-            case "Assistant": Assistant(); break;
+            case "Ma session": Session(); break;
             case "Planning": Planning(); break;
             case "Protection": Protection(); break;
             case "Réglages": Settings(); break;
@@ -162,6 +162,10 @@ internal sealed class HomeWindow : Window
     private void Home()
     {
         Heading("Qu’est-ce qu’on révise ?", "Choisis un modèle pour démarrer vite, ou construis ta séance avec ton assistant.");
+        if (UpdateState.Status == NemoPc.Core.Api.UpdateStatus.Update)
+            _page.Children.Add(Card("Nouvelle version disponible", "Une version plus récente de Nemo PC existe. Lance scripts\\install.ps1 : tes réglages restent.", null, Charte.Jaune));
+        else if (UpdateState.Status == NemoPc.Core.Api.UpdateStatus.Required)
+            _page.Children.Add(Card("Mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Lance scripts\\install.ps1.", null, Charte.Rose));
         var direct = Action("Ouvrir mon assistant", () => _tray.OnOpenAssistant?.Invoke(), launch: true, primary: true);
         _page.Children.Add(Card("À toi de choisir", "Ouvre Claude ou ChatGPT dans Nemo, sans demande préremplie. Précise la matière, le niveau et le format ; la séance s’ouvre dès sa publication.", direct, Charte.Corail));
         _page.Children.Add(Charte.Title("Tes modèles de session", 23));
@@ -190,12 +194,18 @@ internal sealed class HomeWindow : Window
         _page.Children.Add(Action("Reprendre le dernier exercice", () => _tray.OnLastExercise?.Invoke(), launch: true));
         _page.Children.Add(Live(_tray.NextSessionText));
     }
-    private void Assistant()
+    private void Session()
     {
-        Heading("Ton espace avec l’IA", "Discute librement avec ton assistant, puis lance le test qu’il publie sur Nemo.");
+        Heading("Ma session", "Discute avec ton assistant, prépare un contrôle ou passe un examen blanc.");
         _page.Children.Add(Card("Une conversation, sans modèle", "Aucun message n’est envoyé automatiquement. Les liens et boutons vers tes exercices restent actifs, même après un retour à l’assistant.",
             Action("Ouvrir mon assistant", () => _tray.OnOpenAssistant?.Invoke(), launch: true, primary: true), Charte.Corail));
         _page.Children.Add(Card("Préparer ta séance en détail", "Tu peux demander une matière précise, un QCM, des exercices plus difficiles ou une autre durée. La détection de publication reste active pendant la conversation.", null, Charte.Rose));
+        _page.Children.Add(Card("Préparer un contrôle", "Déclare ton contrôle (matière et date) : Nemo te prépare un plan, quelques minutes par jour, plus léger la veille.",
+            Action("Mes contrôles", () => _tray.OnOpenSite?.Invoke("controles")), Charte.Vert));
+        _page.Children.Add(Card("Examen blanc", "Un QCM chronométré, sans correction avant la fin, puis ta note sur 20. Lance-le depuis la page de tes contrôles.",
+            Action("Ouvrir mes contrôles", () => _tray.OnOpenSite?.Invoke("controles")), Charte.Rose));
+        _page.Children.Add(Card("Ma semaine", "Ce qui a avancé, ce qu’il reste à consolider. Individuel : jamais de comparaison avec les autres.",
+            Action("Voir mon bilan", () => _tray.OnOpenSite?.Invoke("bilan")), Charte.Ciel));
         _page.Children.Add(Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
     }
     private void Planning()
@@ -255,7 +265,7 @@ internal sealed class HomeWindow : Window
         // L'assistant choisi prend sa couleur (Claude corail, ChatGPT vert), l'autre reste une simple carte.
         _claude.Background = claudeOn ? Charte.B(Charte.Corail) : Charte.CardBrush; _claude.Foreground = claudeOn ? Charte.FixedInkBrush : Charte.InkBrush;
         _chatGpt.Background = !claudeOn ? Charte.B(Charte.Vert) : Charte.CardBrush; _chatGpt.Foreground = !claudeOn ? Charte.FixedInkBrush : Charte.InkBrush;
-        _connection.Text = _tray.StatusText();
+        _connection.Text = _tray.StatusText() + "  ·  version " + (UpdateState.Installed ?? "locale");
         foreach (var button in _launchButtons) button.IsEnabled = !_runner.IsLocked;
         foreach (var (button, enabled) in _liveButtons) button.IsEnabled = enabled();
         foreach (var (text, read) in _liveText) text.Text = read();

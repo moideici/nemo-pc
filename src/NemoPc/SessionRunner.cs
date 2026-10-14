@@ -108,6 +108,7 @@ internal sealed class SessionRunner
         _tray.OnRefresh = () => _ = RefreshPlanAsync();
         _tray.OnStartFree = reason => _ = StartFreeSessionAsync(reason);
         _tray.OnOpenPlanning = OpenPlanning;
+        _tray.OnOpenSite = OpenSitePage;
         _tray.OnConnectClaude = () => _ = ConnectClaudeAsync();
         _tray.OnOpenAssistant = () => _ = OpenAssistantAsync();
         _tray.OnAddToChatGpt = () => _ = AddNemoToChatGptAsync();
@@ -238,10 +239,48 @@ internal sealed class SessionRunner
             Log.Warn("Planning non rafraîchi : " + ex.Message);
             ScheduleQuickPlanRetry();
         }
+        await RefreshPrefsAsync();
         await RefreshReserveExerciseAsync();
         await RefreshPlanConfigAsync();
         CheckLockSetup();
         await CheckDailyReviewAsync();
+    }
+
+    /// <summary>Confort et heures calmes, réglés une fois sur le site (GET /api/me/prefs). Jamais bloquant : sans réponse, on garde la dernière copie.</summary>
+    private async Task RefreshPrefsAsync()
+    {
+        try
+        {
+            PrefsState.Save(await _api.GetPrefsAsync());
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Préférences communes non rafraîchies : " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Annoncer un préavis ? Pas pendant les heures calmes ; et le téléphone lit le même planning : le premier appareil qui réclame notifie, l'autre se tait
+    /// (panne réseau ou ancien serveur : on notifie quand même). La pré-construction de la session, elle, a lieu dans tous les cas.
+    /// </summary>
+    private async Task<bool> ShouldAnnounceWarnAsync(string sessionId)
+    {
+        if (PrefsState.QuietNow())
+        {
+            Log.Info($"Session {sessionId} : préavis non annoncé (heures calmes).");
+            return false;
+        }
+        try
+        {
+            if (await _api.ClaimWarnNoticeAsync(_state.DeviceId, sessionId)) return true;
+            Log.Info($"Session {sessionId} : préavis déjà annoncé par un autre appareil.");
+            return false;
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Préavis : réclamation impossible (" + ex.Message + "), annonce quand même.");
+            return true;
+        }
     }
 
     /// <summary>Nouvel essai rapproché du planning (30 s) tant qu'il échoue et que celui en mémoire est absent ou trop vieux pour
@@ -322,6 +361,7 @@ internal sealed class SessionRunner
         {
             var now = DateTimeOffset.Now;
             if (_lock.IsLocked) return;
+            if (PrefsState.QuietNow()) return; // heures calmes : la révision du jour sera annoncée à la fin de la plage (elle reste valable jusqu'au soir)
             var summary = await _api.GetReviewTodayAsync();
             if (!ReviewNotificationPolicy.ShouldNotify(summary, _plan, now, _state.LastReviewNotified, busy: _lock.IsLocked)) return;
             // Le téléphone notifie la même révision : le premier appareil qui réclame le fait, l'autre se tait. Panne réseau :
@@ -744,11 +784,12 @@ internal sealed class SessionRunner
                 Log.Info($"Session {action.Session!.Id} : préavis ({action.Session.StartsAt.ToLocalTime():HH:mm}), pré-construction lancée.");
                 _state.MarkWarned(action.Session!.Id, now);
                 StartBackgroundPreWarm(action.Session);
-                _tray.NotifyActionable("Ta session de révision se prépare",
-                    _schedulerOptions.LockEnabled
-                        ? $"En arrière-plan, jusqu'à {action.Session.StartsAt.ToLocalTime():HH:mm}. Clique pour ajouter des précisions avant qu'elle démarre."
-                        : $"En arrière-plan, pour {action.Session.StartsAt.ToLocalTime():HH:mm}. Le verrouillage est désactivé : elle te sera proposée, sans verrou. Clique pour ajouter des précisions.",
-                    () => _ = CustomizeUpcomingSessionAsync(action.Session));
+                if (await ShouldAnnounceWarnAsync(action.Session.Id))
+                    _tray.NotifyActionable("Ta session de révision se prépare",
+                        _schedulerOptions.LockEnabled
+                            ? $"En arrière-plan, jusqu'à {action.Session.StartsAt.ToLocalTime():HH:mm}. Clique pour ajouter des précisions avant qu'elle démarre."
+                            : $"En arrière-plan, pour {action.Session.StartsAt.ToLocalTime():HH:mm}. Le verrouillage est désactivé : elle te sera proposée, sans verrou. Clique pour ajouter des précisions.",
+                        () => _ = CustomizeUpcomingSessionAsync(action.Session));
                 break;
             case ActionKind.Start:
                 if (_nextAttempt.TryGetValue(action.Session!.Id, out var retryAt) && now < retryAt) return;
@@ -1506,6 +1547,9 @@ internal sealed class SessionRunner
     }
 
     private void OpenPlanning() => _ = OpenServerPageAsync("planning", "Nemo — planning");
+
+    /// <summary>Une page du site Nemo (« controles », « bilan »…) dans la fenêtre intégrée, déjà connectée au profil.</summary>
+    private void OpenSitePage(string route) => _ = OpenServerPageAsync(route.Trim('/'), route.Trim('/') switch { "controles" => "Nemo — mes contrôles", "bilan" => "Nemo — bilan de la semaine", _ => "Nemo" });
     public void OpenFocus() => _ = OpenServerPageAsync("focus", "Nemo — concentration et limites");
 
     private async Task OpenServerPageAsync(string route, string title)

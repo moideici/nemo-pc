@@ -147,22 +147,22 @@ public class ClaudeCommandPromptTests
     {
         Assert.False(ClaudeBuildPrompt.LongPrompts);
         var free = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 45, EndsAt, "Maths");
-        Assert.StartsWith("/nemo-prompt-full minutes:45 matiere:Maths\n\n", free);
+        Assert.StartsWith("/nemo-prompt-full minutes:45 matiere:Maths appareil:pc\n\n", free);
         Assert.EndsWith("\n\nPrécisions éventuelles : ", free);
         Assert.True(free.Length < 700, $"court ({free.Length})");
         Assert.DoesNotContain("Construis une session en au moins 5 parties", free);
     }
 
     [Theory]
-    [InlineData(BuildReason.FreeNormal, "/nemo-prompt-full minutes:30", "prepare_full_session({\"minutes\":30})")]
-    [InlineData(BuildReason.ReviewToday, "/nemo-prompt-today", "prepare_review_today({})")]
-    [InlineData(BuildReason.DeepDive, "/nemo-prompt-deep", "prepare_deep_dive({})")]
-    [InlineData(BuildReason.EarlyStopRestart, "/nemo-prompt-easier", "prepare_restart({\"mode\":\"easier\"})")]
-    [InlineData(BuildReason.CompletionRestart, "/nemo-prompt-further", "prepare_restart({\"mode\":\"deeper\"})")]
+    [InlineData(BuildReason.FreeNormal, "/nemo-prompt-full minutes:30", "prepare_full_session({\"minutes\":30,\"device\":\"pc\"})")]
+    [InlineData(BuildReason.ReviewToday, "/nemo-prompt-today", "prepare_review_today({\"device\":\"pc\"})")]
+    [InlineData(BuildReason.DeepDive, "/nemo-prompt-deep", "prepare_deep_dive({\"device\":\"pc\"})")]
+    [InlineData(BuildReason.EarlyStopRestart, "/nemo-prompt-easier", "prepare_restart({\"mode\":\"easier\",\"device\":\"pc\"})")]
+    [InlineData(BuildReason.CompletionRestart, "/nemo-prompt-further", "prepare_restart({\"mode\":\"deeper\",\"device\":\"pc\"})")]
     public void Chaque_scenario_a_sa_commande_et_son_repli_sur_le_bon_tool(BuildReason reason, string command, string call)
     {
         var text = ClaudeBuildPrompt.BuildCommandPromptText(reason, 30, EndsAt, null);
-        Assert.StartsWith(command + "\n\n", text);
+        Assert.StartsWith(command + " appareil:pc\n\n", text);
         Assert.Contains($"appelle {call} sur le MCP nemo", text);
         Assert.Contains("UN SEUL appel de publication", text, StringComparison.Ordinal);
         Assert.Contains("Nemo PC ne voit que le TOUT PREMIER contenu publié", text);
@@ -172,17 +172,17 @@ public class ClaudeCommandPromptTests
     public void Une_session_programmee_dit_jusqu_a_quelle_heure_et_la_matiere_passe_aux_arguments()
     {
         var text = ClaudeBuildPrompt.BuildCommandPromptText(BuildReason.Scheduled, 40, EndsAt, "Physique-Chimie");
-        Assert.StartsWith($"/nemo-prompt-full minutes:40 matiere:Physique-Chimie   (session programmée, jusqu'à {EndsAt.ToLocalTime():HH:mm})\n\n", text);
+        Assert.StartsWith($"/nemo-prompt-full minutes:40 matiere:Physique-Chimie appareil:pc   (session programmée, jusqu'à {EndsAt.ToLocalTime():HH:mm})\n\n", text);
         Assert.Contains("\"subject\":\"Physique-Chimie\"", text);
         var deep = ClaudeBuildPrompt.BuildCommandPromptText(BuildReason.DeepDive, 30, EndsAt, "Maths");
-        Assert.StartsWith("/nemo-prompt-deep matieres:Maths\n\n", deep);
+        Assert.StartsWith("/nemo-prompt-deep matieres:Maths appareil:pc\n\n", deep);
     }
 
     [Fact]
     public void Une_matiere_avec_des_retours_a_la_ligne_ne_casse_pas_la_commande()
     {
         var text = ClaudeBuildPrompt.BuildCommandPromptText(BuildReason.ReviewToday, 30, EndsAt, "Histoire\nGéo");
-        Assert.StartsWith("/nemo-prompt-today matiere:Histoire Géo\n\n", text);
+        Assert.StartsWith("/nemo-prompt-today matiere:Histoire Géo appareil:pc\n\n", text);
     }
 
     [Fact]

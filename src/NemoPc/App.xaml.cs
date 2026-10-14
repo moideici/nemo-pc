@@ -131,6 +131,7 @@ public partial class App : System.Windows.Application
         AssistantSite.Current = AssistantSite.From(config.Assistant ?? (firstRun ? null : store.Load()?.Assistant));
         config = config with { Assistant = AssistantSite.Current.Id };
         Log.Info("Assistant : " + AssistantSite.Current.Label);
+        PrefsState.LoadCached(); // mode confort (thème forcé) appliqué AVANT la première fenêtre
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
         _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
@@ -189,6 +190,7 @@ public partial class App : System.Windows.Application
         _tray.OnAutostartChanged = enabled => _runner.SetAutostartOptOut(!enabled);
         _runner.Start();
         _focus.Start();
+        _ = CheckForUpdateAsync(config);
         if (!options.Tray) _tray.OnOpenHome();
         // Démarrage avec Windows : si ce n'est pas (ou plus) en place et que l'élève ne l'a pas refusé, on réessaie à CHAQUE
         // lancement — un premier essai raté (droits) ne doit pas laisser le PC non surveillé après chaque redémarrage.
@@ -218,6 +220,22 @@ public partial class App : System.Windows.Application
                 Log.Error("Démarrage automatique non activé", ex);
             }
             _tray.Notify("Nemo est lancé", "Il tourne dans la barre des tâches (clic droit sur l'icône).");
+        }
+    }
+
+    /// <summary>Une version plus récente de l'app existe ? (le serveur connaît la dernière) : une notification, une seule fois par lancement — jamais bloquant.</summary>
+    private async Task CheckForUpdateAsync(AppConfig config)
+    {
+        try
+        {
+            var status = await UpdateState.CheckAsync(config.ServerUrl);
+            Log.Info($"Version installée : {UpdateState.Installed ?? "inconnue"} ({status}).");
+            if (status == UpdateStatus.Update) _tray?.Notify("Nemo : nouvelle version", "Une version plus récente de Nemo PC existe. Lance scripts\\install.ps1 pour l'installer (tes réglages restent).");
+            else if (status == UpdateStatus.Required) _tray?.Notify("Nemo : mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Lance scripts\\install.ps1.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Contrôle de version impossible : " + ex.Message);
         }
     }
 

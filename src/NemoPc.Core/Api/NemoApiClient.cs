@@ -47,6 +47,35 @@ public sealed class NemoApiClient
         return (await SendAsync<NoticeClaimResponse>(request, Plan.Json, ct).ConfigureAwait(false)).Claimed;
     }
 
+    /// <summary>« Qui notifie le préavis de CE créneau ? » (kind warn) : le téléphone lit le même planning. Même règle que la révision : le premier appareil qui réclame notifie ; panne = l'appelant notifie quand même.</summary>
+    public async Task<bool> ClaimWarnNoticeAsync(string deviceId, string sessionId, CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/notice/claim")
+        {
+            Content = JsonContent.Create(new { kind = "warn", sessionId, deviceId })
+        };
+        return (await SendAsync<NoticeClaimResponse>(request, Plan.Json, ct).ConfigureAwait(false)).Claimed;
+    }
+
+    /// <summary>Les préférences communes du profil (GET /api/me/prefs) : mode confort et heures calmes, réglés une fois sur le site.</summary>
+    public async Task<SharedPrefs> GetPrefsAsync(CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/me/prefs");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
+        try
+        {
+            using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) throw new NemoApiException((int)response.StatusCode, ExtractError(body, response));
+            return SharedPrefs.Parse(body);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            if (ct.IsCancellationRequested) throw;
+            throw new NemoApiException(0, "Serveur injoignable : " + ex.Message);
+        }
+    }
+
     private sealed record NoticeClaimResponse(bool Claimed);
 
     /// <summary>Prépare la série de révision d'une liste (les notions dues, 20 au plus) et renvoie son adresse.</summary>

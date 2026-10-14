@@ -52,6 +52,15 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Couleurs de la fenêtre principale** : une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre),
   des cartes colorées (modèles de session jaune/vert/ciel, assistant corail/rose…), une couleur par JOUR dans le planning, l'assistant choisi en
   corail (Claude) ou vert (ChatGPT). Tout texte sur fluo est à l'encre fixe, lisible en clair comme en sombre.
+- **Réglages communs (14/10/2026)** : le **mode confort** (thème clair/sombre forcé, appliqué dès le lancement depuis `prefs.json`) et les **heures calmes**
+  (pas d'annonce de révision ni de préavis, jamais le verrou) se règlent UNE fois sur le site (« Réglages et outils ») et valent pour le site, le téléphone et
+  le PC (`GET /api/me/prefs`, `PrefsState`). Le **préavis** est dédoublonné avec le téléphone (`POST /api/notice/claim`, kind `warn` : le premier appareil qui
+  réclame annonce, la pré-construction a lieu dans tous les cas).
+- **Relier sans copier le jeton** : Paramètres → « code de liaison » (affiché sur le site, valable 5 min, à usage unique) remplit l'adresse et le jeton.
+- **Mise à jour** : au lancement, l'app compare sa version (`version.txt`) à `GET /api/version` ; une notification et une carte de l'accueil préviennent
+  (« nouvelle version » ou « mise à jour nécessaire »). La version s'affiche en bas de la fenêtre principale.
+- **Section « Ma session »** (ex-« Assistant », même nom et même couleur que sur le téléphone et le site) : assistant, préparer un contrôle, examen blanc,
+  bilan de la semaine (pages du site dans la fenêtre intégrée). Les commandes portent `appareil:pc` (le serveur adapte la forme à un grand écran).
 - **Modèles de session** : session complète, revoir aujourd'hui ou approfondir, avec durée et matière facultative.
   Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
 - **Assistant sans modèle** : ouvre Claude ou ChatGPT dans Nemo sans remplir ni envoyer de message. La détection

@@ -10,6 +10,8 @@ namespace NemoPc;
 /// <summary>Adresse du serveur + jeton (celui d'un profil de nemo — voir « Profils et jetons » dans /admin/profils).</summary>
 internal sealed class SettingsWindow : Window
 {
+    private readonly TextBox _code = new();
+    private readonly Button _link = Charte.MakeButton("Relier avec ce code");
     private readonly TextBox _url = new();
     private readonly PasswordBox _token = new();
     private readonly CheckBox _chatGpt = new() { Content = "Construire les sessions avec ChatGPT au lieu de Claude" };
@@ -38,6 +40,7 @@ internal sealed class SettingsWindow : Window
         _chatGpt.FontFamily = Charte.Body;
         Charte.StyleField(_url);
         Charte.StyleField(_token);
+        Charte.StyleField(_code);
 
         var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(Charte.Logo(40));
@@ -46,6 +49,19 @@ internal sealed class SettingsWindow : Window
         panel.Children.Add(title);
 
         var form = new StackPanel();
+        // Le plus simple : le code affiché sur le tableau de bord du site (« Relier un appareil ») remplace l'adresse et le jeton à recopier.
+        var codeBox = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
+        codeBox.Children.Add(Charte.Caption("Le plus simple : code de liaison"));
+        var codeHint = Charte.Body14("Sur le site Nemo : « Réglages et outils » puis « Relier un appareil ». Tape ici le code affiché (ex. ABCD-EFGH).", muted: true);
+        codeHint.FontSize = 13;
+        codeHint.Margin = new Thickness(0, 4, 0, 0);
+        codeBox.Children.Add(codeHint);
+        _code.Margin = new Thickness(0, 6, 0, 0);
+        codeBox.Children.Add(_code);
+        _link.Margin = new Thickness(0, 8, 0, 0);
+        _link.HorizontalAlignment = HorizontalAlignment.Left;
+        codeBox.Children.Add(_link);
+        form.Children.Add(new Border { Background = Charte.B(Charte.Jaune), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(0, 0, 0, 14), Child = StyleOnFluo(codeBox) });
         form.Children.Add(Charte.Caption("Adresse du serveur"));
         _url.Margin = new Thickness(0, 4, 0, 0);
         form.Children.Add(_url);
@@ -73,11 +89,54 @@ internal sealed class SettingsWindow : Window
         panel.Children.Add(_status);
         Content = panel;
 
+        _link.Click += async (_, _) => await LinkAsync();
         _test.Click += async (_, _) => await TestAsync();
         _save.Click += (_, _) => Save();
     }
 
     private void Fail(string text) => Charte.SetStatus(_status, StatusKind.Error, text);
+
+    /// <summary>Sur fond fluo, tout le texte passe à l'encre fixe (lisible en clair comme en sombre).</summary>
+    private static UIElement StyleOnFluo(Panel panel)
+    {
+        foreach (var child in panel.Children.OfType<TextBlock>()) child.Foreground = Charte.FixedInkBrush;
+        return panel;
+    }
+
+    /// <summary>Échange le code de liaison contre le jeton, remplit les champs ; l'élève n'a plus qu'à enregistrer.</summary>
+    private async Task LinkAsync()
+    {
+        if (LinkCode.Normalize(_code.Text) is not { } code)
+        {
+            Fail("Ce code n'est pas valide (8 caractères, ex. ABCD-EFGH).");
+            return;
+        }
+        var server = AppConfig.NormalizeServerUrl(_url.Text);
+        if (server is null)
+        {
+            Fail("Adresse du serveur invalide.");
+            return;
+        }
+        _link.IsEnabled = false;
+        Charte.SetStatus(_status, StatusKind.Info, "Liaison…");
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            var (linkedServer, token) = await LinkCode.RedeemAsync(http, server, code);
+            _url.Text = linkedServer;
+            _token.Password = token;
+            _code.Text = "";
+            Charte.SetStatus(_status, StatusKind.Ok, "Relié ✓ — clique sur « Enregistrer ».");
+        }
+        catch (NemoApiException ex)
+        {
+            Fail(ex.Message);
+        }
+        finally
+        {
+            _link.IsEnabled = true;
+        }
+    }
 
     private AppConfig? Read()
     {

@@ -31,6 +31,8 @@ internal sealed class TrayController : IDisposable
     public Action<BuildReason>? OnStartFree { get; set; }
     public Action? OnOpenPlanning { get; set; }
     public Action? OnOpenHome { get; set; }
+    /// <summary>Ouvre une page du site Nemo dans le navigateur (« /controles », « /bilan »…), déjà connectée au profil.</summary>
+    public Action<string>? OnOpenSite { get; set; }
     public Action? OnOpenAssistant { get; set; }
     public Action? OnRefresh { get; set; }
     public Action? OnSettings { get; set; }
