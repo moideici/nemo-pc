@@ -47,6 +47,11 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Fenêtre principale Nemo** : accueil, assistant, planning, concentration/limites et réglages. Lancement normal :
   l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Double-cliquer l'icône système ou
   relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives.
+- **Bouton « Ouvrir l'app Nemo » du site** : le petit serveur local (127.0.0.1:58734) répond `/ping` avec `open:true` et accepte `POST /open`
+  — réservé aux pages du site Nemo configuré (`LocalOpenPolicy`, en-tête `Origin`, testé) — qui ouvre la fenêtre principale.
+- **Couleurs de la fenêtre principale** : une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre),
+  des cartes colorées (modèles de session jaune/vert/ciel, assistant corail/rose…), une couleur par JOUR dans le planning, l'assistant choisi en
+  corail (Claude) ou vert (ChatGPT). Tout texte sur fluo est à l'encre fixe, lisible en clair comme en sombre.
 - **Modèles de session** : session complète, revoir aujourd'hui ou approfondir, avec durée et matière facultative.
   Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
 - **Assistant sans modèle** : ouvre Claude ou ChatGPT dans Nemo sans remplir ni envoyer de message. La détection

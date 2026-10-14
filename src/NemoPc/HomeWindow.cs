@@ -21,6 +21,13 @@ internal sealed class HomeWindow : Window
     private readonly List<(Button Button, Func<bool> Enabled)> _liveButtons = [];
     private readonly List<(string Name, Button Button)> _navigation = [];
     private string _section = "Accueil";
+
+    /// <summary>Une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre) : l'écran n'est plus gris.</summary>
+    private static readonly Dictionary<string, System.Windows.Media.Color> SectionColors = new()
+    {
+        ["Accueil"] = Charte.Jaune, ["Assistant"] = Charte.Corail, ["Planning"] = Charte.Ciel, ["Protection"] = Charte.Vert, ["Réglages"] = Charte.Rose
+    };
+    private static readonly System.Windows.Media.Color[] Cycle = [Charte.Ciel, Charte.Jaune, Charte.Rose, Charte.Vert, Charte.Corail];
     private string _planSignature = "";
     private bool _exit;
 
@@ -54,6 +61,11 @@ internal sealed class HomeWindow : Window
         foreach (var name in new[] { "Accueil", "Assistant", "Planning", "Protection", "Réglages" })
         {
             var navigation = Charte.MakeButton(name);
+            var dot = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Fill = Charte.B(SectionColors[name]), Stroke = Charte.InkBrush, StrokeThickness = 1.5, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            var label = new StackPanel { Orientation = Orientation.Horizontal };
+            label.Children.Add(dot);
+            label.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
+            navigation.Content = label;
             navigation.HorizontalContentAlignment = HorizontalAlignment.Left;
             navigation.Margin = new Thickness(0, 0, 0, 12);
             navigation.Click += (_, _) => Navigate(name);
@@ -96,7 +108,7 @@ internal sealed class HomeWindow : Window
         foreach (var (name, button) in _navigation)
         {
             button.FontWeight = name == section ? FontWeights.Bold : FontWeights.Normal;
-            button.Background = name == section ? Charte.B(Charte.Ciel) : Charte.CardBrush;
+            button.Background = name == section ? Charte.B(SectionColors[name]) : Charte.CardBrush;
             button.Foreground = name == section ? Charte.FixedInkBrush : Charte.InkBrush;
         }
         switch (section)
@@ -112,8 +124,11 @@ internal sealed class HomeWindow : Window
     private void Heading(string title, string subtitle)
     {
         _page.Children.Add(Charte.Title(title, 30));
+        var bar = Charte.AccentBar(SectionColors.GetValueOrDefault(_section, Charte.Jaune));
+        bar.Margin = new Thickness(0, 10, 0, 0);
+        _page.Children.Add(bar);
         var description = Charte.Body14(subtitle, muted: true);
-        description.Margin = new Thickness(0, 8, 0, 24);
+        description.Margin = new Thickness(0, 12, 0, 24);
         _page.Children.Add(description);
     }
     private Button Action(string text, System.Action onClick, bool launch = false, bool primary = false)
@@ -124,14 +139,17 @@ internal sealed class HomeWindow : Window
         if (launch) _launchButtons.Add(button);
         return button;
     }
-    private UIElement Card(string title, string description, UIElement? action = null)
+    /// <summary>Carte ; avec <paramref name="fill"/> (un fluo de la palette) le fond est coloré et tout le texte passe à l'encre fixe, lisible en clair comme en sombre.</summary>
+    private UIElement Card(string title, string description, UIElement? action = null, System.Windows.Media.Color? fill = null)
     {
         var content = new StackPanel();
-        content.Children.Add(Charte.Title(title, 21));
+        var heading = Charte.Title(title, 21);
         var copy = Charte.Body14(description, muted: true); copy.Margin = new Thickness(0, 10, 0, 0);
+        if (fill is not null) { heading.Foreground = Charte.FixedInkBrush; copy.Foreground = Charte.FixedInkBrush; }
+        content.Children.Add(heading);
         content.Children.Add(copy);
         if (action is not null) content.Children.Add(action);
-        var card = Charte.Card3(content, padding: 20); card.Margin = new Thickness(0, 0, 0, 18);
+        var card = Charte.Card3(content, padding: 20, fill: fill); card.Margin = new Thickness(0, 0, 0, 18);
         return card;
     }
     private TextBlock Live(Func<string> read)
@@ -145,7 +163,7 @@ internal sealed class HomeWindow : Window
     {
         Heading("Qu’est-ce qu’on révise ?", "Choisis un modèle pour démarrer vite, ou construis ta séance avec ton assistant.");
         var direct = Action("Ouvrir mon assistant", () => _tray.OnOpenAssistant?.Invoke(), launch: true, primary: true);
-        _page.Children.Add(Card("À toi de choisir", "Ouvre Claude ou ChatGPT dans Nemo, sans demande préremplie. Précise la matière, le niveau et le format ; la séance s’ouvre dès sa publication.", direct));
+        _page.Children.Add(Card("À toi de choisir", "Ouvre Claude ou ChatGPT dans Nemo, sans demande préremplie. Précise la matière, le niveau et le format ; la séance s’ouvre dès sa publication.", direct, Charte.Corail));
         _page.Children.Add(Charte.Title("Tes modèles de session", 23));
         var fields = new Grid { Margin = new Thickness(0, 14, 0, 20) };
         fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
@@ -156,15 +174,15 @@ internal sealed class HomeWindow : Window
         var subjectField = new StackPanel(); subjectField.Children.Add(Charte.Caption("Matière ou thème (facultatif)")); subjectField.Children.Add(subject);
         fields.Children.Add(durationField); Grid.SetColumn(subjectField, 1); fields.Children.Add(subjectField); _page.Children.Add(fields);
         var models = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
-        foreach (var (title, description, reason) in new[]
+        foreach (var (title, description, reason, tint) in new[]
         {
-            ("Session complète", "Échauffement, cours récents, devoirs et mise en pratique.", BuildReason.FreeNormal),
-            ("Revoir aujourd’hui", "Révision des notions à revoir aujourd’hui et de tes points fragiles.", BuildReason.ReviewToday),
-            ("Approfondir", "Aller plus loin avec des questions et une mise en pratique ciblées.", BuildReason.DeepDive)
+            ("Session complète", "Échauffement, cours récents, devoirs et mise en pratique.", BuildReason.FreeNormal, Charte.Jaune),
+            ("Revoir aujourd’hui", "Révision des notions à revoir aujourd’hui et de tes points fragiles.", BuildReason.ReviewToday, Charte.Vert),
+            ("Approfondir", "Aller plus loin avec des questions et une mise en pratique ciblées.", BuildReason.DeepDive, Charte.Ciel)
         })
         {
             var button = Action("Démarrer", () => _ = _runner.StartFreeSessionAsync(reason, (int)duration.SelectedItem, string.IsNullOrWhiteSpace(subject.Text) ? null : subject.Text.Trim()), launch: true);
-            var card = (FrameworkElement)Card(title, description, button);
+            var card = (FrameworkElement)Card(title, description, button, tint);
             card.Margin = new Thickness(0, 0, 10, 18);
             models.Children.Add(card);
         }
@@ -176,8 +194,8 @@ internal sealed class HomeWindow : Window
     {
         Heading("Ton espace avec l’IA", "Discute librement avec ton assistant, puis lance le test qu’il publie sur Nemo.");
         _page.Children.Add(Card("Une conversation, sans modèle", "Aucun message n’est envoyé automatiquement. Les liens et boutons vers tes exercices restent actifs, même après un retour à l’assistant.",
-            Action("Ouvrir mon assistant", () => _tray.OnOpenAssistant?.Invoke(), launch: true, primary: true)));
-        _page.Children.Add(Card("Préparer ta séance en détail", "Tu peux demander une matière précise, un QCM, des exercices plus difficiles ou une autre durée. La détection de publication reste active pendant la conversation."));
+            Action("Ouvrir mon assistant", () => _tray.OnOpenAssistant?.Invoke(), launch: true, primary: true), Charte.Corail));
+        _page.Children.Add(Card("Préparer ta séance en détail", "Tu peux demander une matière précise, un QCM, des exercices plus difficiles ou une autre durée. La détection de publication reste active pendant la conversation.", null, Charte.Rose));
         _page.Children.Add(Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
     }
     private void Planning()
@@ -186,9 +204,15 @@ internal sealed class HomeWindow : Window
         _page.Children.Add(Live(_tray.NextSessionText));
         var sessions = _runner.UpcomingSessions;
         _planSignature = string.Join('|', sessions.Select(s => $"{s.Id}:{s.EndsAt}"));
-        if (sessions.Count == 0) _page.Children.Add(Card("Aucune séance à venir", "Actualise le planning ou ajoute une séance depuis ton planning Nemo."));
+        if (sessions.Count == 0) _page.Children.Add(Card("Aucune séance à venir", "Actualise le planning ou ajoute une séance depuis ton planning Nemo.", null, Charte.Ciel));
+        // Une couleur par JOUR (les séances d'un même jour se ressemblent, deux jours voisins se distinguent d'un coup d'œil).
+        var dayColors = new Dictionary<DateOnly, System.Windows.Media.Color>();
         foreach (var session in sessions)
-            _page.Children.Add(Card(session.StartsAt.ToLocalTime().ToString("dddd dd MMMM · HH:mm"), $"{session.Minutes} minutes · jusqu’à {session.EndsAt.ToLocalTime():HH:mm}"));
+        {
+            var day = DateOnly.FromDateTime(session.StartsAt.ToLocalTime().DateTime);
+            if (!dayColors.TryGetValue(day, out var tint)) dayColors[day] = tint = Cycle[dayColors.Count % Cycle.Length];
+            _page.Children.Add(Card(session.StartsAt.ToLocalTime().ToString("dddd dd MMMM · HH:mm"), $"{session.Minutes} minutes · jusqu’à {session.EndsAt.ToLocalTime():HH:mm}", null, tint));
+        }
         _page.Children.Add(Action("Modifier mon planning", () => _tray.OnOpenPlanning?.Invoke(), launch: true, primary: true));
         _page.Children.Add(Action("Actualiser", () => _tray.OnRefresh?.Invoke()));
     }
@@ -208,7 +232,7 @@ internal sealed class HomeWindow : Window
     private void Settings()
     {
         Heading("Réglages", "L’assistant choisi en haut s’applique aux prochaines séances dans toute l’application.");
-        _page.Children.Add(Card("Connexion au profil Nemo", "Configure ton serveur et ton jeton, puis vérifie la connexion.", Action("Ouvrir les paramètres", () => _tray.OnSettings?.Invoke(), primary: true)));
+        _page.Children.Add(Card("Connexion au profil Nemo", "Configure ton serveur et ton jeton, puis vérifie la connexion.", Action("Ouvrir les paramètres", () => _tray.OnSettings?.Invoke(), primary: true), Charte.Ciel));
         _page.Children.Add(Action("Se connecter à l’assistant", () => _tray.OnConnectClaude?.Invoke(), launch: true));
         _page.Children.Add(Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
         var automatic = new CheckBox { Content = "Démarrer Nemo avec Windows", IsChecked = Autostart.IsEnabled(), Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 24, 0, 0) };
@@ -225,8 +249,12 @@ internal sealed class HomeWindow : Window
     }
     private void Refresh()
     {
-        _claude.Content = AssistantSite.Current == AssistantSite.Claude ? "✓ Claude" : "Claude";
-        _chatGpt.Content = AssistantSite.Current == AssistantSite.ChatGpt ? "✓ ChatGPT" : "ChatGPT";
+        var claudeOn = AssistantSite.Current == AssistantSite.Claude;
+        _claude.Content = claudeOn ? "✓ Claude" : "Claude";
+        _chatGpt.Content = !claudeOn ? "✓ ChatGPT" : "ChatGPT";
+        // L'assistant choisi prend sa couleur (Claude corail, ChatGPT vert), l'autre reste une simple carte.
+        _claude.Background = claudeOn ? Charte.B(Charte.Corail) : Charte.CardBrush; _claude.Foreground = claudeOn ? Charte.FixedInkBrush : Charte.InkBrush;
+        _chatGpt.Background = !claudeOn ? Charte.B(Charte.Vert) : Charte.CardBrush; _chatGpt.Foreground = !claudeOn ? Charte.FixedInkBrush : Charte.InkBrush;
         _connection.Text = _tray.StatusText();
         foreach (var button in _launchButtons) button.IsEnabled = !_runner.IsLocked;
         foreach (var (button, enabled) in _liveButtons) button.IsEnabled = enabled();

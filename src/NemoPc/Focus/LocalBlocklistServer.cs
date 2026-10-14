@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using NemoPc.Core.Focus;
 
 namespace NemoPc.Focus;
 
@@ -18,7 +19,9 @@ internal sealed class LocalBlocklistServer
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
 
-    public void Start(Func<IReadOnlyList<string>> getCurrentDomains)
+    /// <param name="onOpen">appelé (sur n'importe quel thread) quand une page du site Nemo demande « Ouvrir l'app »</param>
+    /// <param name="serverUrl">adresse du serveur Nemo configuré : seule son origine peut demander l'ouverture (voir LocalOpenPolicy)</param>
+    public void Start(Func<IReadOnlyList<string>> getCurrentDomains, Action? onOpen = null, string? serverUrl = null)
     {
         try
         {
@@ -27,7 +30,7 @@ internal sealed class LocalBlocklistServer
             listener.Start();
             _listener = listener;
             _cts = new CancellationTokenSource();
-            _ = ServeLoopAsync(listener, getCurrentDomains, _cts.Token);
+            _ = ServeLoopAsync(listener, getCurrentDomains, onOpen, serverUrl, _cts.Token);
         }
         catch (Exception ex)
         {
@@ -45,7 +48,7 @@ internal sealed class LocalBlocklistServer
         _listener = null;
     }
 
-    private static async Task ServeLoopAsync(HttpListener listener, Func<IReadOnlyList<string>> getCurrentDomains, CancellationToken ct)
+    private static async Task ServeLoopAsync(HttpListener listener, Func<IReadOnlyList<string>> getCurrentDomains, Action? onOpen, string? serverUrl, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && listener.IsListening)
         {
@@ -66,7 +69,7 @@ internal sealed class LocalBlocklistServer
 
             try
             {
-                HandleRequest(context, getCurrentDomains());
+                HandleRequest(context, getCurrentDomains(), onOpen, serverUrl);
             }
             catch (Exception ex)
             {
@@ -75,7 +78,7 @@ internal sealed class LocalBlocklistServer
         }
     }
 
-    private static void HandleRequest(HttpListenerContext context, IReadOnlyList<string> domains)
+    private static void HandleRequest(HttpListenerContext context, IReadOnlyList<string> domains, Action? onOpen, string? serverUrl)
     {
         context.Response.AddHeader("Access-Control-Allow-Origin", "*");
         // Chrome (acces reseau local) : une page https qui sonde 127.0.0.1 envoie un preflight qui doit l'autoriser.
@@ -83,17 +86,31 @@ internal sealed class LocalBlocklistServer
 
         if (context.Request.HttpMethod == "OPTIONS")
         {
-            context.Response.AddHeader("Access-Control-Allow-Methods", "GET");
+            context.Response.AddHeader("Access-Control-Allow-Methods", "GET, POST");
             context.Response.AddHeader("Access-Control-Allow-Headers", "*");
             context.Response.StatusCode = 204;
         }
         else if (context.Request.HttpMethod == "GET" && context.Request.Url?.AbsolutePath == "/ping")
         {
             // Sonde de presence : le site Nemo n'affiche certains boutons (ex. « QCM sur cette fiche ») que si l'app PC tourne.
-            var bytes = Encoding.UTF8.GetBytes("{\"app\":\"nemo-pc\"}");
+            // open:true = cette version sait ouvrir sa fenêtre à la demande du site (bouton « Ouvrir l'app »).
+            var bytes = Encoding.UTF8.GetBytes("{\"app\":\"nemo-pc\",\"open\":true}");
             context.Response.ContentType = "application/json";
             context.Response.ContentLength64 = bytes.Length;
             context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+        }
+        else if (context.Request.HttpMethod == "POST" && context.Request.Url?.AbsolutePath == "/open")
+        {
+            // Bouton « Ouvrir l'app » du site Nemo : seulement depuis une page du site configuré (jamais un site quelconque).
+            if (onOpen is null || !LocalOpenPolicy.IsAllowed(context.Request.Headers["Origin"], serverUrl))
+            {
+                context.Response.StatusCode = 403;
+            }
+            else
+            {
+                onOpen();
+                context.Response.StatusCode = 204;
+            }
         }
         else if (context.Request.HttpMethod == "GET" && context.Request.Url?.AbsolutePath == "/blocklist")
         {

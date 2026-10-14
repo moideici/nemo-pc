@@ -58,8 +58,11 @@ internal sealed class FocusRunner
     private volatile IReadOnlySet<string> _exhaustedIds = new HashSet<string>();
     private DateTimeOffset _lastLimitSave = DateTimeOffset.MinValue;
 
+    private readonly string _serverUrl;
+
     public FocusRunner(AppConfig config, TrayController tray, Func<bool> isLocked, Func<string>? deviceId = null)
     {
+        _serverUrl = config.ServerUrl;
         _deviceId = deviceId ?? (() => _state.DeviceId);
         _api = new NemoApiClient(_http, config);
         _tray = tray;
@@ -81,7 +84,11 @@ internal sealed class FocusRunner
         _modeTimer.Start();
         _enforceTimer.Start();
         _limitTimer.Start();
-        _blocklistServer.Start(CurrentBlockedDomains);
+        // « Ouvrir l'app » depuis le site Nemo : la fenêtre principale s'ouvre sur le thread de l'interface (voir LocalOpenPolicy pour qui peut demander).
+        _blocklistServer.Start(
+            CurrentBlockedDomains,
+            () => System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() => _tray.OnOpenHome?.Invoke())),
+            _serverUrl);
         _ = RefreshConfigAsync();
     }
 

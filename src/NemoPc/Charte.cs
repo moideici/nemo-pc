@@ -137,17 +137,24 @@ internal static class Charte
     };
 
     /// <summary>Carte : fond carte, trait 2 px, ombre pleine décalée de 3 px (réserve 3 px à droite/en bas).</summary>
-    public static Grid Card3(UIElement content, Color? shadow = null, double padding = 16)
+    public static Grid Card3(UIElement content, Color? shadow = null, double padding = 16, Color? fill = null)
     {
         var g = new Grid();
         g.Children.Add(new Border { Margin = new Thickness(Shadow, Shadow, 0, 0), Background = B(shadow ?? Ink), CornerRadius = new CornerRadius(Radius) });
         g.Children.Add(new Border
         {
-            Margin = new Thickness(0, 0, Shadow, Shadow), Background = CardBrush, BorderBrush = InkBrush,
+            Margin = new Thickness(0, 0, Shadow, Shadow), Background = fill is { } f ? B(f) : CardBrush, BorderBrush = InkBrush,
             BorderThickness = new Thickness(Stroke), CornerRadius = new CornerRadius(Radius), Padding = new Thickness(padding), Child = content
         });
         return g;
     }
+
+    /// <summary>Petit trait de couleur sous un titre : donne à chaque section sa couleur de la palette (trait encre 2 px, aucun texte dessus).</summary>
+    public static Border AccentBar(Color fill, double width = 64) => new()
+    {
+        Width = width, Height = 8, HorizontalAlignment = HorizontalAlignment.Left, Background = B(fill), BorderBrush = InkBrush,
+        BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(4)
+    };
 
     /// <summary>Message d'état : pastille colorée + glyphe + texte encre (lisible sans la couleur).</summary>
     public static void SetStatus(Border host, StatusKind kind, string text)
