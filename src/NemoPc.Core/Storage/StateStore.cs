@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NemoPc.Core.Focus;
 using NemoPc.Core.Models;
 
 namespace NemoPc.Core.Storage;
@@ -71,6 +72,11 @@ public sealed class StateStore
 
     public ReserveExercise? LoadReserveExercise() { lock (_gate) return _state.Reserve; }
     public void SaveReserveExercise(ReserveExercise reserve) => Mutate(s => s.Reserve = reserve, DateTimeOffset.Now);
+
+    /// <summary>Le temps déjà passé aujourd'hui sur chaque site/app limité (voir <see cref="LimitTracker"/>) :
+    /// sans ça, redémarrer l'app remettrait tous les compteurs à zéro.</summary>
+    public LimitUsage? LoadLimitUsage() { lock (_gate) return _state.LimitUsage; }
+    public void SaveLimitUsage(LimitUsage usage) => Mutate(s => s.LimitUsage = usage, DateTimeOffset.Now);
 
     /// <summary>Le jour ("yyyy-MM-dd", local) où la révision du jour a déjà été proposée : une seule notification par jour.</summary>
     public string? LastReviewNotified { get { lock (_gate) return _state.LastReviewNotified; } }
@@ -191,6 +197,7 @@ public sealed class StateStore
         public FreeResumable? FreeResumable { get; set; }
         public SpareExercise? Spare { get; set; }
         public ReserveExercise? Reserve { get; set; }
+        public LimitUsage? LimitUsage { get; set; }
         public FocusBypassState? FocusBypass { get; set; }
         public LockPrefs? LockPrefs { get; set; }
         public string? DeviceId { get; set; }

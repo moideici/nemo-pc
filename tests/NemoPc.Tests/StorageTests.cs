@@ -94,6 +94,32 @@ public class StateStoreTests
 public class ConfigStoreTests
 {
     [Fact]
+    public void Changer_d_assistant_conserve_les_derniers_reglages_enregistres_et_le_jeton_chiffre()
+    {
+        using var dir = new TempDir();
+        var store = new ConfigStore(dir.File("config.json"), new XorProtector());
+        var running = new AppConfig("https://ancien.test", "nm_ancien");
+        var pending = new AppConfig("https://nouveau.test", "nm_nouveau");
+        store.Save(pending);
+
+        store.SaveAssistant("chatgpt", running);
+        Assert.Equal(pending with { Assistant = "chatgpt" }, store.Load());
+        Assert.DoesNotContain(pending.Token, File.ReadAllText(dir.File("config.json")));
+        store.SaveAssistant("claude", running);
+        Assert.Equal(pending with { Assistant = "claude" }, store.Load());
+    }
+
+    [Fact]
+    public void Le_choix_d_assistant_utilise_la_configuration_active_si_aucune_n_est_enregistree()
+    {
+        using var dir = new TempDir();
+        var store = new ConfigStore(dir.File("config.json"), new XorProtector());
+        var running = new AppConfig("https://nemo.test", "nm_profil");
+        store.SaveAssistant("chatgpt", running);
+        Assert.Equal(running with { Assistant = "chatgpt" }, store.Load());
+    }
+
+    [Fact]
     public void Le_jeton_n_est_jamais_ecrit_en_clair_et_se_relit()
     {
         using var dir = new TempDir();

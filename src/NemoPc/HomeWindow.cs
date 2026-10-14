@@ -1,0 +1,236 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using NemoPc.Core.Assistants;
+using NemoPc.Core.Models;
+
+namespace NemoPc;
+
+/// <summary>Accueil de l'application : les actions du menu système sont aussi accessibles dans une vraie fenêtre.</summary>
+internal sealed class HomeWindow : Window
+{
+    private readonly TrayController _tray;
+    private readonly SessionRunner _runner;
+    private readonly StackPanel _page = new();
+    private readonly TextBlock _connection = Charte.Body14("", muted: true);
+    private readonly Button _claude = Charte.MakeButton("Claude");
+    private readonly Button _chatGpt = Charte.MakeButton("ChatGPT");
+    private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly List<Button> _launchButtons = [];
+    private readonly List<(TextBlock Text, Func<string> Read)> _liveText = [];
+    private readonly List<(Button Button, Func<bool> Enabled)> _liveButtons = [];
+    private readonly List<(string Name, Button Button)> _navigation = [];
+    private string _section = "Accueil";
+    private string _planSignature = "";
+    private bool _exit;
+
+    public HomeWindow(TrayController tray, SessionRunner runner)
+    {
+        _tray = tray;
+        _runner = runner;
+        Title = "Nemo";
+        Width = 1120; Height = 820; MinWidth = 820; MinHeight = 620;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Charte.StyleWindow(this);
+        Background = Charte.BgBrush;
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var top = new DockPanel { Margin = new Thickness(24, 20, 24, 18) };
+        top.Children.Add(Charte.Logo(34));
+        var providers = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        providers.Children.Add(Charte.Body14("Ton assistant", muted: true));
+        _claude.Margin = _chatGpt.Margin = new Thickness(12, 0, 0, 0);
+        _claude.Click += (_, _) => { _tray.OnAssistantChanged?.Invoke(AssistantSite.Claude); Refresh(); };
+        _chatGpt.Click += (_, _) => { _tray.OnAssistantChanged?.Invoke(AssistantSite.ChatGpt); Refresh(); };
+        providers.Children.Add(_claude); providers.Children.Add(_chatGpt);
+        top.Children.Add(providers);
+        root.Children.Add(new Border { BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(0, 0, 0, 2), Child = top });
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(185) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var sidebar = new StackPanel { Margin = new Thickness(18, 24, 18, 16) };
+        foreach (var name in new[] { "Accueil", "Assistant", "Planning", "Protection", "Réglages" })
+        {
+            var navigation = Charte.MakeButton(name);
+            navigation.HorizontalContentAlignment = HorizontalAlignment.Left;
+            navigation.Margin = new Thickness(0, 0, 0, 12);
+            navigation.Click += (_, _) => Navigate(name);
+            sidebar.Children.Add(navigation);
+            _navigation.Add((name, navigation));
+        }
+        var sidebarHost = new Border { Background = Charte.CardBrush, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(0, 0, 1, 0), Child = sidebar };
+        body.Children.Add(sidebarHost);
+        var scroll = new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        _page.Margin = new Thickness(28, 24, 28, 24);
+        Grid.SetColumn(scroll, 1); body.Children.Add(scroll);
+        Grid.SetRow(body, 1); root.Children.Add(body);
+        var footer = new DockPanel { Margin = new Thickness(24, 12, 24, 12) };
+        footer.Children.Add(_connection);
+        var background = Charte.Caption("Nemo reste actif quand tu fermes cette fenêtre.");
+        background.HorizontalAlignment = HorizontalAlignment.Right;
+        footer.Children.Add(background);
+        var footerHost = new Border { BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(0, 1, 0, 0), Child = footer };
+        Grid.SetRow(footerHost, 2); root.Children.Add(footerHost);
+        Content = root;
+        Closing += (_, e) => { if (!_exit) { e.Cancel = true; Hide(); } };
+        Closed += (_, _) => _refresh.Stop();
+        _refresh.Tick += (_, _) => Refresh();
+        _refresh.Start();
+        Navigate("Accueil");
+    }
+
+    public void Open()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Refresh(); Activate(); NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+    }
+    public void Exit() { _exit = true; Close(); }
+
+    private void Navigate(string section)
+    {
+        _section = section;
+        _page.Children.Clear(); _launchButtons.Clear(); _liveText.Clear(); _liveButtons.Clear();
+        foreach (var (name, button) in _navigation)
+        {
+            button.FontWeight = name == section ? FontWeights.Bold : FontWeights.Normal;
+            button.Background = name == section ? Charte.B(Charte.Ciel) : Charte.CardBrush;
+            button.Foreground = name == section ? Charte.FixedInkBrush : Charte.InkBrush;
+        }
+        switch (section)
+        {
+            case "Accueil": Home(); break;
+            case "Assistant": Assistant(); break;
+            case "Planning": Planning(); break;
+            case "Protection": Protection(); break;
+            case "Réglages": Settings(); break;
+        }
+        Refresh();
+    }
+    private void Heading(string title, string subtitle)
+    {
+        _page.Children.Add(Charte.Title(title, 30));
+        var description = Charte.Body14(subtitle, muted: true);
+        description.Margin = new Thickness(0, 8, 0, 24);
+        _page.Children.Add(description);
+    }
+    private Button Action(string text, System.Action onClick, bool launch = false, bool primary = false)
+    {
+        var button = Charte.MakeButton(text, primary ? ButtonKind.Primary : ButtonKind.Secondary);
+        button.Margin = new Thickness(0, 14, 0, 0);
+        button.Click += (_, _) => { if (!launch || !_runner.IsLocked) onClick(); };
+        if (launch) _launchButtons.Add(button);
+        return button;
+    }
+    private UIElement Card(string title, string description, UIElement? action = null)
+    {
+        var content = new StackPanel();
+        content.Children.Add(Charte.Title(title, 21));
+        var copy = Charte.Body14(description, muted: true); copy.Margin = new Thickness(0, 10, 0, 0);
+        content.Children.Add(copy);
+        if (action is not null) content.Children.Add(action);
+        var card = Charte.Card3(content, padding: 20); card.Margin = new Thickness(0, 0, 0, 18);
+        return card;
+    }
+    private TextBlock Live(Func<string> read)
+    {
+        var text = Charte.Body14(read());
+        text.Margin = new Thickness(0, 8, 0, 8);
+        _liveText.Add((text, read));
+        return text;
+    }
+    private void Home()
+    {
+        Heading("Qu’est-ce qu’on révise ?", "Choisis un modèle pour démarrer vite, ou construis ta séance avec ton assistant.");
+        var direct = Action("Ouvrir mon assistant", () => _tray.OnOpenAssistant?.Invoke(), launch: true, primary: true);
+        _page.Children.Add(Card("À toi de choisir", "Ouvre Claude ou ChatGPT dans Nemo, sans demande préremplie. Précise la matière, le niveau et le format ; la séance s’ouvre dès sa publication.", direct));
+        _page.Children.Add(Charte.Title("Tes modèles de session", 23));
+        var fields = new Grid { Margin = new Thickness(0, 14, 0, 20) };
+        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var duration = new ComboBox { ItemsSource = new[] { 5, 15, 30, 45, 60, 90 }, SelectedItem = 30, FontFamily = Charte.Body, FontSize = 16, Margin = new Thickness(0, 6, 20, 0) };
+        var subject = new TextBox { Margin = new Thickness(0, 6, 0, 0) }; Charte.StyleField(subject);
+        var durationField = new StackPanel(); durationField.Children.Add(Charte.Caption("Durée (minutes)")); durationField.Children.Add(duration);
+        var subjectField = new StackPanel(); subjectField.Children.Add(Charte.Caption("Matière ou thème (facultatif)")); subjectField.Children.Add(subject);
+        fields.Children.Add(durationField); Grid.SetColumn(subjectField, 1); fields.Children.Add(subjectField); _page.Children.Add(fields);
+        var models = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
+        foreach (var (title, description, reason) in new[]
+        {
+            ("Session complète", "Échauffement, cours récents, devoirs et mise en pratique.", BuildReason.FreeNormal),
+            ("Revoir aujourd’hui", "Révision des notions à revoir aujourd’hui et de tes points fragiles.", BuildReason.ReviewToday),
+            ("Approfondir", "Aller plus loin avec des questions et une mise en pratique ciblées.", BuildReason.DeepDive)
+        })
+        {
+            var button = Action("Démarrer", () => _ = _runner.StartFreeSessionAsync(reason, (int)duration.SelectedItem, string.IsNullOrWhiteSpace(subject.Text) ? null : subject.Text.Trim()), launch: true);
+            var card = (FrameworkElement)Card(title, description, button);
+            card.Margin = new Thickness(0, 0, 10, 18);
+            models.Children.Add(card);
+        }
+        _page.Children.Add(models);
+        _page.Children.Add(Action("Reprendre le dernier exercice", () => _tray.OnLastExercise?.Invoke(), launch: true));
+        _page.Children.Add(Live(_tray.NextSessionText));
+    }
+    private void Assistant()
+    {
+        Heading("Ton espace avec l’IA", "Discute librement avec ton assistant, puis lance le test qu’il publie sur Nemo.");
+        _page.Children.Add(Card("Une conversation, sans modèle", "Aucun message n’est envoyé automatiquement. Les liens et boutons vers tes exercices restent actifs, même après un retour à l’assistant.",
+            Action("Ouvrir mon assistant", () => _tray.OnOpenAssistant?.Invoke(), launch: true, primary: true)));
+        _page.Children.Add(Card("Préparer ta séance en détail", "Tu peux demander une matière précise, un QCM, des exercices plus difficiles ou une autre durée. La détection de publication reste active pendant la conversation."));
+        _page.Children.Add(Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
+    }
+    private void Planning()
+    {
+        Heading("Ton planning", "Les prochaines séances, synchronisées avec ton profil Nemo.");
+        _page.Children.Add(Live(_tray.NextSessionText));
+        var sessions = _runner.UpcomingSessions;
+        _planSignature = string.Join('|', sessions.Select(s => $"{s.Id}:{s.EndsAt}"));
+        if (sessions.Count == 0) _page.Children.Add(Card("Aucune séance à venir", "Actualise le planning ou ajoute une séance depuis ton planning Nemo."));
+        foreach (var session in sessions)
+            _page.Children.Add(Card(session.StartsAt.ToLocalTime().ToString("dddd dd MMMM · HH:mm"), $"{session.Minutes} minutes · jusqu’à {session.EndsAt.ToLocalTime():HH:mm}"));
+        _page.Children.Add(Action("Modifier mon planning", () => _tray.OnOpenPlanning?.Invoke(), launch: true, primary: true));
+        _page.Children.Add(Action("Actualiser", () => _tray.OnRefresh?.Invoke()));
+    }
+    private void Protection()
+    {
+        Heading("Concentration et limites", "Retrouve le temps disponible et les protections qui s’appliquent sur ce PC.");
+        _page.Children.Add(Charte.Title("Mode concentration", 22));
+        _page.Children.Add(Live(() => string.IsNullOrEmpty(_tray.FocusStatusText()) ? "Aucun mode concentration actif." : _tray.FocusStatusText()));
+        _page.Children.Add(Charte.Title("Limites quotidiennes", 22));
+        _page.Children.Add(Live(() => string.IsNullOrEmpty(_tray.LimitsStatusText()) ? "Aucune limite quotidienne configurée." : _tray.LimitsStatusText()));
+        var bypass = Action("Utiliser un bypass de 5 minutes", () => { if (_tray.BypassState().Enabled) _tray.OnBypass?.Invoke(); });
+        _liveButtons.Add((bypass, () => !string.IsNullOrEmpty(_tray.FocusStatusText()) && _tray.BypassState().Enabled));
+        _page.Children.Add(bypass);
+        _page.Children.Add(Live(() => _tray.BypassState().Text));
+        _page.Children.Add(Action("Gérer les protections", () => _runner.OpenFocus(), launch: true, primary: true));
+    }
+    private void Settings()
+    {
+        Heading("Réglages", "L’assistant choisi en haut s’applique aux prochaines séances dans toute l’application.");
+        _page.Children.Add(Card("Connexion au profil Nemo", "Configure ton serveur et ton jeton, puis vérifie la connexion.", Action("Ouvrir les paramètres", () => _tray.OnSettings?.Invoke(), primary: true)));
+        _page.Children.Add(Action("Se connecter à l’assistant", () => _tray.OnConnectClaude?.Invoke(), launch: true));
+        _page.Children.Add(Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
+        var automatic = new CheckBox { Content = "Démarrer Nemo avec Windows", IsChecked = Autostart.IsEnabled(), Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 24, 0, 0) };
+        automatic.Click += (_, _) =>
+        {
+            try { Autostart.Set(automatic.IsChecked == true); _tray.OnAutostartChanged?.Invoke(automatic.IsChecked == true); }
+            catch (Exception ex) { automatic.IsChecked = Autostart.IsEnabled(); _tray.Notify("Nemo", "Démarrage automatique impossible : " + ex.Message); }
+        };
+        _page.Children.Add(automatic);
+        var longPrompts = new CheckBox { Content = "Utiliser les prompts longs", IsChecked = _tray.LongPromptsState(), Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 16, 0, 0) };
+        longPrompts.Click += (_, _) => _tray.OnLongPrompts?.Invoke(longPrompts.IsChecked == true);
+        _page.Children.Add(longPrompts);
+        _page.Children.Add(Action("Quitter Nemo", () => _tray.OnQuit?.Invoke(), launch: true));
+    }
+    private void Refresh()
+    {
+        _claude.Content = AssistantSite.Current == AssistantSite.Claude ? "✓ Claude" : "Claude";
+        _chatGpt.Content = AssistantSite.Current == AssistantSite.ChatGpt ? "✓ ChatGPT" : "ChatGPT";
+        _connection.Text = _tray.StatusText();
+        foreach (var button in _launchButtons) button.IsEnabled = !_runner.IsLocked;
+        foreach (var (button, enabled) in _liveButtons) button.IsEnabled = enabled();
+        foreach (var (text, read) in _liveText) text.Text = read();
+        if (_section == "Planning" && _planSignature != string.Join('|', _runner.UpcomingSessions.Select(s => $"{s.Id}:{s.EndsAt}"))) Navigate("Planning");
+    }
+}

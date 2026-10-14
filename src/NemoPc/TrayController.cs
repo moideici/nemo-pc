@@ -13,6 +13,7 @@ internal sealed class TrayController : IDisposable
     private readonly Forms.ToolStripMenuItem _next = new() { Enabled = false };
     private readonly Forms.ToolStripMenuItem _status = new() { Enabled = false };
     private readonly Forms.ToolStripMenuItem _focusStatus = new() { Enabled = false, Visible = false };
+    private readonly Forms.ToolStripMenuItem _limitsStatus = new() { Enabled = false, Visible = false };
     private readonly Forms.ToolStripMenuItem _bypass = new() { Visible = false };
     private readonly Forms.ToolStripMenuItem _autostart = new("Démarrer avec Windows") { CheckOnClick = true };
     private readonly Forms.ToolStripMenuItem _quit = new("Quitter");
@@ -23,14 +24,19 @@ internal sealed class TrayController : IDisposable
     public Func<bool> IsLocked { get; set; } = () => false;
     /// <summary>Texte du mode concentration actif ("" = aucun, masque aussi le bypass — voir FocusRunner).</summary>
     public Func<string> FocusStatusText { get; set; } = () => "";
+    /// <summary>Temps restant aujourd'hui sur les sites/apps limités ("" = aucune limite configurée).</summary>
+    public Func<string> LimitsStatusText { get; set; } = () => "";
     /// <summary>Libellé du bypass ("Bypass 5 min (N restants)" / "Bypass épuisés — revient demain") et s'il est cliquable.</summary>
     public Func<(string Text, bool Enabled)> BypassState { get; set; } = () => ("", false);
     public Action<BuildReason>? OnStartFree { get; set; }
     public Action? OnOpenPlanning { get; set; }
+    public Action? OnOpenHome { get; set; }
+    public Action? OnOpenAssistant { get; set; }
     public Action? OnRefresh { get; set; }
     public Action? OnSettings { get; set; }
     public Action? OnConnectClaude { get; set; }
     public Action? OnAddToChatGpt { get; set; }
+    public Action<AssistantSite>? OnAssistantChanged { get; set; }
     public Action? OnLastExercise { get; set; }
     public Action? OnBypass { get; set; }
     public Action? OnQuit { get; set; }
@@ -42,6 +48,10 @@ internal sealed class TrayController : IDisposable
     public TrayController()
     {
         var menu = new Forms.ContextMenuStrip { Font = TrayTheme.MenuFont(), Renderer = TrayTheme.Renderer(), ShowImageMargin = false, ShowCheckMargin = true };
+        var home = new Forms.ToolStripMenuItem("Ouvrir Nemo");
+        home.Click += (_, _) => OnOpenHome?.Invoke();
+        var openAssistant = new Forms.ToolStripMenuItem();
+        openAssistant.Click += (_, _) => OnOpenAssistant?.Invoke();
         var free = new Forms.ToolStripMenuItem("Réviser maintenant (sans verrou)");
         var freeNormal = new Forms.ToolStripMenuItem("Session complète");
         var freeReview = new Forms.ToolStripMenuItem("Revoir aujourd'hui");
@@ -54,6 +64,19 @@ internal sealed class TrayController : IDisposable
         planning.Click += (_, _) => OnOpenPlanning?.Invoke();
         var refresh = new Forms.ToolStripMenuItem("Actualiser le planning");
         refresh.Click += (_, _) => OnRefresh?.Invoke();
+        var assistantMenu = new Forms.ToolStripMenuItem();
+        var claude = new Forms.ToolStripMenuItem("Claude");
+        var chatGpt = new Forms.ToolStripMenuItem("ChatGPT");
+        claude.Click += (_, _) => OnAssistantChanged?.Invoke(AssistantSite.Claude);
+        chatGpt.Click += (_, _) => OnAssistantChanged?.Invoke(AssistantSite.ChatGpt);
+        assistantMenu.DropDownItems.AddRange(new Forms.ToolStripItem[] { claude, chatGpt });
+        void RefreshAssistant()
+        {
+            assistantMenu.Text = $"Assistant : {AssistantSite.Current.Label}";
+            claude.Checked = AssistantSite.Current == AssistantSite.Claude;
+            chatGpt.Checked = AssistantSite.Current == AssistantSite.ChatGpt;
+        }
+        RefreshAssistant();
         var connectClaude = new Forms.ToolStripMenuItem($"Se connecter à {AssistantSite.Current.Label}…");
         connectClaude.Click += (_, _) => OnConnectClaude?.Invoke();
         var addToChatGpt = new Forms.ToolStripMenuItem("Ajouter Nemo à ChatGPT…");
@@ -81,10 +104,19 @@ internal sealed class TrayController : IDisposable
 
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            _next, _status, _focusStatus, _bypass, new Forms.ToolStripSeparator(), free, lastExercise, planning, refresh, connectClaude, addToChatGpt, new Forms.ToolStripSeparator(), settings, _autostart, _longPrompts, _quit
+            home, _next, _status, _focusStatus, _limitsStatus, _bypass,
+            new Forms.ToolStripSeparator(),
+            free, lastExercise, planning, refresh,
+            assistantMenu, openAssistant, connectClaude, addToChatGpt,
+            new Forms.ToolStripSeparator(),
+            settings, _autostart, _longPrompts, _quit
         });
         menu.Opening += (_, _) =>
         {
+            RefreshAssistant();
+            openAssistant.Text = $"Ouvrir {AssistantSite.Current.Label} sans modèle";
+            openAssistant.Enabled = free.Enabled = !IsLocked();
+            connectClaude.Text = $"Se connecter à {AssistantSite.Current.Label}…";
             _next.Text = NextSessionText();
             _status.Text = StatusText();
             _autostart.Checked = Autostart.IsEnabled();
@@ -97,6 +129,9 @@ internal sealed class TrayController : IDisposable
             var focusText = FocusStatusText();
             _focusStatus.Visible = focusText.Length > 0;
             _focusStatus.Text = focusText;
+            var limitsText = LimitsStatusText();
+            _limitsStatus.Visible = limitsText.Length > 0;
+            _limitsStatus.Text = limitsText;
             var (bypassText, bypassEnabled) = BypassState();
             _bypass.Visible = _focusStatus.Visible;
             _bypass.Text = bypassText;
@@ -104,7 +139,7 @@ internal sealed class TrayController : IDisposable
         };
 
         _icon = new Forms.NotifyIcon { Icon = MakeIcon(), Text = "Nemo — révision espacée", Visible = true, ContextMenuStrip = menu };
-        _icon.DoubleClick += (_, _) => OnOpenPlanning?.Invoke();
+        _icon.DoubleClick += (_, _) => OnOpenHome?.Invoke();
         _icon.BalloonTipClicked += (_, _) =>
         {
             var handler = _onNextBalloonClicked;

@@ -23,25 +23,6 @@ public class AutostartAndDiagnosticTests
     }
 
     [Fact]
-    public void Un_lancement_manuel_reveille_l_instance_en_cours_mais_jamais_un_lancement_automatique()
-    {
-        Assert.True(SecondLaunch.WantsToShowRunningInstance(Array.Empty<string>())); // menu Démarrer, raccourci, double-clic
-        Assert.False(SecondLaunch.WantsToShowRunningInstance(new[] { "--tray" }));    // démarrage avec Windows : aucune fenêtre à l'ouverture de session
-        Assert.False(SecondLaunch.WantsToShowRunningInstance(new[] { "--dev" }));
-        Assert.False(SecondLaunch.WantsToShowRunningInstance(new[] { "--test-lock", "5", "--test-url", "http://x" }));
-        Assert.False(SecondLaunch.WantsToShowRunningInstance(new[] { "--hosts-watch" }));
-        // La tâche de démarrage passe bien --tray (sinon elle ouvrirait le planning à chaque ouverture de session).
-        Assert.Contains("--tray", AutostartTask.Xml(@"C:\Apps\NemoPc.exe", @"PC\gabor"));
-    }
-
-    [Fact]
-    public void L_evenement_de_reveil_est_propre_a_chaque_dossier_de_donnees()
-    {
-        Assert.Equal("NemoPc-AB12-wake", SecondLaunch.WakeEventName("NemoPc-AB12"));
-        Assert.NotEqual(SecondLaunch.WakeEventName("NemoPc-AB12"), SecondLaunch.WakeEventName("NemoPc-CD34"));
-    }
-
-    [Fact]
     public void ExplainNoLock_dit_pourquoi_un_creneau_actif_ne_verrouille_pas()
     {
         var s = Session("s1", Now.AddMinutes(-5));

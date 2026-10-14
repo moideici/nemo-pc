@@ -26,6 +26,30 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool attach);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int maxCount);
+
+    /// <summary>Titre de la fenêtre (vide si aucune ou si elle n'en a pas).</summary>
+    public static string WindowTitle(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return "";
+        var length = GetWindowTextLength(hWnd);
+        if (length <= 0) return "";
+        var text = new System.Text.StringBuilder(length + 1);
+        return GetWindowText(hWnd, text, text.Capacity) > 0 ? text.ToString() : "";
+    }
+
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
 

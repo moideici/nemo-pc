@@ -48,6 +48,33 @@ internal sealed class ProcessWatchdog
         }
     }
 
+    /// <summary>Ferme TOUS les processus portant l'un de ces noms (limite de temps écoulée sur une app, voir
+    /// FocusLimit) — avec ou sans fenêtre, contrairement à <see cref="Enforce"/> : l'app est interdite, pas
+    /// seulement « hors liste blanche ». Épargne toujours <see cref="SystemExempt"/> (une limite saisie par erreur
+    /// sur « explorer » ne doit jamais couper le bureau).</summary>
+    public void CloseByName(IReadOnlyList<string> processNames)
+    {
+        foreach (var name in processNames)
+        {
+            if (SystemExempt.Contains(name)) continue;
+            foreach (var process in Process.GetProcessesByName(name))
+            {
+                using (process)
+                {
+                    try
+                    {
+                        process.Kill();
+                        Log.Info($"Limite de temps : fermeture de {name} (temps du jour écoulé).");
+                    }
+                    catch (Exception ex)
+                    {
+                        LogOnce(name, ex);
+                    }
+                }
+            }
+        }
+    }
+
     private void LogOnce(string name, Exception ex)
     {
         var now = DateTimeOffset.Now;

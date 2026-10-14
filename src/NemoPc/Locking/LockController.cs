@@ -72,7 +72,11 @@ internal sealed class LockController
         string? waitingPageUrl = null,
         string? reserveExerciseUrl = null,
         Func<LockWindow, Task>? afterLoad = null,
-        string? subject = null)
+        string? subject = null,
+        string? exerciseServerUrl = null,
+        Action? onGenerated = null,
+        Action<LockWindow, string>? onExerciseLink = null,
+        Action? onHomeRequested = null)
     {
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
@@ -80,13 +84,16 @@ internal sealed class LockController
         ResultsShown = false;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
+        var main = new LockWindow(locked: true, "Session de révision") { ExerciseServerUrl = exerciseServerUrl };
+        main.HomeRequested += () => onHomeRequested?.Invoke();
+        if (onExerciseLink is not null) main.ExerciseOpenRequested += url => onExerciseLink(main, url);
         var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host
             : pendingBuild is not null && waitingPageUrl is not null ? new Uri(waitingPageUrl).Host
-            : AssistantSite.Current.Host;
-        var main = new LockWindow(locked: true, "Session de révision");
+            : main.Assistant.Host;
         var covers = new List<CoverWindow>();
         var done = new TaskCompletionSource<LockEnd>();
         var buildPhaseCts = new CancellationTokenSource();
+        CancellationTokenSource? activeBuild = null;
         var exerciseShown = false;
         var triedReserve = false;
 
@@ -110,7 +117,7 @@ internal sealed class LockController
         /// juste avant de basculer sur l'exercice) : c'est celle qu'on rouvrira à la fin.</summary>
         void RememberConversation()
         {
-            if (AssistantSite.Current.ConversationUrl(main.CurrentUrl) is { } conversation) ClaudeConversationUrl = conversation;
+            if (main.Assistant.ConversationUrl(main.CurrentUrl) is { } conversation) ClaudeConversationUrl = conversation;
         }
 
         /// <summary>Bascule sur la réserve hors ligne si la construction échoue totalement — jamais si un exercice
@@ -172,8 +179,8 @@ internal sealed class LockController
                 c.Close();
             }
             covers.Clear();
-            main.EnterResultsMode($"Session terminée — bravo ! Lis ton bilan, puis « Retour à {AssistantSite.Current.Label} » pour le débrief.");
-            var claudeUrl = ClaudeConversationUrl ?? AssistantSite.Current.NewChatUrl;
+            main.EnterResultsMode($"Session terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief.");
+            var claudeUrl = ClaudeConversationUrl ?? main.Assistant.NewChatUrl;
             var gone = false;
             void Back()
             {
@@ -237,45 +244,56 @@ internal sealed class LockController
         async Task EnterBuildPhaseAsync(BuildReason reason)
         {
             if (done.Task.IsCompleted) return;
-            onRestart = () => _ = EnterBuildPhaseAsync(reason); // "ça n'avance pas, relancer" pendant CETTE construction
-            main.SetAllowedHost(AssistantSite.Current.Host);
-            main.ShowNotice($"Ouverture de {AssistantSite.Current.Label} pour préparer ta session…", "Relancer", false);
-            var since = DateTimeOffset.Now;
-            await NavigateAndWaitLoadedAsync(AssistantSite.Current.NewChatUrl);
-            if (done.Task.IsCompleted) return;
-
-            var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject);
-            _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(AssistantSite.Current.Adapt(prompt)));
-
-            using var progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false));
-            string? url;
+            activeBuild?.Cancel();
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(buildPhaseCts.Token);
+            activeBuild = attempt;
             try
             {
-                url = await waitForBuiltExerciseAsync(since, progress.ReportStatus, buildPhaseCts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return; // fin de créneau pendant la construction : End() a déjà été déclenché par le tick
-            }
-            if (done.Task.IsCompleted) return;
-            if (url is null)
-            {
-                TryFallbackToReserve(); // rien n'a jamais pu être publié : le bouton "Relancer" reste sinon la seule option
-                return;
-            }
+                onRestart = () => _ = EnterBuildPhaseAsync(reason); // "ça n'avance pas, relancer" pendant CETTE construction
+                main.SetAllowedHost(main.Assistant.Host);
+                main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta session…", "Relancer", false);
+                var since = DateTimeOffset.Now;
+                await NavigateAndWaitLoadedAsync(main.Assistant.NewChatUrl);
+                if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
 
-            // Arrete le minuteur AVANT d'effacer le bandeau (pas apres, via le `using` en fin de methode) :
-            // sinon une derniere estampille toutes les 5 s pouvait retomber PENDANT le long
-            // NavigateAndWaitLoadedAsync ci-dessous (jusqu'a NavigationTimeout = 15 s) et reecrire "Claude
-            // prepare ta session… (m:ss)" PAR-DESSUS le bandeau tout juste vide — plus rien ne l'effacait
-            // ensuite, l'exercice restait fige derriere un bandeau perime alors qu'il etait deja pret et
-            // utilisable (constate en pratique : capture d'ecran montrant l'exercice charge sous le bandeau).
-            progress.Dispose();
-            main.ShowNotice("", null, false);
-            RememberConversation();
-            OnReady(url);
-            main.SetAllowedHost(new Uri(url).Host);
-            await NavigateAndWaitLoadedAsync(url);
+                var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject);
+                _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(main.Assistant.Adapt(prompt)));
+
+                using var progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false), main.Assistant);
+                string? url;
+                try
+                {
+                    url = await main.WaitForExerciseAsync(exerciseServerUrl, since, progress.ReportStatus, waitForBuiltExerciseAsync, attempt.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return; // fin de créneau pendant la construction : End() a déjà été déclenché par le tick
+                }
+                if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
+                if (url is null)
+                {
+                    TryFallbackToReserve(); // rien n'a jamais pu être publié : le bouton "Relancer" reste sinon la seule option
+                    return;
+                }
+
+                // Arrete le minuteur AVANT d'effacer le bandeau (pas apres, via le `using` en fin de methode) :
+                // sinon une derniere estampille toutes les 5 s pouvait retomber PENDANT le long
+                // NavigateAndWaitLoadedAsync ci-dessous (jusqu'a NavigationTimeout = 15 s) et reecrire "Claude
+                // prepare ta session… (m:ss)" PAR-DESSUS le bandeau tout juste vide — plus rien ne l'effacait
+                // ensuite, l'exercice restait fige derriere un bandeau perime alors qu'il etait deja pret et
+                // utilisable (constate en pratique : capture d'ecran montrant l'exercice charge sous le bandeau).
+                progress.Dispose();
+                main.ShowNotice("", null, false);
+                RememberConversation();
+                OnReady(url);
+                main.SetAllowedHost(new Uri(url).Host);
+                await NavigateAndWaitLoadedAsync(url);
+                if (!done.Task.IsCompleted && !attempt.IsCancellationRequested) onGenerated?.Invoke();
+            }
+            finally
+            {
+                if (ReferenceEquals(activeBuild, attempt)) activeBuild = null;
+            }
         }
 
         async Task AwaitPendingBuildAsync(Func<Task<string?>> pending)
@@ -324,6 +342,7 @@ internal sealed class LockController
             OnReady(url);
             main.SetAllowedHost(new Uri(url).Host);
             await NavigateAndWaitLoadedAsync(url);
+            if (!done.Task.IsCompleted) onGenerated?.Invoke();
         }
 
         // Les minuteurs partent AVANT tout le reste : quoi qu'il arrive ensuite (WebView2 qui traîne, page qui

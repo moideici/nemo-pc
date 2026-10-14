@@ -70,6 +70,10 @@ public sealed class ConfigStore
         File.WriteAllText(_path, JsonSerializer.Serialize(new ConfigFile { ServerUrl = config.ServerUrl, TokenProtected = protectedToken, Assistant = config.Assistant }));
     }
 
+    /// <summary>Ne change que l'assistant : conserve aussi les réglages enregistrés en attente d'un redémarrage.</summary>
+    public void SaveAssistant(string assistant, AppConfig fallback) =>
+        Save((Load() ?? fallback) with { Assistant = assistant });
+
     private sealed class ConfigFile
     {
         public string ServerUrl { get; set; } = "";

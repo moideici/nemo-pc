@@ -33,11 +33,11 @@ internal sealed class BackgroundBuilder
         try
         {
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée (même hors écran)
-            await window.InitializeAsync(AssistantSite.Current.Host);
-            window.Navigate(AssistantSite.Current.NewChatUrl);
+            await window.InitializeAsync(window.Assistant.Host);
+            window.Navigate(window.Assistant.NewChatUrl);
             var since = DateTimeOffset.Now;
             var prompt = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject);
-            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(AssistantSite.Current.Adapt(prompt)));
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(window.Assistant.Adapt(prompt)));
             return await waitForBuiltExerciseAsync(since, _ => { }, ct);
         }
         catch (OperationCanceledException)

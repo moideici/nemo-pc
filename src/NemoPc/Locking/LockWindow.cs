@@ -24,6 +24,9 @@ internal sealed class LockWindow : Window
     private readonly TextBlock _title = new();
     private readonly TextBlock _countdown = new();
     private readonly TextBlock _notice = new();
+    private readonly Border _waiting = new();
+    private readonly TextBlock _waitingText = Charte.Body14("");
+    private readonly Button _home = Charte.MakeButton("Accueil");
     private readonly Border _noticeHost = new();
     private Button _restart = new();
     private Button _finish = new();
@@ -41,10 +44,23 @@ internal sealed class LockWindow : Window
     private Forms.Screen? _screen;
     private string _allowedHost = "";
     private int _loadFailures;
+    private bool _closed;
+    private DispatcherTimer? _navigationRetry;
+    private event Action<string>? ExerciseLinkRequested;
 
-    public LockWindow(bool locked, string title, bool previewBar = false)
+    /// <summary>Serveur Nemo dont les liens de révision restent utilisables, même après le débrief.</summary>
+    public string? ExerciseServerUrl { get; set; }
+    /// <summary>Lien de révision cliqué en dehors d'une génération surveillée.</summary>
+    public event Action<string>? ExerciseOpenRequested;
+    public event Action? HomeRequested;
+
+    /// <summary>Le choix au moment de l'ouverture : une bascule du menu ne détourne pas une session déjà ouverte.</summary>
+    public AssistantSite Assistant { get; }
+
+    public LockWindow(bool locked, string title, bool previewBar = false, AssistantSite? assistant = null)
     {
         _locked = locked;
+        Assistant = assistant ?? AssistantSite.Current;
         Title = title;
         Charte.StyleWindow(this);
         _web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(Charte.Bg.R, Charte.Bg.G, Charte.Bg.B);
@@ -90,6 +106,11 @@ internal sealed class LockWindow : Window
         _title.Margin = new Thickness(0, 0, 14, 0);
         _title.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(_title, Dock.Left);
+        _home.Padding = new Thickness(12, 4, 12, 5);
+        _home.Margin = new Thickness(0, 0, 12, 0);
+        _home.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
+        _home.Click += (_, _) => HomeRequested?.Invoke();
+        DockPanel.SetDock(_home, Dock.Left);
 
         // Chrono en DM Mono dans une pastille carte (texte encre/craie sur carte : paire définie ensemble).
         _countdown.Foreground = Charte.InkBrush;
@@ -136,6 +157,7 @@ internal sealed class LockWindow : Window
         _noticeHost.Visibility = Visibility.Collapsed;
         _noticeHost.Child = _notice;
 
+        bar.Children.Add(_home);
         bar.Children.Add(_logo);
         bar.Children.Add(_title);
         bar.Children.Add(_stagePill);
@@ -159,11 +181,34 @@ internal sealed class LockWindow : Window
         Grid.SetRow(_web, 1);
         root.Children.Add(_barFrame);
         root.Children.Add(_web);
+        var waitingContent = new StackPanel { MaxWidth = 560, Margin = new Thickness(32), VerticalAlignment = VerticalAlignment.Center };
+        waitingContent.Children.Add(Charte.Logo(48));
+        var waitingTitle = Charte.Title("Ta session prend forme", 32);
+        waitingTitle.Margin = new Thickness(0, 24, 0, 12);
+        waitingContent.Children.Add(waitingTitle);
+        waitingContent.Children.Add(Charte.Body14($"{Assistant.Label} prépare les exercices à partir de ton modèle. La séance s'ouvrira dès qu'elle sera publiée.", muted: true));
+        waitingContent.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 6, Margin = new Thickness(0, 26, 0, 18), Foreground = Charte.ActionBrush });
+        _waitingText.TextWrapping = TextWrapping.Wrap;
+        waitingContent.Children.Add(_waitingText);
+        var reveal = Charte.MakeButton($"Voir {Assistant.Label} et préciser la demande", ButtonKind.Primary);
+        reveal.Margin = new Thickness(0, 24, 0, 0);
+        reveal.Click += (_, _) => HideGenerationWaiting();
+        waitingContent.Children.Add(reveal);
+        _waiting.Child = waitingContent;
+        _waiting.Background = Charte.BgBrush;
+        _waiting.Visibility = Visibility.Collapsed;
+        Grid.SetRow(_waiting, 1);
+        root.Children.Add(_waiting);
         Content = root;
 
         Closing += (_, e) =>
         {
             if (_locked && !AllowClose) e.Cancel = true; // Alt+F4 n'ouvre aucune porte
+        };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _navigationRetry?.Stop();
         };
     }
 
@@ -309,6 +354,8 @@ internal sealed class LockWindow : Window
     /// <summary>Recharge la page après une coupure : repart de zéro sur le compteur d'essais internes.</summary>
     public void Retry()
     {
+        if (_closed || _web.CoreWebView2 is null) return;
+        _navigationRetry?.Stop();
         _loadFailures = 0;
         _web.Reload();
     }
@@ -330,9 +377,19 @@ internal sealed class LockWindow : Window
         await core.AddScriptToExecuteOnDocumentCreatedAsync(WebShim.Script);
 
         core.WebMessageReceived += OnWebMessage;
-        core.NewWindowRequested += (_, e) => e.Handled = true; // aucune nouvelle fenêtre : ce serait une porte de sortie
+        core.NewWindowRequested += (_, e) =>
+        {
+            e.Handled = true; // jamais de nouvelle fenêtre libre, même pendant un verrou
+            TryOpenExerciseLink(e.Uri);
+        };
         core.NavigationStarting += (_, e) =>
         {
+            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) &&
+                !string.Equals(target.Host, _allowedHost, StringComparison.OrdinalIgnoreCase) && TryOpenExerciseLink(e.Uri))
+            {
+                e.Cancel = true; // la construction basculera dans CETTE fenêtre, avec le bon hôte autorisé
+                return;
+            }
             // La fenêtre n'affiche QU'UN SEUL hôte à la fois (nemo, ou claude.ai pendant la construction) : un lien
             // externe (ou une redirection) en ferait sinon un navigateur ordinaire. RestrictNavigation=false
             // uniquement pour la connexion Claude hors verrou (le login passe souvent par un domaine tiers).
@@ -349,13 +406,59 @@ internal sealed class LockWindow : Window
         core.ProcessFailed += (_, e) =>
         {
             Log.Warn($"Processus WebView2 en échec : {e.ProcessFailedKind}");
-            Dispatcher.BeginInvoke(() => _web.Reload());
+            Dispatcher.BeginInvoke(Retry);
         };
     }
 
     /// <summary>Change l'hôte autorisé (bascule entre la phase Claude et la phase exercice, par ex.) : à appeler
     /// AVANT <see cref="Navigate"/> vers ce nouvel hôte.</summary>
     public void SetAllowedHost(string host) => _allowedHost = host;
+
+    private bool TryOpenExerciseLink(string url)
+    {
+        if (_closed || !ExerciseLink.IsTrusted(url, ExerciseServerUrl)) return false;
+        // Pendant la génération, le lien choisit son résultat. Après, il ouvre une révision libre.
+        // Un verrou en cours ne peut jamais devenir une nouvelle fenêtre libre par ce chemin.
+        var open = ExerciseLinkRequested ?? (!_locked || AllowClose ? ExerciseOpenRequested : null);
+        if (open is null) return false;
+        Dispatcher.BeginInvoke(() => { if (!_closed) open(url); });
+        return true;
+    }
+
+    /// <summary>La publication détectée sur le serveur et le bouton de l'assistant aboutissent au même parcours.
+    /// Une fois un lien choisi, l'autre attente est annulée : elle ne doit pas remplacer la session après coup.</summary>
+    public async Task<string?> WaitForExerciseAsync(string? serverUrl, DateTimeOffset since, Action<string?> onStatus,
+        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> poll, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clicked = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Open(string url) => clicked.TrySetResult(url);
+        ExerciseServerUrl = serverUrl ?? ExerciseServerUrl;
+        ExerciseLinkRequested += Open;
+        using var cancellation = ct.Register(() => clicked.TrySetCanceled(ct));
+        Task<string?>? polling = null;
+        try
+        {
+            polling = poll(since, onStatus, pending.Token);
+            var completed = await Task.WhenAny((Task)polling, clicked.Task);
+            return completed == polling ? await polling : await clicked.Task;
+        }
+        finally
+        {
+            ExerciseLinkRequested -= Open;
+            pending.Cancel();
+            if (polling is not null)
+            {
+                try { await polling; }
+                catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+                catch (Exception ex) when (clicked.Task.IsCompletedSuccessfully)
+                {
+                    Log.Warn("Vérification interrompue après le bouton d'ouverture : " + ex.Message);
+                }
+            }
+        }
+    }
 
     public void PlaceOn(Forms.Screen screen)
     {
@@ -374,6 +477,7 @@ internal sealed class LockWindow : Window
 
     public void Navigate(string url)
     {
+        _navigationRetry?.Stop();
         _loadFailures = 0;
         _web.CoreWebView2.Navigate(url);
     }
@@ -390,6 +494,7 @@ internal sealed class LockWindow : Window
     /// page de résultats).</param>
     public void ShowNotice(string text, string? restartLabel, bool offerFinish, string? finishLabel = null)
     {
+        _waitingText.Text = text;
         _notice.Text = text;
         _noticeHost.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
         _restart.Content = restartLabel ?? "Nouvelle série";
@@ -406,6 +511,7 @@ internal sealed class LockWindow : Window
     public void EnterResultsMode(string text)
     {
         AllowClose = true;
+        _home.Visibility = Visibility.Visible;
         Topmost = false;
         ShowInTaskbar = true;
         WindowStyle = WindowStyle.SingleBorderWindow;
@@ -414,24 +520,58 @@ internal sealed class LockWindow : Window
         Title = "Nemo — résultats";
         _countdownPill.Visibility = Visibility.Collapsed;
         _barFrame.Visibility = Visibility.Visible;
-        ShowNotice(text, null, offerFinish: true, finishLabel: $"Retour à {AssistantSite.Current.Label}");
+        ShowNotice(text, null, offerFinish: true, finishLabel: $"Retour à {Assistant.Label}");
     }
 
     /// <summary>Fenêtre libre (« Réviser maintenant ») : le bandeau s'affiche aussi — logo vivant, matière, série, score,
     /// avis de construction et « Retour à Claude » à la fin — sans le compte à rebours d'un verrou.</summary>
     public void ShowBar()
     {
-        _countdownPill.Visibility = _locked ? Visibility.Visible : Visibility.Collapsed;
+        _countdownPill.Visibility = _locked && !AllowClose ? Visibility.Visible : Visibility.Collapsed;
         _barFrame.Visibility = Visibility.Visible;
     }
 
-    /// <summary>Bascule CETTE fenêtre sur la conversation Claude (débrief), sans bandeau : une fenêtre de plus serait du bruit.</summary>
+    /// <summary>Une nouvelle révision après le débrief repart avec son propre bandeau et son propre score.</summary>
+    public void PrepareExercise(string url)
+    {
+        HideGenerationWaiting();
+        _correct = _wrong = 0;
+        _scoreText.Text = _streakText.Text = _stageText.Text = "";
+        _stagePill.Visibility = _scorePill.Visibility = _streakPill.Visibility = Visibility.Collapsed;
+        _logo.SetStreak(0);
+        SetPageGameBar(false);
+        Title = "Nemo — révision";
+        _title.Text = "Nemo — révision";
+        ShowBar();
+        ShowNotice("", null, false);
+        RestrictNavigation = true;
+        SetAllowedHost(new Uri(url).Host);
+        Navigate(url);
+    }
+
+    public void ShowGenerationWaiting()
+    {
+        _waiting.Visibility = Visibility.Visible;
+        _web.Visibility = Visibility.Hidden; // le WebView natif ne doit pas recouvrir l'écran WPF d'attente
+    }
+    public void HideGenerationWaiting()
+    {
+        _waiting.Visibility = Visibility.Collapsed;
+        _web.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Bascule CETTE fenêtre sur la conversation de l'assistant, avec l'accès à l'accueil Nemo.</summary>
     public void GoToClaude(string url)
     {
         RestrictNavigation = false; // connexion/SSO éventuels, comme la fenêtre Claude d'après session
-        SetAllowedHost(AssistantSite.Current.Host);
-        _barFrame.Visibility = Visibility.Collapsed;
-        Title = $"Nemo — {AssistantSite.Current.Label}";
+        HideGenerationWaiting();
+        SetAllowedHost(Assistant.Host);
+        _title.Text = Assistant.Label;
+        SetPageGameBar(false);
+        _stagePill.Visibility = _streakPill.Visibility = _scorePill.Visibility = Visibility.Collapsed;
+        ShowBar();
+        ShowNotice("", null, false);
+        Title = $"Nemo — {Assistant.Label}";
         Navigate(url);
     }
 
@@ -514,8 +654,10 @@ internal sealed class LockWindow : Window
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        if (_closed || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
         if (e.IsSuccess)
         {
+            _navigationRetry?.Stop();
             _loadFailures = 0;
             PageLoaded?.Invoke();
             return;
@@ -529,11 +671,12 @@ internal sealed class LockWindow : Window
             LoadFailed?.Invoke();
             return;
         }
-        var retry = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _navigationRetry?.Stop();
+        var retry = _navigationRetry = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         retry.Tick += (_, _) =>
         {
             retry.Stop();
-            _web.Reload();
+            if (!_closed && _web.CoreWebView2 is not null) _web.Reload();
         };
         retry.Start();
     }

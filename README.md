@@ -44,14 +44,23 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   (`LockSetupCheck`, testé) : planning jamais lu (serveur injoignable ou jeton refusé → clic : Paramètres), Nemo ne
   démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
   en cache trop vieux, aucun créneau à venir (clic : page Planning). Une pause n'en est pas une : elle a une fin.
-- **Icône de la barre des tâches** : prochaine session, état de la connexion, « Réviser maintenant (sans verrou) »,
-  ouvrir le planning, **« Se connecter à Claude… »** (une fois, voir Installer), **« Ajouter Nemo à ChatGPT… »**,
+- **Fenêtre principale Nemo** : accueil, assistant, planning, concentration/limites et réglages. Lancement normal :
+  l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Double-cliquer l'icône système ou
+  relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives.
+- **Modèles de session** : session complète, revoir aujourd'hui ou approfondir, avec durée et matière facultative.
+  Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
+- **Assistant sans modèle** : ouvre Claude ou ChatGPT dans Nemo sans remplir ni envoyer de message. La détection
+  de publication reste active. Après « Retour à l'assistant », elle reprend pour permettre de demander un autre test.
+  Les liens d'anciens exercices et les boutons ChatGPT restent utilisables pendant toute la conversation.
+- **Icône de la barre des tâches** : ouvrir Nemo, ouvrir l'assistant sans modèle, prochaine session, état de la connexion, « Réviser maintenant (sans verrou) »,
+  ouvrir le planning, **« Assistant : Claude / ChatGPT »** (choix sauvegardé, appliqué sans redémarrage aux prochaines
+  sessions manuelles et programmées ; les fenêtres déjà ouvertes gardent leur assistant),
+  **« Se connecter à Claude… »** ou **« Se connecter à ChatGPT… »**, **« Ajouter Nemo à ChatGPT… »**,
   paramètres, démarrage avec Windows.
-- **Relancer l'app alors qu'elle tourne déjà** (menu Démarrer, raccourci) : Nemo n'a pas de fenêtre principale, il vit dans la
-  barre des tâches (l'icône peut être cachée dans la flèche « ^ »). Un lancement **manuel** (sans argument) réveille l'instance en
-  cours, qui ouvre ton **planning** (comme un double-clic sur l'icône) et affiche « Nemo tourne déjà ». Avant, la seconde
-  instance se fermait sans rien montrer. Le démarrage avec Windows (`--tray`), les modes de test et les modes internes ne réveillent
-  jamais rien : pas de fenêtre à l'ouverture de session (`SecondLaunch`, `test/…AutostartAndDiagnosticTests`).
+- La génération ouvre automatiquement la séance publiée et affiche une notification quand elle est prête. Les boutons
+  « Commencer ma séance Nemo » de ChatGPT ouvrent la séance dans la fenêtre de révision, même s'ils demandent une
+  nouvelle fenêtre. Une génération manuelle longue reste surveillée après dix minutes, jusqu'à sa publication,
+  la fermeture de la fenêtre ou « Relancer » ; ce dernier abandonne l'ancienne attente.
 - **« Ajouter Nemo à ChatGPT… »** : ouvre chatgpt.com/plugins (connexion d'abord si besoin, la fenêtre y revient seule)
   et remplit tout seul le formulaire « Ajouter un serveur MCP personnalisé » avec l'adresse du MCP de CE profil
   (`<serveur>/mcp?key=<jeton>`, authentification « Aucune ») — possible même sur un compte ChatGPT gratuit. Le script
@@ -181,6 +190,14 @@ Options de test (ne servent qu'au développement) :
 | `--dev` | Esc ×3 déverrouille |
 | `--test-lock N --test-url URL` | verrouille N secondes sur une page, sans serveur ni planning |
 | `--self-complete MS` | après MS ms, la page poste elle-même un résultat « terminé » (teste le déverrouillage de bout en bout) |
+| `--test-limits type:minutes:valeur,…` | vérifie en vrai les **limites de temps** (ex. `app:1:notepad.exe,site:1:claude.ai`) : fenêtre au premier plan, app ouverte, notification à 5 min restantes, fermeture d'une app — sans serveur ni fichier hosts (un site épuisé journalise seulement les domaines qui seraient bloqués). À lancer avec `NEMO_PC_DATA` vers un dossier jetable |
+
+**Limites de temps** (configurées sur `/planning`, onglet *Concentration PC*) : un temps maximum par jour sur un site ou
+une app. `FocusRunner` compte l'usage toutes les 5 s (`LimitProbe` : app = fenêtre visible non réduite, site = nom du
+site dans le titre de la fenêtre au premier plan ; `LimitTracker` : décompte pur, reprend après un redémarrage, repart de
+zéro chaque jour), notifie à 5 min restantes puis réutilise les blocages existants — fichier hosts + extension Zen pour un
+site (mêmes domaines que le mode exclusion, fusionnés), fermeture du processus (toutes les 2 s) pour une app. Rien n'est
+compté ni bloqué pendant un verrou de révision ou un bypass.
 
 `NEMO_PC_DATA` redirige le dossier de données ; `NEMO_PC_URL` / `NEMO_PC_TOKEN` fournissent la configuration sans
 passer par la fenêtre de paramètres.

@@ -6,7 +6,6 @@ using NemoPc.Core.Api;
 using NemoPc.Core.Assistants;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
-using NemoPc.Core.Startup;
 using NemoPc.Core.Storage;
 using NemoPc.Focus;
 using NemoPc.Locking;
@@ -29,27 +28,34 @@ namespace NemoPc;
 ///                            avec --theme dark|light et --shot fichier.png (capture puis quitte) — voir UiPreview
 ///   --cache-reserve URL      pré-visite URL (service worker de nemo-https) et l'enregistre comme réserve
 ///                            hors ligne — rejouable seul, sans reconstruire une session via --test-prewarm
+///   --test-limits SPEC       vérifie en vrai le suivi des limites de temps (fenêtre au premier plan, app
+///                            ouverte, notification à 5 min, fermeture d'une app) SANS serveur ni fichier hosts :
+///                            SPEC = « type:minutes:valeur » séparés par des virgules, ex.
+///                            « app:1:notepad.exe,site:1:claude.ai » — voir RunTestLimitsAsync
 /// « --apply-hosts » (interne, voir HostsBlocker) est intercepté encore plus tôt, dans Program.cs, avant
 /// toute initialisation WPF — jamais vu ici.
 /// </summary>
-internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null)
+internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null, string? TestLimits = null)
 {
     public static Options Parse(string[] args)
     {
         string? Value(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         int? Int(string name) => int.TryParse(Value(name), out var n) ? n : null;
-        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"));
+        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"), Value("--test-limits"));
     }
 }
 
 public partial class App : System.Windows.Application
 {
     private Mutex? _singleInstance;
-    private bool _ownsSingleInstance;
-    private EventWaitHandle? _wake;
     private TrayController? _tray;
     private SessionRunner? _runner;
     private FocusRunner? _focus;
+    private HomeWindow? _home;
+    private bool _ownsMutex;
+    private string? _activationName;
+    private EventWaitHandle? _activation;
+    private RegisteredWaitHandle? _activationWait;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -61,6 +67,12 @@ public partial class App : System.Windows.Application
             args.Handled = true; // un plantage pendant un créneau ne doit pas laisser l'app dans un état incohérent
         };
 
+        // L'icône de la zone de notification et son menu sont en WinForms : une exception dans leurs callbacks ne passe
+        // PAS par DispatcherUnhandledException mais par la boîte « Microsoft .NET Framework — Continuer / Quitter »,
+        // sans trace dans le journal. On la journalise (avec la pile) et on continue, comme côté WPF.
+        System.Windows.Forms.Application.SetUnhandledExceptionMode(System.Windows.Forms.UnhandledExceptionMode.CatchException);
+        System.Windows.Forms.Application.ThreadException += (_, args) => Log.Error("Exception non gérée (WinForms / zone de notification)", args.Exception);
+
         var options = Options.Parse(e.Args);
         if (options.Theme is { } theme) Charte.IsDark = string.Equals(theme, "dark", StringComparison.OrdinalIgnoreCase);
         if (options.Preview is { } preview)
@@ -70,24 +82,26 @@ public partial class App : System.Windows.Application
             return;
         }
         var name = "NemoPc-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppPaths.DataDir)))[..16];
+        _activationName = name + "-OpenHome";
         _singleInstance = new Mutex(true, name, out var first);
-        _ownsSingleInstance = first;
+        _ownsMutex = first;
         if (!first)
         {
-            // Lancée à la main (menu Démarrer…) alors qu'elle tourne déjà : on réveille l'instance en cours, qui ouvre le planning.
-            var woke = SecondLaunch.WantsToShowRunningInstance(e.Args) && WakeRunningInstance(SecondLaunch.WakeEventName(name));
-            Log.Info(woke ? "Déjà lancée : l'instance en cours a été réveillée, cette instance se ferme." : "Déjà lancée : cette instance se ferme.");
+            if (!options.Tray && EventWaitHandle.TryOpenExisting(_activationName, out var signal))
+            {
+                using (signal) signal.Set();
+            }
+            Log.Info("Déjà lancée : cette instance se ferme.");
             Shutdown();
             return;
         }
-        // L'événement existe avant tout le reste : un second lancement pendant le démarrage trouve déjà de quoi réveiller (le signal attend).
-        _wake = new EventWaitHandle(false, EventResetMode.AutoReset, SecondLaunch.WakeEventName(name));
 
         try
         {
             if (options.TestLockSeconds is { } seconds) await RunTestLockAsync(options, seconds);
             else if (options.TestPrewarm) await RunTestPrewarmAsync();
             else if (options.CacheReserveUrl is { } reserveUrl) await RunCacheReserveAsync(reserveUrl);
+            else if (options.TestLimits is { } limitsSpec) await RunTestLimitsAsync(limitsSpec);
             else RunNormal(options);
         }
         catch (Exception ex)
@@ -115,17 +129,51 @@ public partial class App : System.Windows.Application
         }
 
         AssistantSite.Current = AssistantSite.From(config.Assistant ?? (firstRun ? null : store.Load()?.Assistant));
+        config = config with { Assistant = AssistantSite.Current.Id };
         Log.Info("Assistant : " + AssistantSite.Current.Label);
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
         _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
+        _tray.OnOpenHome = () =>
+        {
+            _home ??= new HomeWindow(_tray, _runner);
+            _home.Open();
+            Log.Info("Accueil Nemo ouvert.");
+        };
+        _activation = new EventWaitHandle(false, EventResetMode.AutoReset, _activationName);
+        _activationWait = ThreadPool.RegisterWaitForSingleObject(_activation,
+            (_, _) => Dispatcher.BeginInvoke(() => _tray?.OnOpenHome?.Invoke()), null, Timeout.Infinite, executeOnlyOnce: false);
+        _tray.OnAssistantChanged = assistant =>
+        {
+            if (assistant == AssistantSite.Current) return;
+            try
+            {
+                store.SaveAssistant(assistant.Id, config);
+                config = config with { Assistant = assistant.Id };
+                AssistantSite.Current = assistant;
+                Log.Info("Assistant changé : " + assistant.Label);
+                _tray.Notify("Nemo", $"{assistant.Label} sera utilisé pour les prochaines sessions, manuelles et programmées.");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Changement d'assistant impossible", ex);
+                _tray.Notify("Nemo", "Impossible d'enregistrer le choix d'assistant : " + ex.Message);
+            }
+        };
         _tray.OnSettings = () =>
         {
-            var dialog = new SettingsWindow(config);
+            var dialog = new SettingsWindow(store.Load() ?? config);
             if (dialog.ShowDialog() == true && dialog.Result is { } updated)
             {
                 store.Save(updated);
-                _tray.Notify("Nemo", "Paramètres enregistrés : relance l'application pour les appliquer.");
+                var assistant = AssistantSite.From(updated.Assistant);
+                var connectionChanged = updated.ServerUrl != config.ServerUrl || updated.Token != config.Token;
+                config = config with { Assistant = assistant.Id };
+                AssistantSite.Current = assistant;
+                Log.Info("Assistant : " + assistant.Label);
+                _tray.Notify("Nemo", connectionChanged
+                    ? $"Assistant : {assistant.Label}. Relance l'application pour appliquer le changement de serveur ou de jeton."
+                    : $"Assistant : {assistant.Label}. Choix appliqué aux prochaines sessions, sans redémarrage.");
             }
         };
         _tray.OnQuit = () =>
@@ -134,13 +182,14 @@ public partial class App : System.Windows.Application
             _runner.Stop();
             _focus.Stop();
             _tray.Dispose();
+            _home?.Exit();
             Shutdown();
         };
 
         _tray.OnAutostartChanged = enabled => _runner.SetAutostartOptOut(!enabled);
-        StartWakeListener();
         _runner.Start();
         _focus.Start();
+        if (!options.Tray) _tray.OnOpenHome();
         // Démarrage avec Windows : si ce n'est pas (ou plus) en place et que l'élève ne l'a pas refusé, on réessaie à CHAQUE
         // lancement — un premier essai raté (droits) ne doit pas laisser le PC non surveillé après chaque redémarrage.
         if (!firstRun && !options.Dev && !_runner.AutostartOptOut)
@@ -170,44 +219,6 @@ public partial class App : System.Windows.Application
             }
             _tray.Notify("Nemo est lancé", "Il tourne dans la barre des tâches (clic droit sur l'icône).");
         }
-    }
-
-    /// <summary>Signale à l'instance en cours qu'on a relancé l'app à la main. Faux si elle n'écoute pas (encore) : on se ferme sans bruit.</summary>
-    private static bool WakeRunningInstance(string eventName)
-    {
-        try
-        {
-            using var handle = EventWaitHandle.OpenExisting(eventName);
-            return handle.Set();
-        }
-        catch (Exception ex) when (ex is WaitHandleCannotBeOpenedException or UnauthorizedAccessException or IOException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>Un second lancement manuel arrive : comme un double-clic sur l'icône, on ouvre le planning (et on dit que Nemo tourne déjà).</summary>
-    private void StartWakeListener()
-    {
-        var wake = _wake;
-        if (wake is null) return;
-        var thread = new Thread(() =>
-        {
-            while (true)
-            {
-                try { wake.WaitOne(); } catch (ObjectDisposedException) { return; }
-                try
-                {
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        _tray?.Notify("Nemo tourne déjà", "Il vit dans la barre des tâches (icône près de l'horloge). J'ouvre ton planning.");
-                        _tray?.OnOpenPlanning?.Invoke();
-                    }));
-                }
-                catch (Exception ex) { Log.Error("Réveil par un second lancement impossible", ex); }
-            }
-        }) { IsBackground = true, Name = "NemoWake" };
-        thread.Start();
     }
 
     /// <summary>Vérifie le verrou sans serveur ni planning : une fausse session de N secondes sur une page donnée.</summary>
@@ -333,6 +344,56 @@ public partial class App : System.Windows.Application
         Shutdown(0);
     }
 
+    /// <summary>
+    /// Outil de dev (voir --test-limits ci-dessus) : fait tourner pour de vrai ce que FocusRunner fait pour les
+    /// limites de temps — sonde Windows (<see cref="LimitProbe"/>), décompte (<see cref="LimitTracker"/>),
+    /// notifications du tray, fermeture d'une app (<see cref="ProcessWatchdog.CloseByName"/>) — mais SANS serveur
+    /// ni fichier hosts (donc sans élévation : pour un site épuisé, journalise seulement les domaines qui
+    /// seraient bloqués). Jamais d'état écrit. S'arrête dès que tout est épuisé (ou après 10 min).
+    /// </summary>
+    private async Task RunTestLimitsAsync(string spec)
+    {
+        var limits = spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select((part, i) =>
+        {
+            var fields = part.Split(':', 3); // kind:minutes:valeur — la valeur peut contenir « : » (chemin Windows)
+            if (fields.Length != 3 || !int.TryParse(fields[1], out var minutes)) throw new ArgumentException($"Limite « {part} » : attendu type:minutes:valeur.");
+            return new Core.Focus.FocusLimit { Id = $"t{i}", Kind = fields[0], Minutes = minutes, Value = fields[2], Label = fields[2] };
+        }).ToList();
+
+        using var tray = new TrayController();
+        var tracker = new Core.Focus.LimitTracker(null, DateTimeOffset.Now);
+        var watchdog = new ProcessWatchdog();
+        var deadline = DateTimeOffset.Now.AddMinutes(10);
+        Log.Info($"TEST LIMITES : {limits.Count} limite(s) — " + string.Join(", ", limits.Select(l => $"{l.Kind} {l.Value} {l.Minutes} min")));
+
+        var ticksAfterAllExhausted = 0;
+        while (DateTimeOffset.Now < deadline && ticksAfterAllExhausted < 3)
+        {
+            var now = DateTimeOffset.Now;
+            var active = Focus.LimitProbe.ActiveIds(limits);
+            var events = tracker.Update(limits, active, now, paused: false);
+            foreach (var l in limits)
+                Log.Info($"TEST LIMITES : {l.Kind} {l.Value} — {(active.Contains(l.Id) ? "EN USAGE" : "inactif")}, reste {tracker.RemainingSeconds(l):0} s");
+            foreach (var e in events)
+            {
+                Log.Info($"TEST LIMITES : événement {e.Kind} sur {e.Limit.Value} (reste {e.RemainingMinutes} min)");
+                tray.Notify(e.Kind == Core.Focus.LimitEventKind.Warning ? "Limite de temps" : "Limite de temps atteinte",
+                    e.Kind == Core.Focus.LimitEventKind.Warning ? $"Il te reste {e.RemainingMinutes} min sur {e.Limit.DisplayName} aujourd'hui." : $"{e.Limit.DisplayName} est bloqué jusqu'à demain.");
+            }
+
+            var exhausted = tracker.ExhaustedIds(limits);
+            var apps = limits.Where(l => l.IsApp && exhausted.Contains(l.Id)).Select(l => Core.Focus.LimitTargets.ProcessName(l.Value)).ToList();
+            if (apps.Count > 0) watchdog.CloseByName(apps);
+            var domains = limits.Where(l => l.IsSite && exhausted.Contains(l.Id)).SelectMany(l => Core.Focus.LimitTargets.Domains(l.Value)).ToList();
+            if (domains.Count > 0) Log.Info("TEST LIMITES : hosts bloquerait " + string.Join(", ", domains));
+
+            ticksAfterAllExhausted = exhausted.Count == limits.Count ? ticksAfterAllExhausted + 1 : 0;
+            await Task.Delay(TimeSpan.FromSeconds(5));
+        }
+        Log.Info("TEST LIMITES : terminé.");
+        Shutdown(0);
+    }
+
     /// <summary>Test de bout en bout du déverrouillage : la page poste elle-même un résultat, via sa vraie fonction nemoPostResult.</summary>
     private static async Task SelfCompleteAsync(LockWindow window, int delayMs)
     {
@@ -351,10 +412,10 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _activationWait?.Unregister(null);
+        _activation?.Dispose();
         _tray?.Dispose();
-        // Seule l'instance qui POSSÈDE le mutex le rend : une seconde instance (« Déjà lancée ») levait une exception ici.
-        _wake?.Dispose();
-        if (_ownsSingleInstance) _singleInstance?.ReleaseMutex();
+        if (_ownsMutex) _singleInstance?.ReleaseMutex();
         _singleInstance?.Dispose();
         base.OnExit(e);
     }

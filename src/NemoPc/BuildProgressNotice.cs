@@ -13,12 +13,14 @@ internal sealed class BuildProgressNotice : IDisposable
 {
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
     private readonly Action<string> _show;
+    private readonly AssistantSite _assistant;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(5) };
     private string? _error;
 
-    public BuildProgressNotice(Action<string> show)
+    public BuildProgressNotice(Action<string> show, AssistantSite? assistant = null)
     {
         _show = show;
+        _assistant = assistant ?? AssistantSite.Current;
         _timer.Tick += (_, _) => Render();
         _timer.Start();
         Render();
@@ -32,7 +34,9 @@ internal sealed class BuildProgressNotice : IDisposable
         var elapsed = DateTimeOffset.Now - _startedAt;
         _show(_error is not null
             ? $"Le serveur ne répond pas ({elapsed:m\\:ss}) : {_error}"
-            : $"{AssistantSite.Current.Label} prépare ta session… ({elapsed:m\\:ss})");
+            : elapsed >= TimeSpan.FromMinutes(10)
+                ? $"{_assistant.Label} met du temps — Nemo attend toujours ta session ({(int)elapsed.TotalMinutes}:{elapsed.Seconds:00})."
+                : $"{_assistant.Label} prépare ta session… ({elapsed:m\\:ss})");
     }
 
     public void Dispose() => _timer.Stop();
