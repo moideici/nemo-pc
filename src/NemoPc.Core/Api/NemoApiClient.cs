@@ -76,6 +76,25 @@ public sealed class NemoApiClient
         }
     }
 
+    /// <summary>« Mon espace » : les chiffres de l'accueil en une réponse (GET /api/me/overview). Un serveur plus ancien répond 404 : l'appelant garde l'accueil sans chiffres.</summary>
+    public async Task<Overview> GetOverviewAsync(CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/me/overview");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
+        try
+        {
+            using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) throw new NemoApiException((int)response.StatusCode, ExtractError(body, response));
+            return Overview.Parse(body);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            if (ct.IsCancellationRequested) throw;
+            throw new NemoApiException(0, "Serveur injoignable : " + ex.Message);
+        }
+    }
+
     private sealed record NoticeClaimResponse(bool Claimed);
 
     /// <summary>Prépare la série de révision d'une liste (les notions dues, 20 au plus) et renvoie son adresse.</summary>

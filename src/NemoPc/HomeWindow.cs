@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using NemoPc.Core.Api;
 using NemoPc.Core.Assistants;
 using NemoPc.Core.Models;
 
@@ -21,6 +22,11 @@ internal sealed class HomeWindow : Window
     private readonly List<(Button Button, Func<bool> Enabled)> _liveButtons = [];
     private readonly List<(string Name, Button Button)> _navigation = [];
     private string _section = "Accueil";
+    private readonly HomeState _home = new();
+    private Overview? _overview;
+    private string _overviewSignature = "";
+    private HomeDashboard? _dashboard;
+    private int _ticks;
 
     /// <summary>Une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre) : l'écran n'est plus gris.</summary>
     private static readonly Dictionary<string, System.Windows.Media.Color> SectionColors = new()
@@ -97,6 +103,7 @@ internal sealed class HomeWindow : Window
     {
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        _ = RefreshOverviewAsync();
         Refresh(); Activate(); NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(this).Handle);
     }
     public void Exit() { _exit = true; Close(); }
@@ -104,7 +111,7 @@ internal sealed class HomeWindow : Window
     private void Navigate(string section)
     {
         _section = section;
-        _page.Children.Clear(); _launchButtons.Clear(); _liveText.Clear(); _liveButtons.Clear();
+        _page.Children.Clear(); _launchButtons.Clear(); _liveText.Clear(); _liveButtons.Clear(); _dashboard = null;
         foreach (var (name, button) in _navigation)
         {
             button.FontWeight = name == section ? FontWeights.Bold : FontWeights.Normal;
@@ -161,38 +168,17 @@ internal sealed class HomeWindow : Window
     }
     private void Home()
     {
-        Heading("Qu’est-ce qu’on révise ?", "Choisis un modèle pour démarrer vite, ou construis ta séance avec ton assistant.");
-        if (UpdateState.Status == NemoPc.Core.Api.UpdateStatus.Update)
-            _page.Children.Add(Card("Nouvelle version disponible", "Une version plus récente de Nemo PC existe. Lance scripts\\install.ps1 : tes réglages restent.", null, Charte.Jaune));
-        else if (UpdateState.Status == NemoPc.Core.Api.UpdateStatus.Required)
-            _page.Children.Add(Card("Mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Lance scripts\\install.ps1.", null, Charte.Rose));
-        var direct = Action("Ouvrir mon assistant", () => _tray.OnOpenAssistant?.Invoke(), launch: true, primary: true);
-        _page.Children.Add(Card("À toi de choisir", "Ouvre Claude ou ChatGPT dans Nemo, sans demande préremplie. Précise la matière, le niveau et le format ; la séance s’ouvre dès sa publication.", direct, Charte.Corail));
-        _page.Children.Add(Charte.Title("Tes modèles de session", 23));
-        var fields = new Grid { Margin = new Thickness(0, 14, 0, 20) };
-        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
-        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var duration = new ComboBox { ItemsSource = new[] { 5, 15, 30, 45, 60, 90 }, SelectedItem = 30, FontFamily = Charte.Body, FontSize = 16, Margin = new Thickness(0, 6, 20, 0) };
-        var subject = new TextBox { Margin = new Thickness(0, 6, 0, 0) }; Charte.StyleField(subject);
-        var durationField = new StackPanel(); durationField.Children.Add(Charte.Caption("Durée (minutes)")); durationField.Children.Add(duration);
-        var subjectField = new StackPanel(); subjectField.Children.Add(Charte.Caption("Matière ou thème (facultatif)")); subjectField.Children.Add(subject);
-        fields.Children.Add(durationField); Grid.SetColumn(subjectField, 1); fields.Children.Add(subjectField); _page.Children.Add(fields);
-        var models = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
-        foreach (var (title, description, reason, tint) in new[]
-        {
-            ("Session complète", "Échauffement, cours récents, devoirs et mise en pratique.", BuildReason.FreeNormal, Charte.Jaune),
-            ("Revoir aujourd’hui", "Révision des notions à revoir aujourd’hui et de tes points fragiles.", BuildReason.ReviewToday, Charte.Vert),
-            ("Approfondir", "Aller plus loin avec des questions et une mise en pratique ciblées.", BuildReason.DeepDive, Charte.Ciel)
-        })
-        {
-            var button = Action("Démarrer", () => _ = _runner.StartFreeSessionAsync(reason, (int)duration.SelectedItem, string.IsNullOrWhiteSpace(subject.Text) ? null : subject.Text.Trim()), launch: true);
-            var card = (FrameworkElement)Card(title, description, button, tint);
-            card.Margin = new Thickness(0, 0, 10, 18);
-            models.Children.Add(card);
-        }
-        _page.Children.Add(models);
-        _page.Children.Add(Action("Reprendre le dernier exercice", () => _tray.OnLastExercise?.Invoke(), launch: true));
-        _page.Children.Add(Live(_tray.NextSessionText));
+        string? Subject() => string.IsNullOrWhiteSpace(_home.Subject) ? null : _home.Subject.Trim();
+        var dashboard = new HomeDashboard(_overview, new HomeActions(
+            StartSession: (minutes, subject) => _ = _runner.StartFreeSessionAsync(BuildReason.FreeNormal, minutes, subject),
+            ReviewToday: () => _ = _runner.StartFreeSessionAsync(BuildReason.ReviewToday, _home.Minutes, Subject()),
+            DeepDive: () => _ = _runner.StartFreeSessionAsync(BuildReason.DeepDive, _home.Minutes, Subject()),
+            OpenAssistant: () => _tray.OnOpenAssistant?.Invoke(),
+            LastExercise: () => _tray.OnLastExercise?.Invoke(),
+            OpenSite: route => _tray.OnOpenSite?.Invoke(route)), _home, _tray.NextSessionText, () => _runner.IsLocked);
+        _page.Children.Add(dashboard.Build());
+        _launchButtons.AddRange(dashboard.LaunchButtons);
+        _dashboard = dashboard;
     }
     private void Session()
     {
@@ -257,6 +243,26 @@ internal sealed class HomeWindow : Window
         _page.Children.Add(longPrompts);
         _page.Children.Add(Action("Quitter Nemo", () => _tray.OnQuit?.Invoke(), launch: true));
     }
+    /// <summary>Relit les chiffres de l'accueil ; l'accueil ne se redessine que si quelque chose a changé (sinon la saisie en cours serait perdue).</summary>
+    private async Task RefreshOverviewAsync()
+    {
+        try
+        {
+            var overview = await _runner.GetOverviewAsync();
+            if (overview.Signature == _overviewSignature && _overview is not null) return;
+            _overview = overview;
+            _overviewSignature = overview.Signature;
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Chiffres de l'accueil non lus : " + ex.Message);
+            if (_overview is not null) return; // on garde les derniers chiffres connus
+            if (_overviewSignature == "x") return;
+            _overviewSignature = "x"; // un seul redessin « sans chiffres »
+        }
+        if (_section == "Accueil") Navigate("Accueil");
+    }
+
     private void Refresh()
     {
         var claudeOn = AssistantSite.Current == AssistantSite.Claude;
@@ -269,6 +275,8 @@ internal sealed class HomeWindow : Window
         foreach (var button in _launchButtons) button.IsEnabled = !_runner.IsLocked;
         foreach (var (button, enabled) in _liveButtons) button.IsEnabled = enabled();
         foreach (var (text, read) in _liveText) text.Text = read();
+        _dashboard?.Tick();
+        if (++_ticks % 30 == 0) _ = RefreshOverviewAsync(); // une minute : les chiffres de l'accueil
         if (_section == "Planning" && _planSignature != string.Join('|', _runner.UpcomingSessions.Select(s => $"{s.Id}:{s.EndsAt}"))) Navigate("Planning");
     }
 }

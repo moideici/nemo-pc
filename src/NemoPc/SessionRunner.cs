@@ -124,6 +124,9 @@ internal sealed class SessionRunner
     }
 
     public bool IsLocked => _lock.IsLocked;
+
+    /// <summary>Les chiffres de l'accueil (GET /api/me/overview) ; lève NemoApiException si le serveur ne répond pas ou ne connaît pas encore cette route.</summary>
+    public Task<Overview> GetOverviewAsync() => _api.GetOverviewAsync();
     public string DeviceId => _state.DeviceId;
 
     /// <summary>Voir <see cref="StateStore.AutostartOptOut"/> (un seul propriétaire du fichier d'état : ce runner).</summary>

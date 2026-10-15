@@ -59,6 +59,13 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Relier sans copier le jeton** : Paramètres → « code de liaison » (affiché sur le site, valable 5 min, à usage unique) remplit l'adresse et le jeton.
 - **Mise à jour** : au lancement, l'app compare sa version (`version.txt`) à `GET /api/version` ; une notification et une carte de l'accueil préviennent
   (« nouvelle version » ou « mise à jour nécessaire »). La version s'affiche en bas de la fenêtre principale.
+- **Accueil « Mon espace » (15/10/2026)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/40 min,
+  matière facultative, « Lancer ma session », « Revoir aujourd'hui », « Approfondir »), les **chiffres de la semaine** (note sur 20, série, exercices,
+  questions), l'**activité sur 14 jours**, une **carte par matière** (anneau du dernier score, tendance, bouton « Réviser » qui prépare la session sur
+  elle) et, à droite, **aujourd'hui** (prochaine séance avec compte à rebours, prochain contrôle, bilan, notions à revoir, raccourcis). Les chiffres
+  viennent de `GET /api/me/overview` (les mêmes que le site et le téléphone), relus chaque minute ; sans eux (serveur ancien ou injoignable) la session
+  reste disponible. Code : `HomeDashboard.cs`, `RingMark.cs`, `Api/Overview.cs` ; aperçu sans serveur : `NemoPc.exe --preview home --shot accueil.png`
+  (`NEMO_PREVIEW_SCROLL=1000` pour voir le bas).
 - **Section « Ma session »** (ex-« Assistant », même nom et même couleur que sur le téléphone et le site) : assistant, préparer un contrôle, examen blanc,
   bilan de la semaine (pages du site dans la fenêtre intégrée). Les commandes portent `appareil:pc` (le serveur adapte la forme à un grand écran).
 - **Modèles de session** : session complète, revoir aujourd'hui ou approfondir, avec durée et matière facultative.

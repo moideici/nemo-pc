@@ -9,7 +9,7 @@ namespace NemoPc;
 
 /// <summary>
 /// Mode « aperçu » (développement) : affiche une fenêtre à la charte, SANS verrou ni effet de bord, et peut en écrire une
-/// capture PNG puis quitter. --preview settings|resume|confirm|cover|lockbar|tray  [--theme dark|light]  [--shot fichier.png]
+/// capture PNG puis quitter. --preview settings|resume|confirm|cover|lockbar|home|tray  [--theme dark|light]  [--shot fichier.png]
 /// </summary>
 internal static class UiPreview
 {
@@ -26,6 +26,7 @@ internal static class UiPreview
             "resume" => new ResumeChoiceWindow("Ta session de révision (17:25)"),
             "cover" => new CoverWindow(Forms.Screen.PrimaryScreen!),
             "lockbar" => BuildLockBar(),
+            "home" => BuildHome(),
             _ => BuildConfirm()
         };
         if (window is CoverWindow)
@@ -60,6 +61,33 @@ internal static class UiPreview
         using (var fs = File.Create(shotPath)) enc.Save(fs);
         Log.Info("Capture d'aperçu écrite : " + shotPath);
         Application.Current.Shutdown();
+    }
+
+    /// <summary>L'accueil « Mon espace » avec des chiffres d'exemple (aucun serveur, aucun effet de bord).</summary>
+    private static Window BuildHome()
+    {
+        var today = DateTime.Today;
+        var activity = Enumerable.Range(0, 14).Select(i => new NemoPc.Core.Api.ActivityDay(today.AddDays(i - 13).ToString("yyyy-MM-dd"), new[] { 0, 1, 0, 0, 2, 1, 1, 0, 3, 1, 1, 2, 1, 2 }[i])).ToList();
+        var demo = new NemoPc.Core.Api.Overview(
+            "Léa", new NemoPc.Core.Api.WeekSummary(8, 38, 0.74, 0.62, 15, 7, "Maths", "SVT", null), 8, activity,
+            [
+                new("Maths", 4, 0.8, "up", [0.4, 0.6, 0.8], 4, DateTimeOffset.Now.ToString("o")),
+                new("Français", 1, 0.5, "down", [0.7, 0.5], 2, DateTimeOffset.Now.AddDays(-1).ToString("o")),
+                new("SVT", 2, 0.2, "down", [0.4, 0.2], 3, DateTimeOffset.Now.AddDays(-2).ToString("o")),
+                new("Histoire-Géo", 3, 1.0, "new", [1.0], 1, DateTimeOffset.Now.AddDays(-5).ToString("o")),
+                new("Anglais", 0, null, "none", [], 0, null)
+            ],
+            5, new NemoPc.Core.Api.NextSession(DateTimeOffset.Now.AddMinutes(95), DateTimeOffset.Now.AddMinutes(120), "17:00", "17:25", 25, "Maths", false),
+            new NemoPc.Core.Api.NextExam("SVT", "2026-10-22", 7, "dans 7 jours", true), []);
+        var dashboard = new HomeDashboard(demo, new HomeActions((_, _) => { }, () => { }, () => { }, () => { }, () => { }, _ => { }), new HomeState(), () => "Prochaine session", () => false);
+        var w = new Window { Title = "Aperçu — accueil", Width = 1000, Height = 1500, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        Charte.StyleWindow(w);
+        w.Background = Charte.BgBrush;
+        var scroll = new ScrollViewer { Content = new Border { Padding = new Thickness(28, 24, 28, 24), Child = dashboard.Build() }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        // NEMO_PREVIEW_SCROLL=900 : montre le bas de l'accueil dans la capture.
+        if (double.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_SCROLL"), out var offset)) w.Loaded += (_, _) => scroll.ScrollToVerticalOffset(offset);
+        w.Content = scroll;
+        return w;
     }
 
     private static Window BuildConfirm()
