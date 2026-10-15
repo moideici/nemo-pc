@@ -229,6 +229,7 @@ internal sealed class HomeWindow : Window
     {
         Heading("Réglages", "L’assistant choisi en haut s’applique aux prochaines séances dans toute l’application.");
         _page.Children.Add(Card("Connexion au profil Nemo", "Configure ton serveur et ton jeton, puis vérifie la connexion.", Action("Ouvrir les paramètres", () => _tray.OnSettings?.Invoke(), primary: true), Charte.Ciel));
+        _page.Children.Add(ModelCard());
         _page.Children.Add(Action("Se connecter à l’assistant", () => _tray.OnConnectClaude?.Invoke(), launch: true));
         _page.Children.Add(Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
         var automatic = new CheckBox { Content = "Démarrer Nemo avec Windows", IsChecked = Autostart.IsEnabled(), Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 24, 0, 0) };
@@ -261,6 +262,43 @@ internal sealed class HomeWindow : Window
             _overviewSignature = "x"; // un seul redessin « sans chiffres »
         }
         if (_section == "Accueil") Navigate("Accueil");
+    }
+
+    /// <summary>Le modèle demandé à l'assistant (et l'effort chez Claude), et ce qui tourne en arrière-plan avec le plus petit modèle.</summary>
+    private UIElement ModelCard()
+    {
+        var box = new StackPanel();
+        var intro = Charte.Body14("Choisi dans le menu de l'assistant avant d'écrire ta demande. « Par défaut » ne change rien. Si la page de l'assistant change, le choix est simplement ignoré (voir le journal).", muted: true);
+        intro.Margin = new Thickness(0, 0, 0, 10);
+        box.Children.Add(intro);
+        var now = ModelSettings.Current;
+        box.Children.Add(Choice("Claude — modèle", ["default", "haiku", "sonnet", "opus"], ["Par défaut", "Haiku (le plus petit)", "Sonnet", "Opus"], now.ClaudeModel, v => ModelSettings.Update(p => p with { ClaudeModel = v })));
+        box.Children.Add(Choice("Claude — effort", ["default", "low", "medium", "high"], ["Par défaut", "Faible", "Moyen", "Élevé"], now.ClaudeEffort, v => ModelSettings.Update(p => p with { ClaudeEffort = v })));
+        box.Children.Add(Choice("ChatGPT — modèle", ["default", "smallest", "thinking"], ["Par défaut", "Le plus petit (mini)", "Réflexion"], now.ChatGptModel, v => ModelSettings.Update(p => p with { ChatGptModel = v })));
+        var smallest = new CheckBox { Content = "En arrière-plan (pré-construction, détection des contrôles), toujours le plus petit modèle", IsChecked = now.BackgroundSmallest, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 14, 0, 0) };
+        smallest.Click += (_, _) => ModelSettings.Update(p => p with { BackgroundSmallest = smallest.IsChecked == true });
+        box.Children.Add(smallest);
+        var scan = new CheckBox { Content = "Détecter mes contrôles dans les énoncés de mes devoirs (une fois par jour, en arrière-plan)", IsChecked = now.ScanExams, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 10, 0, 0) };
+        scan.Click += (_, _) => ModelSettings.Update(p => p with { ScanExams = scan.IsChecked == true });
+        box.Children.Add(scan);
+        var card = Charte.Card3(box, padding: 20, fill: null);
+        card.Margin = new Thickness(0, 24, 0, 18);
+        var wrap = new StackPanel();
+        wrap.Children.Add(Charte.Title("Modèle de l'assistant", 21));
+        wrap.Children.Add(card);
+        return wrap;
+    }
+
+    private static UIElement Choice(string label, string[] values, string[] labels, string current, System.Action<string> onChange)
+    {
+        var combo = new ComboBox { FontFamily = Charte.Body, FontSize = 15, MinWidth = 240, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
+        for (var i = 0; i < values.Length; i++) combo.Items.Add(new ComboBoxItem { Content = labels[i], Tag = values[i] });
+        combo.SelectedIndex = Math.Max(0, Array.IndexOf(values, current));
+        combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is ComboBoxItem { Tag: string v }) onChange(v); };
+        var row = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        row.Children.Add(Charte.Caption(label));
+        row.Children.Add(combo);
+        return row;
     }
 
     private void Refresh()

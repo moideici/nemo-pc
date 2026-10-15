@@ -115,6 +115,8 @@ internal sealed class SessionRunner
         _tray.OnLastExercise = () => _ = OpenLastExerciseAsync();
         // Prompts : commandes courtes /nemo-prompt-… par defaut, ancien texte complet en repli (menu du tray).
         ClaudeBuildPrompt.LongPrompts = _state.LongPrompts;
+        ModelSettings.Load(_state.ModelPrefs);
+        ModelSettings.Persist = prefs => _state.SetModelPrefs(prefs);
         _tray.LongPromptsState = () => ClaudeBuildPrompt.LongPrompts;
         _tray.OnLongPrompts = value =>
         {
@@ -124,6 +126,40 @@ internal sealed class SessionRunner
     }
 
     public bool IsLocked => _lock.IsLocked;
+
+    private bool _scanningExams;
+    private static readonly TimeSpan ExamScanEvery = TimeSpan.FromHours(22);
+    private static readonly TimeSpan ExamScanRetry = TimeSpan.FromHours(3);
+
+    /// <summary>
+    /// La détection des contrôles (voir <see cref="ExamScanner"/>), une fois par jour au plus et seulement quand rien d'autre ne se passe : pas pendant un
+    /// verrou, une construction, une session libre ou les heures calmes. Un essai raté (assistant non connecté…) n'est retenté qu'après quelques heures.
+    /// </summary>
+    private async Task MaybeScanExamsAsync()
+    {
+        if (!ModelSettings.Current.ScanExams || _scanningExams || _lock.IsLocked || _starting || _freeWindows > 0 || _choosing > 0 || PrefsState.QuietNow()) return;
+        var now = DateTimeOffset.Now;
+        if (_state.LastExamScan is { } done && now - done < ExamScanEvery) return;
+        if (_state.LastExamScanAttempt is { } tried && now - tried < ExamScanRetry) return;
+        _scanningExams = true;
+        _state.SaveExamScanAttempt(now);
+        try
+        {
+            Log.Info("Détection des contrôles : lancement en arrière-plan.");
+            var outcome = await new ExamScanner().ScanAsync(_api, CancellationToken.None);
+            if (!outcome.Done) return;
+            _state.SaveExamScanDone(DateTimeOffset.Now);
+            Log.Info($"Détection des contrôles : terminée, {outcome.Found} déclaré(s).");
+            if (outcome.Found > 0)
+                _tray.NotifyActionable("Nemo : contrôles détectés",
+                    outcome.Found == 1 ? "1 contrôle annoncé dans tes devoirs a été ajouté. Clique pour voir ton plan." : $"{outcome.Found} contrôles annoncés dans tes devoirs ont été ajoutés. Clique pour voir ton plan.",
+                    () => OpenSitePage("controles"));
+        }
+        finally
+        {
+            _scanningExams = false;
+        }
+    }
 
     /// <summary>Les chiffres de l'accueil (GET /api/me/overview) ; lève NemoApiException si le serveur ne répond pas ou ne connaît pas encore cette route.</summary>
     public Task<Overview> GetOverviewAsync() => _api.GetOverviewAsync();
@@ -136,7 +172,7 @@ internal sealed class SessionRunner
     public void Start()
     {
         _schedulerTimer.Tick += (_, _) => _ = TickAsync();
-        _refreshTimer.Tick += (_, _) => _ = RefreshPlanAsync();
+        _refreshTimer.Tick += (_, _) => { _ = RefreshPlanAsync(); _ = MaybeScanExamsAsync(); };
         _schedulerTimer.Start();
         _refreshTimer.Start();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -1079,7 +1115,9 @@ internal sealed class SessionRunner
             var since = DateTimeOffset.Now;
             window.Navigate(assistant.NewChatUrl);
             var prompt = ClaudeBuildPrompt.BuildPromptText(BuildReason.Scheduled, session.Minutes, session.EndsAt);
-            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt)));
+            var pick = ModelSettings.PickFor(assistant, background: false);
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt), pick));
+            ModelSettings.ReportLater(window, pick, "personnalisation");
 
             var url = await window.WaitForExerciseAsync(_config.ServerUrl, since, _ => { }, WaitForBuiltExerciseAsync, cts.Token);
             if (cts.IsCancellationRequested || url is null) return;
@@ -1287,7 +1325,12 @@ internal sealed class SessionRunner
 
             var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject);
             if (r is BuildReason.ReviewToday or BuildReason.DeepDive) prompt += $"\n\nDurée visée pour cette séance : environ {minutes} minutes.";
-            if (fillComposer) _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt)));
+            if (fillComposer)
+            {
+                var pick = ModelSettings.PickFor(assistant, background: false);
+                _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt), pick));
+                ModelSettings.ReportLater(window, pick, "session");
+            }
 
             using var progress = fillComposer ? new BuildProgressNotice(text => window.ShowNotice(text, "Relancer", false), assistant) : null;
             string? url;

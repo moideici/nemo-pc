@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using NemoPc.Core.Assistants;
 using NemoPc.Core.Models;
 
 namespace NemoPc;
@@ -159,6 +160,20 @@ internal static class ClaudeBuildPrompt
         return $"{command}\n\n{CommandFallback(call)}{TrailingBlank}";
     }
 
+    /// <summary>
+    /// La tâche courte « détecte mes contrôles » (voir nemo-https/src/examScan.js) : l'assistant lit mes devoirs, déclare les contrôles à date sûre
+    /// (declare_exam) puis finit par finish_exam_scan. Aucune session, aucun exercice : rien à publier. Lancée en arrière-plan avec le plus petit modèle.
+    /// </summary>
+    internal static string BuildScanPromptText()
+    {
+        var call = ToolCall("prepare_exam_scan", ("device", Device));
+        var command = Command("nemo-prompt-scan-exams", ("appareil", Device));
+        return LongPrompts
+            ? "Repère les contrôles annoncés dans mes devoirs et déclare-les sur ma page Contrôles. Tâche courte : aucune session, aucun exercice à publier.\n\n" +
+              $"Commence par appeler {call} sur le MCP nemo : il te rend mes devoirs à venir (énoncés), les contrôles déjà déclarés et les règles. Pour chaque contrôle annoncé avec une date SÛRE, appelle declare_exam ; puis finish_exam_scan et une phrase."
+            : $"{command}\n\n(Si la commande ci-dessus n'existe pas dans le MCP nemo : appelle {call} sur le MCP nemo et suis sa réponse. Pour chaque contrôle à date sûre : declare_exam ; puis finish_exam_scan. Aucun exercice à publier.)";
+    }
+
     /// <param name="subject">Matière demandée (« Commencer sur le PC » sur /planning) ; null = au choix de Claude.</param>
     public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null) =>
         LongPrompts ? BuildLongPromptText(reason, minutes, endsAt, subject) : BuildCommandPromptText(reason, minutes, endsAt, subject);
@@ -223,17 +238,22 @@ internal static class ClaudeBuildPrompt
     /// observe réellement comme une vraie saisie clavier — ça place le curseur à la fin du texte inséré (voir la
     /// ligne « Précisions » en fin de chaque prompt ci-dessus) ET ça active le bouton d'envoi (désactivé tant que
     /// le champ est vide) sans qu'on ait besoin de le forcer.
+    /// Avec <paramref name="pick"/> : choisit d'abord le modèle (et l'effort) dans le menu de l'assistant (voir <see cref="ModelPicker"/>), puis écrit.
     /// Best-effort partout : si un élément n'apparaît jamais (page changée, pas connecté...), échoue
     /// silencieusement — l'utilisateur reprend la main lui-même, ce n'est jamais bloquant.
     /// </summary>
-    public static string FillComposerScript(string text)
+    public static string FillComposerScript(string text, ModelPick? pick = null)
     {
+        var picker = pick is { IsNone: false } ? ModelPicker.Script(pick) : "";
         var json = JsonSerializer.Serialize(text, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         return $$"""
         (function () {
             var text = {{json}};
+            {{picker}}
             var tries = 0;
-            var timer = setInterval(function () {
+            function start() { timer = setInterval(tick, 250); }
+            var timer = null;
+            function tick() {
                 tries++;
                 var el = composer();
                 if (el) {
@@ -245,7 +265,7 @@ internal static class ClaudeBuildPrompt
                 } else if (tries > 40) {
                     clearInterval(timer);
                 }
-            }, 250);
+            }
 
             // ChatGPT (#prompt-textarea) d'abord, puis l'editeur de Claude (voir AssistantSite).
             function composer() {
@@ -268,6 +288,9 @@ internal static class ClaudeBuildPrompt
                     box.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
                 });
             }
+
+            // Le modele d'abord (menu de l'assistant), le message ensuite ; sans choix a faire, on ecrit tout de suite.
+            if (typeof nemoPickModel === 'function') nemoPickModel().then(start, start); else start();
         })();
         """;
     }

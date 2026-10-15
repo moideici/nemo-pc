@@ -83,3 +83,24 @@ public sealed record Overview(
     private static double? Dbl(JsonElement o, string key) => o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
     private static DateTimeOffset? Date(JsonElement o, string key) => Str(o, key) is { } t && DateTimeOffset.TryParse(t, out var d) ? d : null;
 }
+
+/// <summary>La dernière détection de contrôles faite par l'assistant (GET /api/exams/scan) : quand elle s'est terminée et combien il en a déclaré. At = null : jamais.</summary>
+public sealed record ExamScanStatus(DateTimeOffset? At, int Found)
+{
+    public static ExamScanStatus Parse(string? json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+            var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) return new(null, 0);
+            var at = r.TryGetProperty("at", out var a) && a.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(a.GetString(), out var parsed) ? parsed : (DateTimeOffset?)null;
+            var found = r.TryGetProperty("found", out var f) && f.ValueKind == JsonValueKind.Number && f.TryGetInt32(out var n) ? Math.Max(0, n) : 0;
+            return new(at, found);
+        }
+        catch (JsonException)
+        {
+            return new(null, 0);
+        }
+    }
+}

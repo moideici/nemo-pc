@@ -257,7 +257,9 @@ internal sealed class LockController
                 if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
 
                 var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject);
-                _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(main.Assistant.Adapt(prompt)));
+                var pick = ModelSettings.PickFor(main.Assistant, background: false);
+                _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(main.Assistant.Adapt(prompt), pick));
+                ModelSettings.ReportLater(main, pick, "session verrouillée");
 
                 using var progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false), main.Assistant);
                 string? url;

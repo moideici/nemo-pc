@@ -95,6 +95,25 @@ public sealed class NemoApiClient
         }
     }
 
+    /// <summary>La dernière détection de contrôles par l'assistant (GET /api/exams/scan) : l'app la lance en arrière-plan une fois par jour et attend ce témoin.</summary>
+    public async Task<ExamScanStatus> GetExamScanAsync(CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/exams/scan");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
+        try
+        {
+            using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) throw new NemoApiException((int)response.StatusCode, ExtractError(body, response));
+            return ExamScanStatus.Parse(body);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            if (ct.IsCancellationRequested) throw;
+            throw new NemoApiException(0, "Serveur injoignable : " + ex.Message);
+        }
+    }
+
     private sealed record NoticeClaimResponse(bool Claimed);
 
     /// <summary>Prépare la série de révision d'une liste (les notions dues, 20 au plus) et renvoie son adresse.</summary>

@@ -59,6 +59,15 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Relier sans copier le jeton** : Paramètres → « code de liaison » (affiché sur le site, valable 5 min, à usage unique) remplit l'adresse et le jeton.
 - **Mise à jour** : au lancement, l'app compare sa version (`version.txt`) à `GET /api/version` ; une notification et une carte de l'accueil préviennent
   (« nouvelle version » ou « mise à jour nécessaire »). La version s'affiche en bas de la fenêtre principale.
+- **Modèle de l'assistant (16/10/2026)** : Réglages → « Modèle de l'assistant » : Claude (Haiku, Sonnet, Opus **et l'effort**, faible / moyen / élevé),
+  ChatGPT (le plus petit, ou réflexion). Le choix est fait dans le menu de la page de l'assistant, avant d'écrire la demande (`NemoPc.Core/Assistants/ModelChoice.cs` :
+  motifs en français et en anglais, script `ModelPicker` ; **au mieux** : si la page a changé, il s'arrête sans rien casser et le résultat — `ok:model`, `no-button`,
+  `no-model`… — est écrit dans le journal, ligne « Modèle (… ) »). **En arrière-plan** (pré-construction d'une session, détection des contrôles) l'app prend par
+  défaut **le plus petit modèle** (case à décocher). « Par défaut » ne change rien.
+- **Détection des contrôles (16/10/2026)** : une fois par jour au plus (toutes les 22 h, retentée après 3 h si ratée), quand rien d'autre ne se passe (ni verrou,
+  ni construction, ni heures calmes), l'app ouvre l'assistant **hors écran** avec le plus petit modèle et lui fait lire les énoncés de tes devoirs
+  (`/nemo-prompt-scan-exams`) : il déclare lui-même les contrôles à **date sûre** sur la page Contrôles (outils `declare_exam` / `finish_exam_scan` du serveur) et l'app
+  te le dit par une notification. Case « Détecter mes contrôles… » dans Réglages. Code : `ExamScanner.cs`, `SessionRunner.MaybeScanExamsAsync`.
 - **Accueil « Mon espace » (15/10/2026)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/40 min,
   matière facultative, « Lancer ma session », « Revoir aujourd'hui », « Approfondir »), les **chiffres de la semaine** (note sur 20, série, exercices,
   questions), l'**activité sur 14 jours**, une **carte par matière** (anneau du dernier score, tendance, bouton « Réviser » qui prépare la session sur

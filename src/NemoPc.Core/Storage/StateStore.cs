@@ -86,6 +86,16 @@ public sealed class StateStore
     public bool LongPrompts { get { lock (_gate) return _state.LongPrompts; } }
     public void SetLongPrompts(bool value) => Mutate(s => s.LongPrompts = value, DateTimeOffset.Now);
 
+    /// <summary>Le modèle demandé à l'assistant (et l'effort chez Claude) : réglages de l'élève, voir <see cref="Assistants.ModelPrefs"/>.</summary>
+    public Assistants.ModelPrefs ModelPrefs { get { lock (_gate) return (_state.ModelPrefs ?? Assistants.ModelPrefs.Default).Normalized(); } }
+    public void SetModelPrefs(Assistants.ModelPrefs value) => Mutate(s => s.ModelPrefs = value.Normalized(), DateTimeOffset.Now);
+
+    /// <summary>La détection des contrôles par l'assistant (en arrière-plan, une fois par jour) : dernière fois réussie, et dernier essai (réussi ou non).</summary>
+    public DateTimeOffset? LastExamScan { get { lock (_gate) return _state.LastExamScan; } }
+    public DateTimeOffset? LastExamScanAttempt { get { lock (_gate) return _state.LastExamScanAttempt; } }
+    public void SaveExamScanAttempt(DateTimeOffset at) => Mutate(s => s.LastExamScanAttempt = at, at);
+    public void SaveExamScanDone(DateTimeOffset at) => Mutate(s => { s.LastExamScan = at; s.LastExamScanAttempt = at; }, at);
+
     /// <summary>L'élève a décoché « Démarrer avec Windows » dans le menu : l'app ne le réactive plus d'elle-même. Tant que ce
     /// n'est pas le cas, elle réessaie à chaque lancement (le premier essai avait échoué faute de droits : voir AutostartTask).</summary>
     public bool AutostartOptOut { get { lock (_gate) return _state.AutostartOptOut; } }
@@ -203,6 +213,9 @@ public sealed class StateStore
         public string? DeviceId { get; set; }
         public string? LastReviewNotified { get; set; }
         public bool LongPrompts { get; set; }
+        public Assistants.ModelPrefs? ModelPrefs { get; set; }
+        public DateTimeOffset? LastExamScan { get; set; }
+        public DateTimeOffset? LastExamScanAttempt { get; set; }
         public bool AutostartOptOut { get; set; }
     }
 }

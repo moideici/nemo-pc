@@ -200,4 +200,41 @@ public class ClaudeCommandPromptTests
             ClaudeBuildPrompt.LongPrompts = false;
         }
     }
+
+    [Fact]
+    public void La_detection_des_controles_est_une_commande_courte_sans_publication()
+    {
+        ClaudeBuildPrompt.LongPrompts = false;
+        var text = ClaudeBuildPrompt.BuildScanPromptText();
+        Assert.StartsWith("/nemo-prompt-scan-exams appareil:pc", text);
+        Assert.Contains("prepare_exam_scan({\"device\":\"pc\"})", text);
+        Assert.Contains("declare_exam", text);
+        Assert.Contains("finish_exam_scan", text);
+        Assert.Contains("Aucun exercice à publier", text);
+        Assert.DoesNotContain("publish_session", text);
+    }
+
+    [Fact]
+    public void ChatGPT_recoit_la_detection_sans_la_ligne_de_commande()
+    {
+        ClaudeBuildPrompt.LongPrompts = false;
+        var adapted = NemoPc.Core.Assistants.AssistantSite.ChatGpt.Adapt(ClaudeBuildPrompt.BuildScanPromptText());
+        Assert.DoesNotContain("/nemo-prompt-scan-exams", adapted);
+        Assert.Contains("prepare_exam_scan", adapted);
+        Assert.Contains("declare_exam", adapted);
+    }
+
+    [Fact]
+    public void Le_script_de_remplissage_choisit_le_modele_avant_d_ecrire_seulement_s_il_y_a_un_choix()
+    {
+        var plain = ClaudeBuildPrompt.FillComposerScript("bonjour");
+        Assert.DoesNotContain("function nemoPickModel", plain);
+        Assert.Contains("start();", plain);
+        var pick = new NemoPc.Core.Assistants.ModelPrefs().PickFor(NemoPc.Core.Assistants.AssistantSite.Claude, background: true);
+        var withModel = ClaudeBuildPrompt.FillComposerScript("bonjour", pick);
+        Assert.Contains("function nemoPickModel", withModel);
+        Assert.Contains("nemoPickModel().then(start, start)", withModel);
+        Assert.True(withModel.IndexOf("function nemoPickModel", StringComparison.Ordinal) < withModel.IndexOf("function start", StringComparison.Ordinal));
+        Assert.Contains("bonjour", withModel);
+    }
 }

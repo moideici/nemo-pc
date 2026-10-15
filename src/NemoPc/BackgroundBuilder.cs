@@ -37,7 +37,9 @@ internal sealed class BackgroundBuilder
             window.Navigate(window.Assistant.NewChatUrl);
             var since = DateTimeOffset.Now;
             var prompt = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject);
-            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(window.Assistant.Adapt(prompt)));
+            var pick = ModelSettings.PickFor(window.Assistant, background: true); // arrière-plan : le plus petit modèle
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(window.Assistant.Adapt(prompt), pick));
+            ModelSettings.ReportLater(window, pick, "construction en arrière-plan");
             return await waitForBuiltExerciseAsync(since, _ => { }, ct);
         }
         catch (OperationCanceledException)
