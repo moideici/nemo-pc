@@ -141,7 +141,7 @@ internal sealed class HomeDashboard
         box.Children.Add(by);
 
         var chips = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        foreach (var minutes in new[] { 15, 25, 40 })
+        foreach (var minutes in new[] { 15, 25, 40, 60, 90 })
         {
             var label = new TextBlock { Text = $"{minutes} min", FontFamily = Charte.Body, FontSize = 14, FontWeight = FontWeights.Bold, Foreground = Charte.FixedInkBrush, VerticalAlignment = VerticalAlignment.Center };
             var chip = new Border
