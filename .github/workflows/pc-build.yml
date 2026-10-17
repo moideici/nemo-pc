@@ -39,3 +39,4 @@ jobs:
           name: nemo-pc-win-x64
           path: dist/NemoPc
           if-no-files-found: error
+          retention-days: 3
