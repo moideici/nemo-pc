@@ -161,6 +161,9 @@ internal sealed class SessionRunner
         }
     }
 
+    /// <summary>Le cahier de texte des derniers jours (GET /api/me/taught) : pré-remplit « Ce qu'on a vu aujourd'hui ». Vide si EcoleDirecte n'est pas actif.</summary>
+    public Task<IReadOnlyList<TaughtItem>> GetTaughtAsync() => _api.GetTaughtAsync();
+
     /// <summary>Les chiffres de l'accueil (GET /api/me/overview) ; lève NemoApiException si le serveur ne répond pas ou ne connaît pas encore cette route.</summary>
     public Task<Overview> GetOverviewAsync() => _api.GetOverviewAsync();
     public string DeviceId => _state.DeviceId;
@@ -1200,7 +1203,7 @@ internal sealed class SessionRunner
     /// Si une session libre récente (&lt; 2 h) a été interrompue (fenêtre fermée par erreur, crash), propose de la
     /// reprendre plutôt que de repartir de zéro.
     /// </summary>
-    public async Task StartFreeSessionAsync(BuildReason reason, int minutes = 30, string? subject = null)
+    public async Task StartFreeSessionAsync(BuildReason reason, int minutes = 30, string? subject = null, string? seen = null)
     {
         if (_lock.IsLocked) { _tray.Notify("Nemo", "Termine la révision en cours avant d'ouvrir une autre séance."); return; }
         if (_state.LoadFreeResumable() is { } resumable && DateTimeOffset.Now - resumable.SavedAt < TimeSpan.FromHours(2))
@@ -1223,7 +1226,7 @@ internal sealed class SessionRunner
             }
             _state.ClearFreeResumable();
         }
-        await RunFreeWindowAsync(reason, resumeUrl: null, subject: subject, minutes: Math.Clamp(minutes, 5, 90));
+        await RunFreeWindowAsync(reason, resumeUrl: null, subject: subject, minutes: Math.Clamp(minutes, 5, 90), seen: seen);
     }
 
     public Task OpenAssistantAsync()
@@ -1242,7 +1245,7 @@ internal sealed class SessionRunner
     /// <param name="onFailed">Échec de l'ouverture (WebView2…) : l'appelant prévient le serveur.</param>
     private async Task RunFreeWindowAsync(BuildReason reason, string? resumeUrl, string? subject = null, int minutes = 30,
         Action? onShown = null, Action<Exception>? onFailed = null,
-        AssistantSite? assistantOverride = null, string? initialConversationUrl = null, bool openAssistantOnly = false)
+        AssistantSite? assistantOverride = null, string? initialConversationUrl = null, bool openAssistantOnly = false, string? seen = null)
     {
         var assistant = assistantOverride ?? AssistantSite.Current;
         Log.Info($"Session libre ({reason}) : assistant {assistant.Label}.");
@@ -1323,7 +1326,7 @@ internal sealed class SessionRunner
                 window.ShowNotice("Décris ta séance à l'assistant. Nemo ouvrira le test dès sa publication.", null, false);
             }
 
-            var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject);
+            var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject, seen);
             if (r is BuildReason.ReviewToday or BuildReason.DeepDive) prompt += $"\n\nDurée visée pour cette séance : environ {minutes} minutes.";
             if (fillComposer)
             {

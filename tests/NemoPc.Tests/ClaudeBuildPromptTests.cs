@@ -237,4 +237,49 @@ public class ClaudeCommandPromptTests
         Assert.True(withModel.IndexOf("function nemoPickModel", StringComparison.Ordinal) < withModel.IndexOf("function start", StringComparison.Ordinal));
         Assert.Contains("bonjour", withModel);
     }
+
+    [Fact]
+    public void Ce_que_l_eleve_a_vu_part_dans_la_commande_et_dans_l_appel_du_brief()
+    {
+        ClaudeBuildPrompt.LongPrompts = false;
+        var text = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 25, EndsAt, "Maths", "Maths : le discriminant ; SVT : les enzymes");
+        Assert.StartsWith("/nemo-prompt-full minutes:25 matiere:Maths vu:Maths : le discriminant ; SVT : les enzymes appareil:pc", text);
+        Assert.Contains("prepare_full_session({\"minutes\":25,\"subject\":\"Maths\",\"seen\":\"Maths : le discriminant ; SVT : les enzymes\",\"device\":\"pc\"})", text);
+        var today = ClaudeBuildPrompt.BuildPromptText(BuildReason.ReviewToday, 25, EndsAt, null, "Français : séance 11");
+        Assert.Contains("vu:Français : séance 11", today);
+        Assert.Contains("prepare_review_today({\"seen\":\"Français : séance 11\",\"device\":\"pc\"})", today);
+        var deep = ClaudeBuildPrompt.BuildPromptText(BuildReason.DeepDive, 25, EndsAt, null, "x");
+        Assert.Contains("\"seen\":\"x\"", deep);
+    }
+
+    [Fact]
+    public void Sans_texte_rien_ne_change_et_le_texte_est_borne_sur_une_ligne()
+    {
+        ClaudeBuildPrompt.LongPrompts = false;
+        var without = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 25, EndsAt, "Maths");
+        Assert.DoesNotContain("vu:", without);
+        Assert.DoesNotContain("seen", without);
+        Assert.Equal(without, ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 25, EndsAt, "Maths", "   "));
+        Assert.Null(ClaudeBuildPrompt.CleanSeen(null));
+        Assert.Equal("a ; b", ClaudeBuildPrompt.CleanSeen("a ;\r\n  b  "));
+        Assert.Equal(400, ClaudeBuildPrompt.CleanSeen(new string('a', 900))!.Length);
+    }
+
+    [Fact]
+    public void Les_longs_prompts_gardent_ce_que_l_eleve_a_vu_et_le_passent_au_brief()
+    {
+        ClaudeBuildPrompt.LongPrompts = true;
+        try
+        {
+            var text = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 25, EndsAt, null, "SVT : les enzymes");
+            Assert.Contains("Ce que j'ai vu aujourd'hui", text);
+            Assert.Contains("SVT : les enzymes", text);
+            Assert.Contains("\"seen\":\"SVT : les enzymes\"", text);
+            Assert.DoesNotContain("Ce que j'ai vu", ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 25, EndsAt));
+        }
+        finally
+        {
+            ClaudeBuildPrompt.LongPrompts = false;
+        }
+    }
 }

@@ -101,8 +101,20 @@ internal static class ClaudeBuildPrompt
               "aucune autre, même si la liste ci-dessous parle de plusieurs matières (s'il n'y a rien de nouveau aujourd'hui pour elle, " +
               "prends ses derniers cours et mes lacunes récentes).";
 
-    private static string PrepareFullSession(int minutes, string? subject) =>
-        Prepare(ToolCall("prepare_full_session", ("minutes", minutes), ("subject", subject)),
+    /// <summary>Ce que l'élève dit avoir vu aujourd'hui : une ligne, au plus 400 caractères ; null si vide. Guide le choix des passages du cours (paramètre `seen` du brief, argument `vu:` des commandes).</summary>
+    internal static string? CleanSeen(string? seen)
+    {
+        if (string.IsNullOrWhiteSpace(seen)) return null;
+        var one = string.Join(' ', seen.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Trim();
+        return one.Length == 0 ? null : one.Length > 400 ? one[..400] : one;
+    }
+
+    /// <summary>La précision « ce que j'ai vu » des anciens longs prompts (repli) : vide sans texte, donc le texte d'avant ne change pas d'un caractère.</summary>
+    private static string SeenLine(string? seen) =>
+        CleanSeen(seen) is { } s ? $"\n\nCe que j'ai vu aujourd'hui (il guide le choix des passages du cours ; passe-le en paramètre `seen` du brief) : {s}" : "";
+
+    private static string PrepareFullSession(int minutes, string? subject, string? seen = null) =>
+        Prepare(ToolCall("prepare_full_session", ("minutes", minutes), ("subject", subject), ("seen", CleanSeen(seen))),
             "il rassemble en UN seul appel l'agenda du jour, les devoirs, les notes, le texte des cours concernés, mes notions à revoir et mes erreurs récentes, " +
             "et te rend le squelette de la session (les parties ci-dessous, avec leurs sources déjà lues).",
             "suggest_focus, l'agenda, les devoirs et les cours du MCP nemo");
@@ -140,19 +152,21 @@ internal static class ClaudeBuildPrompt
     /// Le prompt COURT : la commande, une ligne de repli, puis la ligne « Précisions » où l'élève tape ses détails (le curseur
     /// se place à la fin du texte inséré, voir <see cref="FillComposerScript"/>).
     /// </summary>
-    internal static string BuildCommandPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject)
+    internal static string BuildCommandPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject, string? seen = null)
     {
         var name = Clean(subject);
+        var vu = CleanSeen(seen);
+        var seenArg = ("seen", (object?)vu);
         // `appareil:pc` / `device:"pc"` : le serveur ajoute sa consigne d'appareil (grand écran) aux règles du brief.
         var dev = ("appareil", (string?)Device);
         var deviceArg = ("device", (object?)Device);
         var (command, call) = reason switch
         {
             BuildReason.Scheduled or BuildReason.FreeNormal => (
-                Command("nemo-prompt-full", ("minutes", minutes.ToString()), ("matiere", name), dev) + (reason == BuildReason.Scheduled ? $"   (session programmée, jusqu'à {endsAt.ToLocalTime():HH:mm})" : ""),
-                ToolCall("prepare_full_session", ("minutes", minutes), ("subject", name), deviceArg)),
-            BuildReason.ReviewToday => (Command("nemo-prompt-today", ("matiere", name), dev), ToolCall("prepare_review_today", ("subject", name), deviceArg)),
-            BuildReason.DeepDive => (Command("nemo-prompt-deep", ("matieres", name), dev), ToolCall("prepare_deep_dive", ("subjects", name is null ? null : new[] { name }), deviceArg)),
+                Command("nemo-prompt-full", ("minutes", minutes.ToString()), ("matiere", name), ("vu", vu), dev) + (reason == BuildReason.Scheduled ? $"   (session programmée, jusqu'à {endsAt.ToLocalTime():HH:mm})" : ""),
+                ToolCall("prepare_full_session", ("minutes", minutes), ("subject", name), seenArg, deviceArg)),
+            BuildReason.ReviewToday => (Command("nemo-prompt-today", ("matiere", name), ("vu", vu), dev), ToolCall("prepare_review_today", ("subject", name), seenArg, deviceArg)),
+            BuildReason.DeepDive => (Command("nemo-prompt-deep", ("matieres", name), dev), ToolCall("prepare_deep_dive", ("subjects", name is null ? null : new[] { name }), seenArg, deviceArg)),
             BuildReason.EarlyStopRestart => (Command("nemo-prompt-easier", dev), ToolCall("prepare_restart", ("mode", "easier"), deviceArg)),
             BuildReason.CompletionRestart => (Command("nemo-prompt-further", dev), ToolCall("prepare_restart", ("mode", "deeper"), deviceArg)),
             _ => throw new ArgumentOutOfRangeException(nameof(reason))
@@ -175,21 +189,22 @@ internal static class ClaudeBuildPrompt
     }
 
     /// <param name="subject">Matière demandée (« Commencer sur le PC » sur /planning) ; null = au choix de Claude.</param>
-    public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null) =>
-        LongPrompts ? BuildLongPromptText(reason, minutes, endsAt, subject) : BuildCommandPromptText(reason, minutes, endsAt, subject);
+    /// <param name="seen">Ce que l'élève dit avoir vu aujourd'hui (facultatif) : transmis au brief pour choisir les bons passages du cours.</param>
+    public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null, string? seen = null) =>
+        LongPrompts ? BuildLongPromptText(reason, minutes, endsAt, subject, seen) : BuildCommandPromptText(reason, minutes, endsAt, subject, seen);
 
     /// <summary>L'ancien prompt complet (repli, voir <see cref="LongPrompts"/>).</summary>
-    internal static string BuildLongPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null)
+    internal static string BuildLongPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null, string? seen = null)
     {
-        var only = SubjectInstruction(subject);
+        var only = SubjectInstruction(subject) + SeenLine(seen);
         var name = Clean(subject);
         return reason switch
         {
             BuildReason.Scheduled =>
-                $"C'est l'heure de ma session de révision programmée (~{minutes} min, jusqu'à {endsAt.ToLocalTime():HH:mm}).{only}\n\n{PrepareFullSession(minutes, name)}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
+                $"C'est l'heure de ma session de révision programmée (~{minutes} min, jusqu'à {endsAt.ToLocalTime():HH:mm}).{only}\n\n{PrepareFullSession(minutes, name, seen)}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
 
             BuildReason.FreeNormal =>
-                $"Je veux faire une session de révision complète (~{minutes} min).{only}\n\n{PrepareFullSession(minutes, name)}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
+                $"Je veux faire une session de révision complète (~{minutes} min).{only}\n\n{PrepareFullSession(minutes, name, seen)}\n\n{FiveParts}\n\n{PublishSession}\n\n{QualityNotes}{TrailingBlank}",
 
             BuildReason.EarlyStopRestart =>
                 "J'ai arrêté la série en cours avant la fin. Prépare-moi quelque chose de plus facile/accessible pour la suite." + only + "\n\n" +
@@ -203,14 +218,14 @@ internal static class ClaudeBuildPrompt
             BuildReason.ReviewToday =>
                 "Je veux juste revoir ce qu'on a fait aujourd'hui. Une révision synthétique par matière vue aujourd'hui, " +
                 "focus sur les notions du jour, rien de plus." + only + "\n\n" +
-                Prepare(ToolCall("prepare_review_today", ("subject", name)),
+                Prepare(ToolCall("prepare_review_today", ("subject", name), ("seen", CleanSeen(seen))),
                     "il te rend en un seul appel une partie par matière vue aujourd'hui (cours annulés ignorés), avec le texte des cours déjà lu.",
                     "l'agenda, list_recent_course_changes et les cours du MCP nemo") +
                 "\n\n" + PublishSimple + "\n\n" + QualityNotes + TrailingBlank,
 
             BuildReason.DeepDive =>
                 "Je veux approfondir." + only + "\n\n" +
-                Prepare(ToolCall("prepare_deep_dive", ("subjects", name is null ? null : new[] { name })),
+                Prepare(ToolCall("prepare_deep_dive", ("subjects", name is null ? null : new[] { name }), ("seen", CleanSeen(seen))),
                     "il choisit, d'après mes notes, mes erreurs et mes notions à revoir, les matières qui en ont le plus besoin (passe `subjects` et `topic` si je précise quelque chose à la fin), " +
                     "et te rend en un seul appel les parties de chacune, dans l'ordre ci-dessous, avec les cours déjà lus.",
                     "suggest_focus, get_grades, list_homework et les cours du MCP nemo") + "\n\n" +

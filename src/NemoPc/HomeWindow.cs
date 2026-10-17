@@ -24,6 +24,8 @@ internal sealed class HomeWindow : Window
     private string _section = "Accueil";
     private readonly HomeState _home = new();
     private Overview? _overview;
+    private IReadOnlyList<TaughtItem> _taught = [];
+    private string _taughtSignature = "";
     private string _overviewSignature = "";
     private HomeDashboard? _dashboard;
     private int _ticks;
@@ -104,6 +106,7 @@ internal sealed class HomeWindow : Window
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         _ = RefreshOverviewAsync();
+        _ = RefreshTaughtAsync();
         Refresh(); Activate(); NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(this).Handle);
     }
     public void Exit() { _exit = true; Close(); }
@@ -169,13 +172,14 @@ internal sealed class HomeWindow : Window
     private void Home()
     {
         string? Subject() => string.IsNullOrWhiteSpace(_home.Subject) ? null : _home.Subject.Trim();
+        string? Seen() => string.IsNullOrWhiteSpace(_home.Seen) ? null : _home.Seen.Trim();
         var dashboard = new HomeDashboard(_overview, new HomeActions(
-            StartSession: (minutes, subject) => _ = _runner.StartFreeSessionAsync(BuildReason.FreeNormal, minutes, subject),
-            ReviewToday: () => _ = _runner.StartFreeSessionAsync(BuildReason.ReviewToday, _home.Minutes, Subject()),
-            DeepDive: () => _ = _runner.StartFreeSessionAsync(BuildReason.DeepDive, _home.Minutes, Subject()),
+            StartSession: (minutes, subject, seen) => _ = _runner.StartFreeSessionAsync(BuildReason.FreeNormal, minutes, subject, seen),
+            ReviewToday: () => _ = _runner.StartFreeSessionAsync(BuildReason.ReviewToday, _home.Minutes, Subject(), Seen()),
+            DeepDive: () => _ = _runner.StartFreeSessionAsync(BuildReason.DeepDive, _home.Minutes, Subject(), Seen()),
             OpenAssistant: () => _tray.OnOpenAssistant?.Invoke(),
             LastExercise: () => _tray.OnLastExercise?.Invoke(),
-            OpenSite: route => _tray.OnOpenSite?.Invoke(route)), _home, _tray.NextSessionText, () => _runner.IsLocked);
+            OpenSite: route => _tray.OnOpenSite?.Invoke(route)), _home, _tray.NextSessionText, () => _runner.IsLocked, _taught);
         _page.Children.Add(dashboard.Build());
         _launchButtons.AddRange(dashboard.LaunchButtons);
         _dashboard = dashboard;
@@ -244,6 +248,25 @@ internal sealed class HomeWindow : Window
         _page.Children.Add(longPrompts);
         _page.Children.Add(Action("Quitter Nemo", () => _tray.OnQuit?.Invoke(), launch: true));
     }
+    /// <summary>Relit le cahier de texte (« ce qu'on a vu ») ; l'accueil ne se redessine que si le contenu a changé ET que l'élève n'a pas déjà corrigé le champ.</summary>
+    private async Task RefreshTaughtAsync()
+    {
+        try
+        {
+            var taught = await _runner.GetTaughtAsync();
+            var signature = string.Join('|', taught.Select(t => $"{t.Subject}:{t.Date}:{t.Text}"));
+            if (signature == _taughtSignature) return;
+            _taught = taught;
+            _taughtSignature = signature;
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Cahier de texte non lu : " + ex.Message);
+            return;
+        }
+        if (_section == "Accueil" && !_home.SeenEdited) Navigate("Accueil");
+    }
+
     /// <summary>Relit les chiffres de l'accueil ; l'accueil ne se redessine que si quelque chose a changé (sinon la saisie en cours serait perdue).</summary>
     private async Task RefreshOverviewAsync()
     {
@@ -315,6 +338,7 @@ internal sealed class HomeWindow : Window
         foreach (var (text, read) in _liveText) text.Text = read();
         _dashboard?.Tick();
         if (++_ticks % 30 == 0) _ = RefreshOverviewAsync(); // une minute : les chiffres de l'accueil
+        if (_ticks % 150 == 0) _ = RefreshTaughtAsync(); // cinq minutes : le cahier de texte
         if (_section == "Planning" && _planSignature != string.Join('|', _runner.UpcomingSessions.Select(s => $"{s.Id}:{s.EndsAt}"))) Navigate("Planning");
     }
 }

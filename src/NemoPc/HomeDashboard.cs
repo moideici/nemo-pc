@@ -13,10 +13,13 @@ internal sealed class HomeState
 {
     public int Minutes { get; set; } = 25;
     public string Subject { get; set; } = "";
+    /// <summary>« Ce qu'on a vu aujourd'hui » : pré-rempli par le cahier de texte, corrigeable ; <see cref="SeenEdited"/> = l'élève y a touché (on ne le réécrit plus).</summary>
+    public string Seen { get; set; } = "";
+    public bool SeenEdited { get; set; }
 }
 
 internal sealed record HomeActions(
-    Action<int, string?> StartSession, Action ReviewToday, Action DeepDive, Action OpenAssistant, Action LastExercise, Action<string> OpenSite);
+    Action<int, string?, string?> StartSession, Action ReviewToday, Action DeepDive, Action OpenAssistant, Action LastExercise, Action<string> OpenSite);
 
 /// <summary>
 /// L'accueil « Mon espace » de l'app PC : la session de l'assistant en grand, les chiffres de la semaine, l'activité sur 14 jours, une carte par
@@ -31,6 +34,8 @@ internal sealed class HomeDashboard
     private static readonly Color[] Accents = [Charte.Ciel, Charte.Rose, Charte.Vert, Charte.Jaune, Charte.Corail];
 
     private readonly Overview? _data;
+    private readonly IReadOnlyList<TaughtItem> _taught;
+    private readonly TextBox _seen = new();
     private readonly HomeActions _actions;
     private readonly HomeState _state;
     private readonly Func<string> _nextSessionText;
@@ -41,9 +46,10 @@ internal sealed class HomeDashboard
     private readonly Button _start;
     private TextBlock? _countdown;
 
-    public HomeDashboard(Overview? data, HomeActions actions, HomeState state, Func<string> nextSessionText, Func<bool> isLocked)
+    public HomeDashboard(Overview? data, HomeActions actions, HomeState state, Func<string> nextSessionText, Func<bool> isLocked, IReadOnlyList<TaughtItem>? taught = null)
     {
         _data = data;
+        _taught = taught ?? [];
         _actions = actions;
         _state = state;
         _nextSessionText = nextSessionText;
@@ -160,7 +166,23 @@ internal sealed class HomeDashboard
         subjectRow.Children.Add(_subject);
         box.Children.Add(subjectRow);
 
-        _start.Click += (_, _) => { if (!_isLocked()) _actions.StartSession(_state.Minutes, string.IsNullOrWhiteSpace(_subject.Text) ? null : _subject.Text.Trim()); };
+        // « Ce qu'on a vu aujourd'hui » : pré-rempli avec le cahier de texte de tes profs (GET /api/me/taught), corrigeable ; l'assistant en tire les bons passages du cours.
+        Charte.StyleField(_seen);
+        _seen.MaxLength = 400;
+        if (string.IsNullOrEmpty(_state.Seen) && !_state.SeenEdited && _taught.Count > 0) _state.Seen = TaughtItem.Prefill(_taught);
+        _seen.Text = _state.Seen;
+        _seen.TextChanged += (_, _) => { _state.Seen = _seen.Text; if (_seen.IsKeyboardFocusWithin) _state.SeenEdited = true; };
+        var seenRow = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        seenRow.Children.Add(Ink(Charte.Caption("Ce qu'on a vu aujourd'hui (facultatif)")));
+        _seen.Margin = new Thickness(0, 4, 0, 0);
+        seenRow.Children.Add(_seen);
+        var seenHint = Ink(Charte.Body14(_taught.Count > 0 && !_state.SeenEdited ? "Pré-rempli avec le cahier de texte de tes profs : corrige si besoin. L'assistant en tire les bons passages de ton cours, pas le début d'année." : "Ex. « Maths : le discriminant ; SVT : les enzymes ». L'assistant en tire les bons passages de ton cours, pas le début d'année."));
+        seenHint.FontSize = 12;
+        seenHint.Margin = new Thickness(0, 4, 0, 0);
+        seenRow.Children.Add(seenHint);
+        box.Children.Add(seenRow);
+
+        _start.Click += (_, _) => { if (!_isLocked()) _actions.StartSession(_state.Minutes, string.IsNullOrWhiteSpace(_subject.Text) ? null : _subject.Text.Trim(), string.IsNullOrWhiteSpace(_seen.Text) ? null : _seen.Text.Trim()); };
         _launch.Add(_start);
         var row = new WrapPanel();
         _start.Margin = new Thickness(0, 0, 10, 8);

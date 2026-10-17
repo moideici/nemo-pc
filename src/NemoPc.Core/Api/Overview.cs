@@ -104,3 +104,43 @@ public sealed record ExamScanStatus(DateTimeOffset? At, int Found)
         }
     }
 }
+
+/// <summary>Ce que le prof a écrit au cahier de texte pour une matière (GET /api/me/taught) : la base de « ce qu'on a vu aujourd'hui ».</summary>
+public sealed record TaughtItem(string Subject, string Date, bool Today, string Text)
+{
+    /// <summary>Lit la réponse du serveur. Illisible ou vide : aucune ligne, jamais une exception (EcoleDirecte absent ou en panne = liste vide).</summary>
+    public static IReadOnlyList<TaughtItem> ParseAll(string? json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) return [];
+            var list = new List<TaughtItem>();
+            foreach (var e in items.EnumerateArray())
+            {
+                if (e.ValueKind != JsonValueKind.Object) continue;
+                var subject = e.TryGetProperty("subject", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+                var text = e.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+                if (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(text)) continue;
+                var date = e.TryGetProperty("date", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : "";
+                list.Add(new TaughtItem(subject!, date, e.TryGetProperty("today", out var td) && td.ValueKind == JsonValueKind.True, text!));
+            }
+            return list;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Le texte pré-rempli de « Ce qu'on a vu » : « Maths : le discriminant ; SVT : les enzymes ». Le contenu d'AUJOURD'HUI d'abord ; à défaut, les derniers jours
+    /// (l'élève corrige). Au plus 5 matières, 110 caractères chacune.
+    /// </summary>
+    public static string Prefill(IReadOnlyList<TaughtItem> items)
+    {
+        var today = items.Where(i => i.Today).ToList();
+        var picked = (today.Count > 0 ? today : items.Take(3).ToList()).Take(5);
+        return string.Join("; ", picked.Select(i => $"{i.Subject} : {(i.Text.Length > 110 ? i.Text[..110] : i.Text)}"));
+    }
+}

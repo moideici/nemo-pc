@@ -121,4 +121,36 @@ public class OverviewTests
         var ex = await Assert.ThrowsAsync<NemoApiException>(() => api.GetOverviewAsync());
         Assert.Equal(404, ex.Status);
     }
+
+    [Fact]
+    public void Le_cahier_de_texte_est_lu_sans_exception_et_les_lignes_vides_sont_ecartees()
+    {
+        var items = TaughtItem.ParseAll("""{ "today": "2026-10-15", "available": true, "items": [ { "subject": "Maths", "date": "2026-10-15", "today": true, "text": "Le discriminant" }, { "subject": "SVT", "date": "2026-10-14", "today": false, "text": "Les enzymes" }, { "subject": "", "text": "x" }, { "subject": "Anglais", "text": "" }, 42 ] }""");
+        Assert.Equal(["Maths", "SVT"], items.Select(i => i.Subject));
+        Assert.True(items[0].Today);
+        Assert.False(items[1].Today);
+        foreach (var bad in new[] { null, "", "pas du json", "[]", "{}", "{\"items\":3}" }) Assert.Empty(TaughtItem.ParseAll(bad));
+    }
+
+    [Fact]
+    public void Le_prerempli_prend_le_contenu_d_aujourd_hui_sinon_les_derniers_jours_et_borne_chaque_matiere()
+    {
+        TaughtItem Item(string s, bool today, string text = "texte") => new(s, "2026-10-15", today, text);
+        Assert.Equal("Maths : texte; SVT : texte", TaughtItem.Prefill([Item("Maths", true), Item("SVT", true), Item("Anglais", false)]));
+        Assert.Equal("Anglais : texte; Maths : texte", TaughtItem.Prefill([Item("Anglais", false), Item("Maths", false)]));  // rien aujourd'hui : les derniers jours
+        Assert.Equal("Maths : ".Length + 110, TaughtItem.Prefill([Item("Maths", true, new string('x', 300))]).Length);  // 110 caractères par matière
+        Assert.Equal("", TaughtItem.Prefill([]));
+        Assert.Equal(5, TaughtItem.Prefill(Enumerable.Range(0, 9).Select(i => Item("M" + i, true)).ToList()).Split("; ").Length);
+    }
+
+    [Fact]
+    public async Task Le_client_lit_GET_api_me_taught_avec_le_jeton()
+    {
+        var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{ "items": [ { "subject": "Maths", "date": "2026-10-15", "today": true, "text": "Le discriminant" } ] }""", Encoding.UTF8, "application/json") });
+        var api = new NemoApiClient(new HttpClient(handler), new AppConfig("https://nemo.test", "tok"));
+        var items = await api.GetTaughtAsync();
+        Assert.Equal("https://nemo.test/api/me/taught", handler.Last!.RequestUri!.ToString());
+        Assert.Equal("tok", handler.Last.Headers.Authorization!.Parameter);
+        Assert.Single(items);
+    }
 }
