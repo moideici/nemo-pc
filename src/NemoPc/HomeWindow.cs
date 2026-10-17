@@ -234,6 +234,10 @@ internal sealed class HomeWindow : Window
         Heading("Réglages", "L’assistant choisi en haut s’applique aux prochaines séances dans toute l’application.");
         _page.Children.Add(Card("Connexion au profil Nemo", "Configure ton serveur et ton jeton, puis vérifie la connexion.", Action("Ouvrir les paramètres", () => _tray.OnSettings?.Invoke(), primary: true), Charte.Ciel));
         _page.Children.Add(ModelCard());
+        _page.Children.Add(Card("Connecteur : tout en automatique",
+            "Claude et ChatGPT demandent une confirmation pour chaque outil qui ÉCRIT. Une seule fois, dans les réglages du connecteur Nemo de ton assistant (Autorisations des outils), mets « Toujours autoriser » sur : " +
+            "publish_session, publish_exercise, update_progression, declare_exam, finish_exam_scan. Les autres outils (lecture, brief, plan) sont déjà automatiques. Sans ça, une session ou la détection des contrôles en arrière-plan attend ton clic.",
+            null, Charte.Ciel));
         _page.Children.Add(Action("Se connecter à l’assistant", () => _tray.OnConnectClaude?.Invoke(), launch: true));
         _page.Children.Add(Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
         var automatic = new CheckBox { Content = "Démarrer Nemo avec Windows", IsChecked = Autostart.IsEnabled(), Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 24, 0, 0) };
