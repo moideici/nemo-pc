@@ -1206,9 +1206,10 @@ internal sealed class SessionRunner
     public async Task StartFreeSessionAsync(BuildReason reason, int minutes = 30, string? subject = null, string? seen = null)
     {
         if (_lock.IsLocked) { _tray.Notify("Nemo", "Termine la révision en cours avant d'ouvrir une autre séance."); return; }
-        if (_state.LoadFreeResumable() is { } resumable && DateTimeOffset.Now - resumable.SavedAt < TimeSpan.FromHours(2))
+        if (_state.LoadFreeResumable() is { } resumable && resumable.IsFresh(DateTimeOffset.Now))
         {
-            var choice = new ResumeChoiceWindow("Ta session de révision libre en cours", freshLabel: "Nouvelle session");
+            // Construite mais pas commencée (aucune réponse) : « en stock », on la propose avant d'en reconstruire une autre.
+            var choice = new ResumeChoiceWindow(resumable.Unstarted ? "Une session déjà préparée t'attend (tu ne l'as pas encore commencée)" : "Ta session de révision libre en cours", freshLabel: "Nouvelle session");
             _choosing++; // un démarrage se prépare : une demande à distance recevrait « busy »
             try
             {
@@ -1274,6 +1275,7 @@ internal sealed class SessionRunner
         // pas, l'élève restait sur la page d'exercice terminée sans repasser par Claude.
         string? claudeConversationUrl = initialConversationUrl;
         var currentReason = reason;
+        var answered = false;
         var watchingWithoutPrompt = openAssistantOnly;
 
         void OpenExercise(string url)
@@ -1282,11 +1284,19 @@ internal sealed class SessionRunner
             currentBuild?.Cancel();
             hasExercise = true;
             if (assistant.ConversationUrl(window.CurrentUrl) is { } conversation) claudeConversationUrl = conversation;
-            _state.SaveFreeResumable(new FreeResumable(currentReason, url, DateTimeOffset.Now));
+            _state.SaveFreeResumable(new FreeResumable(currentReason, url, DateTimeOffset.Now, Unstarted: true));
+            answered = false;
             onRestart = () => _ = EnterBuildAsync(currentReason);
             window.PrepareExercise(url);
         }
         window.ExerciseOpenRequested += OpenExercise;
+        // La première réponse donnée : la session n'est plus « en stock » (elle se reprend comme une session commencée, 2 h).
+        window.AnswerReceived += (_, _) =>
+        {
+            if (answered || !hasExercise || _state.LoadFreeResumable() is not { } current) return;
+            answered = true;
+            _state.SaveFreeResumable(current with { SavedAt = DateTimeOffset.Now, Unstarted = false });
+        };
 
         window.Closing += (_, e) =>
         {

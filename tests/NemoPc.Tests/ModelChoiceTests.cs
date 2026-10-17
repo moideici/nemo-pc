@@ -152,4 +152,31 @@ public class ModelChoiceTests
         Assert.Null(ExamScanStatus.Parse("{\"at\":\"\",\"found\":0}").At);
         foreach (var bad in new[] { null, "", "pas du json", "[]", "{\"found\":-4}" }) Assert.Equal(0, ExamScanStatus.Parse(bad).Found);
     }
+
+    [Fact]
+    public void Une_session_construite_mais_pas_commencee_reste_en_stock_36_heures_une_commencee_2_heures()
+    {
+        var saved = new DateTimeOffset(2026, 10, 17, 9, 0, 0, TimeSpan.Zero);
+        var started = new NemoPc.Core.Storage.FreeResumable(NemoPc.Core.Models.BuildReason.FreeNormal, "https://x/exercise/a", saved);
+        var stocked = started with { Unstarted = true };
+        Assert.True(started.IsFresh(saved.AddMinutes(119)));
+        Assert.False(started.IsFresh(saved.AddHours(3)), "commencée puis laissée : on la propose 2 h");
+        Assert.True(stocked.IsFresh(saved.AddHours(3)), "pas commencée : encore là");
+        Assert.True(stocked.IsFresh(saved.AddHours(35)));
+        Assert.False(stocked.IsFresh(saved.AddHours(37)), "mais pas indéfiniment");
+    }
+
+    [Fact]
+    public void Le_stock_survit_a_un_redemarrage_et_un_ancien_fichier_sans_ce_champ_se_lit_comme_commence()
+    {
+        using var dir = new TempDir();
+        var first = new StateStore(dir.File("state.json"));
+        var at = new DateTimeOffset(2026, 10, 17, 9, 0, 0, TimeSpan.Zero);
+        first.SaveFreeResumable(new NemoPc.Core.Storage.FreeResumable(NemoPc.Core.Models.BuildReason.FreeNormal, "https://x/exercise/a", at, Unstarted: true));
+        var second = new StateStore(dir.File("state.json"));
+        Assert.True(second.LoadFreeResumable()!.Unstarted);
+        File.WriteAllText(dir.File("old.json"), "{\"FreeResumable\":{\"Reason\":0,\"ExerciseUrl\":\"https://x/exercise/b\",\"SavedAt\":\"2026-10-17T09:00:00+00:00\"}}");
+        var old = new StateStore(dir.File("old.json"));
+        Assert.False(old.LoadFreeResumable()!.Unstarted);
+    }
 }

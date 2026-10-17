@@ -10,7 +10,14 @@ public sealed record ResumableSession(PlanSession Session, string ExerciseUrl, D
 
 /// <summary>Même chose que <see cref="ResumableSession"/>, mais pour une session « Réviser maintenant » (pas de
 /// <see cref="PlanSession"/> : ni créneau ni verrou).</summary>
-public sealed record FreeResumable(BuildReason Reason, string ExerciseUrl, DateTimeOffset SavedAt);
+public sealed record FreeResumable(BuildReason Reason, string ExerciseUrl, DateTimeOffset SavedAt, bool Unstarted = false)
+{
+    /// <summary>Une session COMMENCÉE se reprend dans les 2 heures ; une session construite mais dont la PREMIÈRE question n'a même pas été faite reste « en stock » 36 heures (la reconstruire coûte du temps et de l'IA pour rien).</summary>
+    public static readonly TimeSpan StartedLifetime = TimeSpan.FromHours(2);
+    public static readonly TimeSpan UnstartedLifetime = TimeSpan.FromHours(36);
+
+    public bool IsFresh(DateTimeOffset now) => now - SavedAt < (Unstarted ? UnstartedLifetime : StartedLifetime);
+}
 
 /// <summary>Un exercice construit en trop (pré-construction en arrière-plan divergée par une personnalisation,
 /// voir SessionRunner) : gardé de côté au lieu d'être jeté, pour servir à UNE AUTRE session du même jour plutôt

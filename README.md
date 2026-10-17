@@ -62,6 +62,9 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **« Ce qu'on a vu aujourd'hui » (17/10/2026)** : sur l'accueil, le champ est **pré-rempli avec le cahier de texte** de tes profs (`GET /api/me/taught`, relu toutes les 5 min) ; tu le corriges
   ou le complètes, et il part avec la demande : argument `vu:` de la commande, paramètre `seen` du brief, qui s'en sert pour choisir les passages de ton cours (la FIN du cours, le plus récent, à défaut — les
   cours sont des monolithes, voir nemo-https `docs/pertinence-sessions.md`). Une fois corrigé à la main, il n'est plus réécrit. Valable pour « Lancer ma session », « Revoir aujourd'hui » et « Approfondir ».
+- **Session en stock (17/10/2026)** : une session construite dont la **première question n'a même pas été faite** (aucune réponse reçue de la page) reste « en stock » **36 heures** au lieu de 2 :
+  au prochain « Lancer ma session », l'app propose de la reprendre (« Une session déjà préparée t'attend ») avant d'en reconstruire une. Dès la première réponse, elle redevient une session commencée (2 h).
+  Code : `FreeResumable.Unstarted` / `IsFresh`, `SessionRunner.RunFreeWindowAsync`.
 - **Modèle de l'assistant (16/10/2026)** : Réglages → « Modèle de l'assistant » : Claude (Haiku, Sonnet, Opus **et l'effort**, faible / moyen / élevé),
   ChatGPT (le plus petit, ou réflexion). Le choix est fait dans le menu de la page de l'assistant, avant d'écrire la demande (`NemoPc.Core/Assistants/ModelChoice.cs` :
   motifs en français et en anglais, script `ModelPicker` ; **au mieux** : si la page a changé, il s'arrête sans rien casser et le résultat — `ok:model`, `no-button`,
