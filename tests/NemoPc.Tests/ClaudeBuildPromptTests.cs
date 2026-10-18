@@ -229,6 +229,7 @@ public class ClaudeCommandPromptTests
     {
         var script = ClaudeBuildPrompt.FillComposerScript("bonjour");
         Assert.Contains("__nemoAutoAllow", script);
+        Assert.Contains("nemoSetAutoMode().then(start, start)", script);
         Assert.Contains("toujours autoriser", script);
         Assert.Contains(@"replace(/\s+/g", script);
         Assert.DoesNotContain("pick = buttons.find(function (b) { return /refuser", script);
@@ -239,11 +240,11 @@ public class ClaudeCommandPromptTests
     {
         var plain = ClaudeBuildPrompt.FillComposerScript("bonjour");
         Assert.DoesNotContain("function nemoPickModel", plain);
-        Assert.Contains("start();", plain);
+        Assert.Contains("nemoSetAutoMode().then(start, start)", plain);
         var pick = new NemoPc.Core.Assistants.ModelPrefs().PickFor(NemoPc.Core.Assistants.AssistantSite.Claude, background: true);
         var withModel = ClaudeBuildPrompt.FillComposerScript("bonjour", pick);
         Assert.Contains("function nemoPickModel", withModel);
-        Assert.Contains("nemoPickModel().then(start, start)", withModel);
+        Assert.Contains("nemoPickModel().then(afterModel, afterModel)", withModel);
         Assert.True(withModel.IndexOf("function nemoPickModel", StringComparison.Ordinal) < withModel.IndexOf("function start", StringComparison.Ordinal));
         Assert.Contains("bonjour", withModel);
     }

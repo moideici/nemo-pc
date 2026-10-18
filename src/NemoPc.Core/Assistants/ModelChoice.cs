@@ -83,6 +83,67 @@ public static class ModelPicker
         return PickerSource.Replace("__CONFIG__", config);
     }
 
+    /// <summary>
+    /// Définit <c>nemoSetAutoMode()</c> (promesse) : sur claude.ai le sélecteur d'autorisation à droite du modèle (« Auto » / mode manuel) est en manuel par
+    /// défaut à chaque NOUVELLE conversation, et chaque outil demande alors un clic. Ce script le passe sur « Auto » avant l'envoi. Au mieux, comme
+    /// <see cref="Script"/> : bouton introuvable ou déjà sur Auto = rien à faire. Résultat dans <c>window.__nemoAuto</c>. Ne touche pas ChatGPT.
+    /// </summary>
+    public const string AutoModeScript = """
+        function nemoSetAutoMode() {
+            return new Promise(function (resolve) {
+                var finished = false;
+                function finish(status) { if (finished) return; finished = true; window.__nemoAuto = status; resolve(status); }
+                if (location.hostname.indexOf('claude.ai') === -1) return finish('skip');
+                setTimeout(function () { finish('timeout'); }, 9000);
+                function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+                function waitFor(fn, ms) {
+                    return new Promise(function (r) {
+                        var t0 = Date.now();
+                        (function loop() { var v = null; try { v = fn(); } catch (e) {} if (v) return r(v); if (Date.now() - t0 > ms) return r(null); setTimeout(loop, 150); })();
+                    });
+                }
+                function press(el) {
+                    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (type) {
+                        var Ctor = type.indexOf('pointer') === 0 && window.PointerEvent ? PointerEvent : MouseEvent;
+                        el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', view: window }));
+                    });
+                }
+                function visible(el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+                function txt(el) { return (el.textContent || '').replace(/\s+/g, ' ').trim(); }
+                var modelRx = /(claude|sonnet|opus|haiku|fable)/i;
+                // le bouton du mode : celui qui suit le sélecteur de modèle dans la barre du composeur (texte court : « Auto », « Manuel », « Demander »…)
+                function modeButton() {
+                    var all = Array.prototype.filter.call(document.querySelectorAll('button'), visible);
+                    var i = -1;
+                    all.forEach(function (b, k) { if (modelRx.test(txt(b)) && txt(b).length < 40) i = k; });
+                    if (i === -1) return null;
+                    for (var j = i + 1; j < Math.min(all.length, i + 4); j++) {
+                        var t = txt(all[j]);
+                        if (t && t.length <= 24 && !/^(envoyer|send|arrêter|stop)$/i.test(t)) return all[j];
+                    }
+                    return null;
+                }
+                function autoItem() {
+                    var items = Array.prototype.filter.call(document.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [role="menuitemcheckbox"]'), visible);
+                    return items.filter(function (i) { return /^\s*auto/i.test(txt(i)); })[0] || null;
+                }
+                (async function () {
+                    try {
+                        var btn = await waitFor(modeButton, 6000);
+                        if (!btn) return finish('no-button');
+                        if (/^auto/i.test(txt(btn))) return finish('already-auto');
+                        press(btn);
+                        var item = await waitFor(autoItem, 2500);
+                        if (!item) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })); return finish('no-auto-item:' + txt(btn)); }
+                        press(item);
+                        await sleep(400);
+                        finish('ok:' + txt(btn));
+                    } catch (e) { finish('error:' + (e && e.message)); }
+                })();
+            });
+        }
+        """;
+
     private const string PickerSource = """
         function nemoPickModel() {
             var cfg = __CONFIG__;

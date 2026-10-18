@@ -337,7 +337,10 @@ internal static class ClaudeBuildPrompt
             }
 
             // Le modele d'abord (menu de l'assistant), le message ensuite ; sans choix a faire, on ecrit tout de suite.
-            if (typeof nemoPickModel === 'function') nemoPickModel().then(start, start); else start();
+            // puis le mode « Auto » (sinon chaque outil attend un clic), puis le message
+            {{ModelPicker.AutoModeScript}}
+            function afterModel() { nemoSetAutoMode().then(start, start); }
+            if (typeof nemoPickModel === 'function') nemoPickModel().then(afterModel, afterModel); else afterModel();
         })();
         """;
     }
