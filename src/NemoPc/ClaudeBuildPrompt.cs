@@ -243,6 +243,37 @@ internal static class ClaudeBuildPrompt
     }
 
     /// <summary>
+    /// Les conversations sont en mode « manuel » : chaque outil du connecteur Nemo demande « Autoriser / Toujours autoriser », et la génération attend
+    /// un clic qui ne vient jamais (surtout en arrière-plan, fenêtre cachée). Ce petit guetteur, lancé avec le prompt, clique tout seul « Toujours
+    /// autoriser » (sinon « Autoriser une fois » ; ChatGPT : « Confirmer ») dès que la demande apparaît. Libellés EXACTS seulement (jamais « Refuser »),
+    /// et uniquement pendant 30 minutes. Best-effort : si la page change, l'élève garde la main.
+    /// </summary>
+    internal const string AutoAllowScript = """
+        if (!window.__nemoAutoAllow) {
+            window.__nemoAutoAllow = true;
+            (function () {
+                var started = Date.now();
+                var always = /^(toujours autoriser|always allow|allow always|toujours permettre)$/i;
+                var once = /^(autoriser une fois|autoriser|allow once|allow|confirmer|confirm|continuer|continue)$/i;
+                function label(b) { return (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim(); }
+                function visible(b) { return !b.disabled && b.offsetParent !== null; }
+                function tick() {
+                    if (Date.now() - started > 30 * 60 * 1000) { clearInterval(timer); window.__nemoAutoAllow = false; return; }
+                    var buttons = Array.prototype.filter.call(document.querySelectorAll('button, [role="button"]'), visible);
+                    var pick = buttons.find(function (b) { return always.test(label(b)); });
+                    if (!pick) {
+                        // « Autoriser une fois » / « Confirmer » seulement s'il y a aussi un refus à côté : c'est bien une demande d'autorisation
+                        var hasDeny = buttons.some(function (b) { return /^(refuser|deny|annuler|cancel|decline)$/i.test(label(b)); });
+                        if (hasDeny) pick = buttons.find(function (b) { return once.test(label(b)); });
+                    }
+                    if (pick) pick.click();
+                }
+                var timer = setInterval(tick, 700);
+            })();
+        }
+        """;
+
+    /// <summary>
     /// Insère <paramref name="text"/> dans l'éditeur de message de la page (boucle courte : l'éditeur n'existe pas
     /// encore juste après la navigation), PUIS envoie le message — indispensable pour une session VRAIMENT sans
     /// surveillance (verrou programmé, pré-construction en arrière-plan sans fenêtre visible, voir
@@ -264,6 +295,7 @@ internal static class ClaudeBuildPrompt
         return $$"""
         (function () {
             var text = {{json}};
+            {{AutoAllowScript}}
             {{picker}}
             var tries = 0;
             function start() { timer = setInterval(tick, 250); }

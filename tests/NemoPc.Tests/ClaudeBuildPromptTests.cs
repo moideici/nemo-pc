@@ -225,6 +225,16 @@ public class ClaudeCommandPromptTests
     }
 
     [Fact]
+    public void FillComposerScript_clique_toujours_autoriser_tout_seul_et_jamais_refuser()
+    {
+        var script = ClaudeBuildPrompt.FillComposerScript("bonjour");
+        Assert.Contains("__nemoAutoAllow", script);
+        Assert.Contains("toujours autoriser", script);
+        Assert.Contains(@"replace(/\s+/g", script);
+        Assert.DoesNotContain("pick = buttons.find(function (b) { return /refuser", script);
+    }
+
+    [Fact]
     public void Le_script_de_remplissage_choisit_le_modele_avant_d_ecrire_seulement_s_il_y_a_un_choix()
     {
         var plain = ClaudeBuildPrompt.FillComposerScript("bonjour");
