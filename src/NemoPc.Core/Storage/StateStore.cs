@@ -97,6 +97,10 @@ public sealed class StateStore
     public Assistants.ModelPrefs ModelPrefs { get { lock (_gate) return (_state.ModelPrefs ?? Assistants.ModelPrefs.Default).Normalized(); } }
     public void SetModelPrefs(Assistants.ModelPrefs value) => Mutate(s => s.ModelPrefs = value.Normalized(), DateTimeOffset.Now);
 
+    /// <summary>Les réglages de l'IA native (fournisseur des sessions, modèle et effort par fournisseur, Phiby) : voir <see cref="Ai.AiPrefs"/>.</summary>
+    public Ai.AiPrefs AiPrefs { get { lock (_gate) return (_state.AiPrefs ?? Ai.AiPrefs.Default).Normalized(); } }
+    public void SetAiPrefs(Ai.AiPrefs value) => Mutate(s => s.AiPrefs = value.Normalized(), DateTimeOffset.Now);
+
     /// <summary>La détection des contrôles par l'assistant (en arrière-plan, une fois par jour) : dernière fois réussie, et dernier essai (réussi ou non).</summary>
     public DateTimeOffset? LastExamScan { get { lock (_gate) return _state.LastExamScan; } }
     public DateTimeOffset? LastExamScanAttempt { get { lock (_gate) return _state.LastExamScanAttempt; } }
@@ -221,6 +225,7 @@ public sealed class StateStore
         public string? LastReviewNotified { get; set; }
         public bool LongPrompts { get; set; }
         public Assistants.ModelPrefs? ModelPrefs { get; set; }
+        public Ai.AiPrefs? AiPrefs { get; set; }
         public DateTimeOffset? LastExamScan { get; set; }
         public DateTimeOffset? LastExamScanAttempt { get; set; }
         public bool AutostartOptOut { get; set; }

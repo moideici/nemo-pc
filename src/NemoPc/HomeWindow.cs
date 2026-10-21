@@ -33,7 +33,7 @@ internal sealed class HomeWindow : Window
     /// <summary>Une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre) : l'écran n'est plus gris.</summary>
     private static readonly Dictionary<string, System.Windows.Media.Color> SectionColors = new()
     {
-        ["Accueil"] = Charte.Jaune, ["Ma session"] = Charte.Corail, ["Planning"] = Charte.Ciel, ["Protection"] = Charte.Vert, ["Réglages"] = Charte.Rose
+        ["Accueil"] = Charte.Jaune, ["Ma session"] = Charte.Corail, ["Phiby"] = Charte.Rose, ["Planning"] = Charte.Ciel, ["Protection"] = Charte.Vert, ["Réglages"] = Charte.Jaune
     };
     private static readonly System.Windows.Media.Color[] Cycle = [Charte.Ciel, Charte.Jaune, Charte.Rose, Charte.Vert, Charte.Corail];
     private string _planSignature = "";
@@ -66,7 +66,7 @@ internal sealed class HomeWindow : Window
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(185) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var sidebar = new StackPanel { Margin = new Thickness(18, 24, 18, 16) };
-        foreach (var name in new[] { "Accueil", "Ma session", "Planning", "Protection", "Réglages" })
+        foreach (var name in new[] { "Accueil", "Ma session", "Phiby", "Planning", "Protection", "Réglages" })
         {
             var navigation = Charte.MakeButton(name);
             var dot = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Fill = Charte.B(SectionColors[name]), Stroke = Charte.InkBrush, StrokeThickness = 1.5, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -111,6 +111,13 @@ internal sealed class HomeWindow : Window
     }
     public void Exit() { _exit = true; Close(); }
 
+    /// <summary>Ouvre la fenêtre sur une section précise (« Phiby », « Réglages »…).</summary>
+    public void OpenSection(string section)
+    {
+        Open();
+        if (SectionColors.ContainsKey(section)) Navigate(section);
+    }
+
     private void Navigate(string section)
     {
         _section = section;
@@ -125,6 +132,7 @@ internal sealed class HomeWindow : Window
         {
             case "Accueil": Home(); break;
             case "Ma session": Session(); break;
+            case "Phiby": PhibySection(); break;
             case "Planning": Planning(); break;
             case "Protection": Protection(); break;
             case "Réglages": Settings(); break;
@@ -198,6 +206,11 @@ internal sealed class HomeWindow : Window
             Action("Voir mon bilan", () => _tray.OnOpenSite?.Invoke("bilan")), Charte.Ciel));
         _page.Children.Add(Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
     }
+    private void PhibySection()
+    {
+        Heading("Phiby", "Ton compagnon de révision : un raccourci, un panneau sur le côté de l’écran, et un prof qui t’aide sans que tu aies à rien recopier.");
+        _page.Children.Add(AiSettingsUi.PhibyPage(() => _tray.OnOpenPhiby?.Invoke(), () => Navigate("Réglages")));
+    }
     private void Planning()
     {
         Heading("Ton planning", "Les prochaines séances, synchronisées avec ton profil Nemo.");
@@ -231,8 +244,10 @@ internal sealed class HomeWindow : Window
     }
     private void Settings()
     {
-        Heading("Réglages", "L’assistant choisi en haut s’applique aux prochaines séances dans toute l’application.");
+        Heading("Réglages", "Ton profil Nemo, les fournisseurs d’IA, et l’assistant du site choisi en haut pour les prochaines séances.");
         _page.Children.Add(Card("Connexion au profil Nemo", "Configure ton serveur et ton jeton, puis vérifie la connexion.", Action("Ouvrir les paramètres", () => _tray.OnSettings?.Invoke(), primary: true), Charte.Ciel));
+        _page.Children.Add(AiSettingsUi.SessionProviderCard(() => Navigate("Réglages")));
+        _page.Children.Add(AiSettingsUi.ProvidersSection(this, () => Navigate("Réglages")));
         _page.Children.Add(ModelCard());
         _page.Children.Add(Card("Connecteur : tout en automatique",
             "Claude et ChatGPT demandent une confirmation pour chaque outil qui ÉCRIT. Une seule fois, dans les réglages du connecteur Nemo de ton assistant (Autorisations des outils), mets « Toujours autoriser » sur : " +
@@ -311,7 +326,7 @@ internal sealed class HomeWindow : Window
         var card = Charte.Card3(box, padding: 20, fill: null);
         card.Margin = new Thickness(0, 24, 0, 18);
         var wrap = new StackPanel();
-        wrap.Children.Add(Charte.Title("Modèle de l'assistant", 21));
+        wrap.Children.Add(Charte.Title("Modèle de l'assistant du site", 21));
         wrap.Children.Add(card);
         return wrap;
     }

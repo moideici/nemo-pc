@@ -31,6 +31,10 @@ internal sealed class TrayController : IDisposable
     public Action<BuildReason>? OnStartFree { get; set; }
     public Action? OnOpenPlanning { get; set; }
     public Action? OnOpenHome { get; set; }
+    /// <summary>Ouvre Phiby, le compagnon de révision (même chose que son raccourci clavier).</summary>
+    public Action? OnOpenPhiby { get; set; }
+    /// <summary>Le raccourci de Phiby en clair, pour le menu (« Ctrl+Alt+Space »).</summary>
+    public Func<string> PhibyHotkeyText { get; set; } = () => "";
     /// <summary>Ouvre une page du site Nemo dans le navigateur (« /controles », « /bilan »…), déjà connectée au profil.</summary>
     public Action<string>? OnOpenSite { get; set; }
     public Action? OnOpenAssistant { get; set; }
@@ -52,6 +56,8 @@ internal sealed class TrayController : IDisposable
         var menu = new Forms.ContextMenuStrip { Font = TrayTheme.MenuFont(), Renderer = TrayTheme.Renderer(), ShowImageMargin = false, ShowCheckMargin = true };
         var home = new Forms.ToolStripMenuItem("Ouvrir Nemo");
         home.Click += (_, _) => OnOpenHome?.Invoke();
+        var phiby = new Forms.ToolStripMenuItem("Ouvrir Phiby");
+        phiby.Click += (_, _) => OnOpenPhiby?.Invoke();
         var openAssistant = new Forms.ToolStripMenuItem();
         openAssistant.Click += (_, _) => OnOpenAssistant?.Invoke();
         var free = new Forms.ToolStripMenuItem("Réviser maintenant (sans verrou)");
@@ -106,7 +112,7 @@ internal sealed class TrayController : IDisposable
 
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            home, _next, _status, _focusStatus, _limitsStatus, _bypass,
+            home, phiby, _next, _status, _focusStatus, _limitsStatus, _bypass,
             new Forms.ToolStripSeparator(),
             free, lastExercise, planning, refresh,
             assistantMenu, openAssistant, connectClaude, addToChatGpt,
@@ -116,6 +122,7 @@ internal sealed class TrayController : IDisposable
         menu.Opening += (_, _) =>
         {
             RefreshAssistant();
+            phiby.Text = PhibyHotkeyText() is { Length: > 0 } hotkey ? $"Ouvrir Phiby   ({hotkey})" : "Ouvrir Phiby";
             openAssistant.Text = $"Ouvrir {AssistantSite.Current.Label} sans modèle";
             openAssistant.Enabled = free.Enabled = !IsLocked();
             connectClaude.Text = $"Se connecter à {AssistantSite.Current.Label}…";

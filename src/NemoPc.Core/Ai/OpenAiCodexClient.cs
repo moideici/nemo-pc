@@ -1,0 +1,179 @@
+using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace NemoPc.Core.Ai;
+
+/// <summary>
+/// Appelle les modèles avec l'abonnement ChatGPT (jeton du device code, voir <see cref="OpenAiDeviceAuth"/>) sur l'API « Responses » du backend Codex :
+/// <c>https://chatgpt.com/backend-api/codex/responses</c>, en flux, sans stockage côté serveur (<c>store:false</c>).
+/// Le jeton est renouvelé tout seul avant son expiration. À défaut d'accès à un compte pour l'essayer ici, le format suit celui du CLI Codex ;
+/// les erreurs sont remontées telles quelles pour qu'un changement côté OpenAI se voie tout de suite dans le journal.
+/// </summary>
+public sealed class OpenAiCodexClient : ILlmClient
+{
+    public const string BaseUrl = "https://chatgpt.com/backend-api/codex";
+
+    private readonly HttpClient _http;
+    private readonly OpenAiDeviceAuth _auth;
+    private readonly SecretVault _vault;
+    private readonly Func<DateTimeOffset> _clock;
+    private readonly string _baseUrl;
+
+    public OpenAiCodexClient(HttpClient http, OpenAiDeviceAuth auth, SecretVault vault, Func<DateTimeOffset>? clock = null, string baseUrl = BaseUrl)
+    {
+        _http = http;
+        _auth = auth;
+        _vault = vault;
+        _clock = clock ?? (() => DateTimeOffset.Now);
+        _baseUrl = baseUrl.TrimEnd('/');
+    }
+
+    public bool IsSignedIn => OpenAiTokens.Parse(_vault.Get(SecretVault.OpenAiTokens)) is not null;
+
+    /// <summary>Les jetons valides (renouvelés si besoin et enregistrés), ou une erreur de connexion lisible.</summary>
+    private async Task<OpenAiTokens> TokensAsync(CancellationToken ct)
+    {
+        var tokens = OpenAiTokens.Parse(_vault.Get(SecretVault.OpenAiTokens))
+            ?? throw new LlmException("Pas connecté à OpenAI : connecte ton compte ChatGPT dans les réglages.", authProblem: true);
+        if (!tokens.NeedsRefresh(_clock())) return tokens;
+        try
+        {
+            tokens = await _auth.RefreshAsync(tokens, _clock(), ct).ConfigureAwait(false);
+        }
+        catch (AiAuthException ex)
+        {
+            throw new LlmException(ex.Message, authProblem: true);
+        }
+        _vault.Set(SecretVault.OpenAiTokens, tokens.Serialize());
+        return tokens;
+    }
+
+    public async IAsyncEnumerable<LlmEvent> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var tokens = await TokensAsync(ct).ConfigureAwait(false);
+        using var message = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/responses")
+        {
+            Content = new StringContent(BuildBody(request).ToJsonString(LlmHttp.Json), Encoding.UTF8, "application/json")
+        };
+        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+        if (tokens.AccountId is { Length: > 0 } account) message.Headers.Add("chatgpt-account-id", account);
+        message.Headers.Add("originator", "nemo-pc");
+        message.Headers.Add("OpenAI-Beta", "responses=experimental");
+        message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+
+        using var response = await LlmHttp.SendStreamAsync(_http, message, "OpenAI", ct).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await foreach (var evt in Sse.ReadAsync(stream, ct).ConfigureAwait(false))
+        {
+            if (evt.Data == "[DONE]") break;
+            JsonNode? node;
+            try { node = JsonNode.Parse(evt.Data); }
+            catch (JsonException) { continue; }
+            var type = node?["type"]?.GetValue<string>() ?? evt.Event;
+            switch (type)
+            {
+                case "response.output_text.delta":
+                    if (node?["delta"]?.GetValue<string>() is { Length: > 0 } delta) yield return new TextDelta(delta);
+                    break;
+                case "response.output_item.done":
+                    if (node?["item"] is { } item && item["type"]?.GetValue<string>() == "function_call")
+                    {
+                        var callId = item["call_id"]?.GetValue<string>() ?? item["id"]?.GetValue<string>() ?? Guid.NewGuid().ToString("N");
+                        yield return new ToolCallEvent(new ToolCallPart(callId, item["name"]?.GetValue<string>() ?? "", item["arguments"]?.GetValue<string>() ?? "{}"));
+                    }
+                    break;
+                case "response.completed":
+                    yield return new DoneEvent(Truncated: node?["response"]?["incomplete_details"]?["reason"]?.GetValue<string>() == "max_output_tokens");
+                    yield break;
+                case "response.incomplete":
+                    yield return new DoneEvent(Truncated: true);
+                    yield break;
+                case "response.failed":
+                    throw new LlmException("OpenAI : " + (node?["response"]?["error"]?["message"]?.GetValue<string>() ?? "la réponse a échoué."));
+                case "error":
+                    throw new LlmException("OpenAI : " + (node?["message"]?.GetValue<string>() ?? node?["error"]?["message"]?.GetValue<string>() ?? "erreur."));
+            }
+        }
+        yield return new DoneEvent();
+    }
+
+    internal static JsonObject BuildBody(LlmRequest request)
+    {
+        var input = new JsonArray();
+        foreach (var message in request.Messages)
+        {
+            if (message.Role == LlmRole.User)
+            {
+                var content = new JsonArray();
+                foreach (var part in message.Parts)
+                {
+                    switch (part)
+                    {
+                        case TextPart text: content.Add(new JsonObject { ["type"] = "input_text", ["text"] = text.Text }); break;
+                        case ImagePart image:
+                            content.Add(image.MimeType == "application/pdf"
+                                ? new JsonObject { ["type"] = "input_file", ["filename"] = "cours.pdf", ["file_data"] = $"data:application/pdf;base64,{image.Base64}" }
+                                : new JsonObject { ["type"] = "input_image", ["image_url"] = $"data:{image.MimeType};base64,{image.Base64}" });
+                            break;
+                        case ToolResultPart result:
+                            // Les résultats d'outils sont des éléments à part, jamais dans un message utilisateur.
+                            if (content.Count > 0) { input.Add(new JsonObject { ["type"] = "message", ["role"] = "user", ["content"] = content }); content = new JsonArray(); }
+                            input.Add(new JsonObject { ["type"] = "function_call_output", ["call_id"] = result.CallId, ["output"] = result.IsError ? "Erreur : " + result.Text : result.Text });
+                            break;
+                    }
+                }
+                if (content.Count > 0) input.Add(new JsonObject { ["type"] = "message", ["role"] = "user", ["content"] = content });
+            }
+            else
+            {
+                var text = new StringBuilder();
+                foreach (var part in message.Parts)
+                {
+                    if (part is TextPart t) text.Append(t.Text);
+                    else if (part is ToolCallPart call)
+                    {
+                        if (text.Length > 0) { input.Add(AssistantText(text.ToString())); text.Clear(); }
+                        input.Add(new JsonObject { ["type"] = "function_call", ["call_id"] = call.Id, ["name"] = call.Name, ["arguments"] = call.ArgumentsJson });
+                    }
+                }
+                if (text.Length > 0) input.Add(AssistantText(text.ToString()));
+            }
+        }
+
+        var body = new JsonObject
+        {
+            ["model"] = request.Model,
+            ["instructions"] = request.System,
+            ["input"] = input,
+            ["stream"] = true,
+            ["store"] = false
+        };
+        if (request.Effort is "low" or "medium" or "high") body["reasoning"] = new JsonObject { ["effort"] = request.Effort };
+        if (request.Tools.Count > 0)
+        {
+            var tools = new JsonArray();
+            foreach (var tool in request.Tools)
+                tools.Add(new JsonObject
+                {
+                    ["type"] = "function",
+                    ["name"] = tool.Name,
+                    ["description"] = tool.Description,
+                    ["parameters"] = JsonNode.Parse(tool.ParametersJson),
+                    ["strict"] = false
+                });
+            body["tools"] = tools;
+            body["tool_choice"] = "auto";
+        }
+        return body;
+    }
+
+    private static JsonObject AssistantText(string text) => new()
+    {
+        ["type"] = "message",
+        ["role"] = "assistant",
+        ["content"] = new JsonArray(new JsonObject { ["type"] = "output_text", ["text"] = text })
+    };
+}

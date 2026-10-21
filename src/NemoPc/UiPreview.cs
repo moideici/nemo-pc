@@ -27,6 +27,9 @@ internal static class UiPreview
             "cover" => new CoverWindow(Forms.Screen.PrimaryScreen!),
             "lockbar" => BuildLockBar(),
             "home" => BuildHome(),
+            "phiby" => BuildPhiby(),
+            "phibypage" => BuildPage("Aperçu — page Phiby", AiSettingsUi.PhibyPage(() => { }, () => { })),
+            "ia" => BuildPage("Aperçu — réglages IA", BuildIaSettings()),
             _ => BuildConfirm()
         };
         if (window is CoverWindow)
@@ -89,6 +92,43 @@ internal static class UiPreview
         if (double.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_SCROLL"), out var offset)) w.Loaded += (_, _) => scroll.ScrollToVerticalOffset(offset);
         w.Content = scroll;
         return w;
+    }
+
+    /// <summary>Le panneau Phiby avec une conversation d'exemple (aucun fournisseur appelé).</summary>
+    private static Window BuildPhiby()
+    {
+        var w = new PhibyWindow { Width = 380, Height = 900, WindowStartupLocation = WindowStartupLocation.CenterScreen, ShowActivated = false };
+        w.Load(new NemoPc.Core.Ai.PhibyPrefs { Permissions = new NemoPc.Core.Ai.PhibyPermissions(true, true, false, true) }.Normalized());
+        w.AddUser("Je n'arrive pas à résoudre x² - 5x + 6 = 0, tu peux m'aider ?");
+        w.BeginAssistant();
+        w.AppendAssistant("Bien sûr ! C'est une équation du **second degré**. On commence par repérer a, b et c.\n\n- a = 1\n- b = -5\n- c = 6\n\nÀ toi : combien vaut le discriminant `Δ = b² - 4ac` ?");
+        w.EndAssistant();
+        w.AddUser("Δ = 25 - 24 = 1");
+        w.BeginAssistant();
+        w.AppendAssistant("Exactement. Comme Δ > 0, il y a **deux solutions**. Quelle formule te donne la première ?");
+        w.EndAssistant();
+        w.SetActivity("Phiby regarde ton écran…");
+        return w;
+    }
+
+    /// <summary>Une page de réglages dans une fenêtre ordinaire (aperçu seulement).</summary>
+    private static Window BuildPage(string title, UIElement content)
+    {
+        var w = new Window { Title = title, Width = 900, Height = 1700, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        Charte.StyleWindow(w);
+        w.Background = Charte.BgBrush;
+        var page = new StackPanel { Margin = new Thickness(28, 24, 28, 24) };
+        page.Children.Add(content);
+        w.Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        return w;
+    }
+
+    private static UIElement BuildIaSettings()
+    {
+        var all = new StackPanel();
+        all.Children.Add(AiSettingsUi.SessionProviderCard(() => { }));
+        all.Children.Add(AiSettingsUi.ProvidersSection(new Window(), () => { }));
+        return all;
     }
 
     private static Window BuildConfirm()

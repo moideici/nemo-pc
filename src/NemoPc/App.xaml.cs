@@ -52,6 +52,7 @@ public partial class App : System.Windows.Application
     private SessionRunner? _runner;
     private FocusRunner? _focus;
     private HomeWindow? _home;
+    private PhibyController? _phiby;
     private bool _ownsMutex;
     private string? _activationName;
     private EventWaitHandle? _activation;
@@ -141,6 +142,16 @@ public partial class App : System.Windows.Application
             _home.Open();
             Log.Info("Accueil Nemo ouvert.");
         };
+        // Phiby, le compagnon de révision : raccourci global + panneau latéral (voir PhibyController).
+        _phiby = new PhibyController(_tray, () => _runner.IsLocked,
+            async () => (await _runner.GetOverviewAsync()).Name is { Length: > 0 } name ? name : null,
+            openSection: section => Dispatcher.BeginInvoke(() =>
+            {
+                _home ??= new HomeWindow(_tray, _runner);
+                _home.OpenSection(section);
+            }));
+        _tray.OnOpenPhiby = _phiby.Open;
+        _tray.PhibyHotkeyText = () => _phiby.HotkeyText;
         _activation = new EventWaitHandle(false, EventResetMode.AutoReset, _activationName);
         _activationWait = ThreadPool.RegisterWaitForSingleObject(_activation,
             (_, _) => Dispatcher.BeginInvoke(() => _tray?.OnOpenHome?.Invoke()), null, Timeout.Infinite, executeOnlyOnce: false);
@@ -182,6 +193,7 @@ public partial class App : System.Windows.Application
             if (_runner.IsLocked) return;
             _runner.Stop();
             _focus.Stop();
+            _phiby?.Dispose();
             _tray.Dispose();
             _home?.Exit();
             Shutdown();
@@ -190,6 +202,7 @@ public partial class App : System.Windows.Application
         _tray.OnAutostartChanged = enabled => _runner.SetAutostartOptOut(!enabled);
         _runner.Start();
         _focus.Start();
+        _phiby.Start();
         _ = CheckForUpdateAsync(config);
         if (!options.Tray) _tray.OnOpenHome();
         // Démarrage avec Windows : si ce n'est pas (ou plus) en place et que l'élève ne l'a pas refusé, on réessaie à CHAQUE

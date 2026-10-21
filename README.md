@@ -103,6 +103,42 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   qui pilote la page est servi par nemo-https (`/static/chatgpt-connecteur.js`), pas embarqué : si ChatGPT change sa
   page, on le corrige côté serveur. S'il bloque, la fenêtre reste ouverte sur le formulaire avec ce qu'il reste à faire.
 
+## IA native et Phiby (21/10/2026)
+
+Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgpt.com) piloté dans WebView2. Deux ajouts, qui ne remplacent rien : le mode
+historique reste le défaut, et sert de repli.
+
+- **Fournisseurs natifs** (`NemoPc.Core/Ai/`) : l'app appelle elle-même le modèle, sans aucune page à l'écran. Réglages → « Fournisseurs d'IA ».
+  | Fournisseur | Connexion | Appel |
+  |---|---|---|
+  | OpenAI (abonnement ChatGPT) | **code d'appareil** (`OpenAiDeviceAuth`, même flux que le CLI Codex : `auth.openai.com`, jetons renouvelés tout seuls) | `chatgpt.com/backend-api/codex/responses` |
+  | Gemini | clé d'API Google AI Studio (palier gratuit) | `streamGenerateContent?alt=sse`, clé dans `x-goog-api-key` |
+  | Claude (clé d'API) | clé de la Console Anthropic, facturée au token | `POST /v1/messages` (jamais `thinking` ni `temperature`, refusés par les modèles Claude 5) |
+
+  **L'abonnement Claude Pro/Max n'est pas utilisable ici** (interdit hors des outils d'Anthropic) ; l'abonnement Gemini non plus (Google l'interdit aux logiciels
+  tiers) : Claude garde le site, ou une clé d'API. Clés et jetons sont chiffrés avec DPAPI dans `secrets.json` (`SecretVault`), jamais journalisés.
+- **Construire les sessions sans le site** : Réglages → « Qui construit mes sessions ». Le modèle reçoit la même demande que sur le site (la commande
+  `/nemo-prompt-…` écrite en consigne, comme pour ChatGPT) et les mêmes outils du serveur Nemo par **MCP** (`McpClient`, même adresse que le connecteur). La
+  publication est détectée comme avant (`/api/exercises/recent`). **Repli automatique sur le site de l'assistant** si le fournisseur échoue ou s'arrête sans
+  rien publier (verrou, session libre, pré-construction, détection des contrôles : `NativeBuildRun`). En arrière-plan : le plus petit modèle du fournisseur.
+- **Modèle et effort** par fournisseur (champ libre pour le modèle : un nouveau modèle se tape sans mise à jour de Nemo). Effort : auto / faible / moyen / élevé.
+- **Phiby, le compagnon de révision** : raccourci clavier **global** (défaut `Ctrl+Alt+P`, modifiable ; `Ctrl+Alt+Espace` est pris par l'app Claude) qui ouvre un
+  panneau de 1/6 de la largeur de l'écran, toute la hauteur, collé au bord droit, au premier plan, sur l'écran de la fenêtre que tu utilisais. Pendant que tu tapes
+  ta question, tu choisis fournisseur, modèle, effort, prof (auto ou une matière) et ce que Phiby peut voir. Il ouvre dès l'appui sur le raccourci : prénom et outils
+  Nemo sont préparés pendant que tu écris.
+  - **Autorisations** (cases en haut du panneau, valeurs par défaut dans Réglages → Phiby) : *Écran* (captures), *Dossier* (UN dossier de cours, rien au-dessus :
+    `SafePath` refuse `..`, chemins absolus et liens/jonctions), *Presse-papiers*, *Cours Nemo* (outils Nemo **en lecture seule** : jamais de publication).
+    Relues à chaque appel d'outil ; un outil refusé dit au modèle quelle case cocher.
+  - **Sécurité** : lecture seule (aucun clic, frappe ni commande) ; le panneau est exclu des captures par Windows ; une fenêtre au titre sensible (gestionnaire de mots
+    de passe, « mot de passe », « paiement »…) n'est jamais capturée ; pas de Phiby pendant un verrou de révision ; seules les 2 dernières captures restent en mémoire.
+  - **Dossier de cours** : texte, images et PDF (envoyé tel quel au modèle) ; `chercher_dans_dossier` cherche dans les noms ET le contenu (cours mal rangés).
+  - **Méthode du prof** : *entre-deux* (défaut : étape par étape, sauf si tu forces — bouton « Donne la réponse » ou tes mots), *toujours étape par étape*, *direct*.
+  - Code : `PhibyController`, `PhibyWindow`, `PhibyNative` (raccourci, capture), `Core/Ai/Phiby*.cs` (outils, consigne, conversation : testés sans fenêtre).
+- **Limites connues** : les protocoles OpenAI, Gemini et Claude sont testés avec de faux serveurs et vérifiés contre les vrais points d'accès (codes d'erreur d'authentification
+  attendus), mais **pas encore avec un compte connecté** : le premier essai réel est la vraie validation (le journal dit quoi). Le mode « site Gemini » (gemini.google.com
+  avec le connecteur Nemo) n'est pas fait : les connecteurs MCP personnalisés de l'app Gemini grand public semblent réservés à certains forfaits.
+- Aperçus : `NemoPc.exe --preview phiby|phibypage|ia --theme dark|light --shot fichier.png`.
+
 ## Garde-fous (pour ne jamais t'enfermer)
 
 Ils sont dans le cœur testé (`NemoPc.Core`) :

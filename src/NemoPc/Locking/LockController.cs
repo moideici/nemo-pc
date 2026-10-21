@@ -250,32 +250,64 @@ internal sealed class LockController
             try
             {
                 onRestart = () => _ = EnterBuildPhaseAsync(reason); // "ça n'avance pas, relancer" pendant CETTE construction
-                main.SetAllowedHost(main.Assistant.Host);
-                main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta session…", "Relancer", false);
                 var since = DateTimeOffset.Now;
-                await NavigateAndWaitLoadedAsync(main.Assistant.NewChatUrl);
-                if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
-
                 var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject);
-                var pick = ModelSettings.PickFor(main.Assistant, background: false);
-                _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(main.Assistant.Adapt(prompt), pick));
-                ModelSettings.ReportLater(main, pick, "session verrouillée");
+                string? url = null;
 
-                using var progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false), main.Assistant);
-                string? url;
-                try
+                // Fournisseur natif choisi et prêt : le modèle construit la session sans le site de l'assistant (aucune page claude.ai à l'écran).
+                // S'il échoue, on retombe tout de suite sur le site : le PC ne reste jamais devant un écran d'attente pour rien.
+                using var native = NativeBuildRun.TryStart(prompt, background: false);
+                if (native is not null)
                 {
-                    url = await main.WaitForExerciseAsync(exerciseServerUrl, since, progress.ReportStatus, waitForBuiltExerciseAsync, attempt.Token);
+                    main.ShowGenerationWaiting();
+                    using var nativeProgress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false), label: native.ProviderLabel);
+                    using var linked = native.LinkTo(attempt.Token);
+                    try
+                    {
+                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, nativeProgress.ReportStatus, waitForBuiltExerciseAsync, linked.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        if (attempt.IsCancellationRequested) return; // fin de créneau pendant la construction
+                    }
+                    if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
+                    if (url is null)
+                    {
+                        Log.Warn("Construction native sans résultat : repli sur le site de l'assistant.");
+                        main.HideGenerationWaiting();
+                    }
                 }
-                catch (OperationCanceledException)
-                {
-                    return; // fin de créneau pendant la construction : End() a déjà été déclenché par le tick
-                }
-                if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
+
+                BuildProgressNotice? progress = null;
                 if (url is null)
                 {
-                    TryFallbackToReserve(); // rien n'a jamais pu être publié : le bouton "Relancer" reste sinon la seule option
-                    return;
+                    main.SetAllowedHost(main.Assistant.Host);
+                    main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta session…", "Relancer", false);
+                    since = DateTimeOffset.Now;
+                    await NavigateAndWaitLoadedAsync(main.Assistant.NewChatUrl);
+                    if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
+
+                    var pick = ModelSettings.PickFor(main.Assistant, background: false);
+                    _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(main.Assistant.Adapt(prompt), pick));
+                    ModelSettings.ReportLater(main, pick, "session verrouillée");
+
+                    progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false), main.Assistant);
+                    try
+                    {
+                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, progress.ReportStatus, waitForBuiltExerciseAsync, attempt.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        progress.Dispose();
+                        return; // fin de créneau pendant la construction : End() a déjà été déclenché par le tick
+                    }
+                    if (done.Task.IsCompleted || attempt.IsCancellationRequested) { progress.Dispose(); return; }
+                    if (url is null)
+                    {
+                        progress.Dispose();
+                        TryFallbackToReserve(); // rien n'a jamais pu être publié : le bouton "Relancer" reste sinon la seule option
+                        return;
+                    }
                 }
 
                 // Arrete le minuteur AVANT d'effacer le bandeau (pas apres, via le `using` en fin de methode) :
@@ -284,7 +316,8 @@ internal sealed class LockController
                 // prepare ta session… (m:ss)" PAR-DESSUS le bandeau tout juste vide — plus rien ne l'effacait
                 // ensuite, l'exercice restait fige derriere un bandeau perime alors qu'il etait deja pret et
                 // utilisable (constate en pratique : capture d'ecran montrant l'exercice charge sous le bandeau).
-                progress.Dispose();
+                progress?.Dispose();
+                main.HideGenerationWaiting();
                 main.ShowNotice("", null, false);
                 RememberConversation();
                 OnReady(url);

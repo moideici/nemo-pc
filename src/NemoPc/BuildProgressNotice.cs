@@ -13,14 +13,15 @@ internal sealed class BuildProgressNotice : IDisposable
 {
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
     private readonly Action<string> _show;
-    private readonly AssistantSite _assistant;
+    private readonly string _label;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(5) };
     private string? _error;
 
-    public BuildProgressNotice(Action<string> show, AssistantSite? assistant = null)
+    /// <param name="label">Qui construit la session (« OpenAI… ») ; par défaut l'assistant du site.</param>
+    public BuildProgressNotice(Action<string> show, AssistantSite? assistant = null, string? label = null)
     {
         _show = show;
-        _assistant = assistant ?? AssistantSite.Current;
+        _label = label ?? (assistant ?? AssistantSite.Current).Label;
         _timer.Tick += (_, _) => Render();
         _timer.Start();
         Render();
@@ -35,8 +36,8 @@ internal sealed class BuildProgressNotice : IDisposable
         _show(_error is not null
             ? $"Le serveur ne répond pas ({elapsed:m\\:ss}) : {_error}"
             : elapsed >= TimeSpan.FromMinutes(10)
-                ? $"{_assistant.Label} met du temps — Nemo attend toujours ta session ({(int)elapsed.TotalMinutes}:{elapsed.Seconds:00})."
-                : $"{_assistant.Label} prépare ta session… ({elapsed:m\\:ss})");
+                ? $"{_label} met du temps — Nemo attend toujours ta session ({(int)elapsed.TotalMinutes}:{elapsed.Seconds:00})."
+                : $"{_label} prépare ta session… ({elapsed:m\\:ss})");
     }
 
     public void Dispose() => _timer.Stop();
