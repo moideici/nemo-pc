@@ -96,7 +96,7 @@
     { name: "corrige", hint: "vérifie mon fichier ou mon écran", text: "Corrige mon travail (le fichier que j'ai ouvert, ou ce que tu vois à l'écran) : dis-moi ce qui est juste, ce qui est faux et pourquoi, sans tout réécrire.", needsContext: true },
     { name: "reponse", hint: "je force : la réponse directe", force: true },
     { name: "prof", hint: "changer de matière", action: "prof" },
-    { name: "teste-moi", hint: "un test, avec réponses à droite", text: "Teste-moi sur ce que tu vois à l'écran ou dans mon fichier : pose-moi UNE question à la fois, attends ma réponse, corrige, puis passe à la suivante.", needsContext: true },
+    { name: "teste-moi", hint: "un test, avec réponses à droite", action: "test" },
     { name: "nouveau", hint: "nouvelle conversation", action: "new" }
   ];
   const QUICK = [["Un indice, pas la réponse", "indice"], ["Étape par étape", "etapes"], ["Donne-moi la solution", "reponse"]];
@@ -383,6 +383,7 @@
   /** Sous la dernière réponse : trois boutons pour la suite (un indice, pas à pas, la solution). */
   function renderQuick() {
     clearQuick();
+    if (!test.hidden && test.dataset.state === "run") return; // pendant un test, le prof n'offre pas la solution en un clic
     const box = document.createElement("div");
     box.className = "quick";
     QUICK.forEach(([label, cmd]) => {
@@ -471,6 +472,8 @@
     grow();
     if (c.action === "prof") { openSubjects(); return; }
     if (c.action === "new") { post({ type: "new" }); return; }
+    if (c.action === "test") { openTestConfig(); return; }
+    if (c.name === "indice" && T.run && T.run.questions && test.dataset.state === "run") { requestHint(); return; }
     if (c.needsContext) {
       // Sans rien à regarder, la commande n'a pas de sens : on allume le fichier ouvert s'il y en a un, sinon l'écran.
       const perms = state.choice.permissions;
@@ -557,6 +560,328 @@
     state.extraFolder = null;
     renderCtx();
     setActivity("");
+    if (!test.hidden) { stopTimer(); T.run = null; setTestState(null); }
+  }
+
+  // ------------------------------------------------------------------ /teste-moi : un test dans le panneau
+
+  const T = { spec: { minutes: 10, questions: 8, form: "mixed", level: "controle", hints: true }, run: null, timer: 0 };
+  const test = $("test");
+  const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ","));
+  const store = {
+    get(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } }
+  };
+
+  function setTestState(st) {
+    ["t-config", "t-gen", "t-run", "t-report"].forEach((c) => document.body.classList.remove(c));
+    if (!st) { test.hidden = true; return; }
+    test.hidden = false;
+    test.dataset.state = st;
+    document.body.classList.add("t-" + st);
+  }
+
+  function stopTimer() { if (T.timer) { clearInterval(T.timer); T.timer = 0; } }
+
+  function closeTest() {
+    stopTimer();
+    T.run = null;
+    setTestState(null);
+    post({ type: "testEnd" });
+    input.focus();
+  }
+
+  function openTestConfig() {
+    closeSlash();
+    closePopover();
+    setTestState("config");
+  }
+
+  document.querySelectorAll(".tseg").forEach((seg) => {
+    seg.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+      const key = seg.dataset.key;
+      T.spec[key] = key === "minutes" || key === "questions" ? Number(b.dataset.v) : b.dataset.v;
+    });
+  });
+  $("t-hints").addEventListener("click", (e) => {
+    T.spec.hints = !T.spec.hints;
+    e.currentTarget.classList.toggle("on", T.spec.hints);
+    e.currentTarget.setAttribute("aria-checked", T.spec.hints ? "true" : "false");
+  });
+  $("t-cancel").addEventListener("click", closeTest);
+  $("t-go").addEventListener("click", () => {
+    $("t-gen-text").textContent = "Phiby prépare ton test…";
+    $("t-gen-cancel").textContent = "Annuler";
+    $("t-gen-cancel").dataset.back = "";
+    $("t-gen").querySelector(".spin").hidden = false;
+    setTestState("gen");
+    post({ type: "testStart", spec: T.spec, choice: state.choice });
+  });
+  $("t-gen-cancel").addEventListener("click", (e) => {
+    if (e.currentTarget.dataset.back) { setTestState("config"); return; }
+    closeTest();
+  });
+  $("t-quit").addEventListener("click", () => { if (T.run && Object.keys(T.run.done).length > 0) finishTest(); else closeTest(); });
+  $("t-hint").addEventListener("click", requestHint);
+
+  function startRun(title, questions, map) {
+    T.run = { title, questions, map, idx: 0, done: {}, streak: 0, best: 0, points: 0, hints: 0, hintsByQ: {}, sure: true, sel: -1, remaining: T.spec.minutes * 60 };
+    $("t-title").textContent = title;
+    $("t-streak").textContent = "×0 série";
+    stopTimer();
+    $("t-timer").hidden = T.spec.minutes <= 0;
+    if (T.spec.minutes > 0) {
+      tick();
+      T.timer = setInterval(() => { T.run.remaining -= 1; tick(); if (T.run.remaining <= 0) finishTest(); }, 1000);
+    }
+    renderDots();
+    setTestState("run");
+    showQuestion(0);
+  }
+
+  function tick() {
+    const s = Math.max(0, T.run.remaining);
+    $("t-timer").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  function renderDots() {
+    const box = $("t-dots");
+    box.textContent = "";
+    T.run.questions.forEach((_, i) => {
+      const d = document.createElement("span");
+      const r = T.run.done[i];
+      d.className = r ? (r.ok ? "ok" : "ko") : i === T.run.idx ? "here" : "todo";
+      d.textContent = r ? (r.ok ? "✓" : "✗") : i === T.run.idx ? String(i + 1) : "";
+      box.appendChild(d);
+    });
+  }
+
+  function updateHintButton() {
+    const left = TEST_MAX_HINTS - T.run.hints;
+    const b = $("t-hint");
+    b.hidden = !T.spec.hints;
+    $("t-hintnote").hidden = !T.spec.hints;
+    b.textContent = "Indice · " + left + " restant" + (left > 1 ? "s" : "");
+    b.disabled = left <= 0 || !!T.run.done[T.run.idx];
+  }
+  const TEST_MAX_HINTS = 3;
+
+  function requestHint() {
+    const run = T.run;
+    if (!run || !T.spec.hints || run.hints >= TEST_MAX_HINTS || run.done[run.idx] || state.busy) return;
+    run.hints += 1;
+    const orig = run.map[run.idx];
+    run.hintsByQ[run.idx] = (run.hintsByQ[run.idx] || 0) + 1;
+    addUser("/indice");
+    post({ type: "testHint", index: orig, number: run.hints });
+    updateHintButton();
+  }
+
+  function sureRow() {
+    const row = document.createElement("div");
+    row.className = "tsure";
+    row.innerHTML = '<button type="button" class="on">Je suis sûr·e</button><button type="button">Pas sûr·e</button>';
+    const [yes, no] = row.querySelectorAll("button");
+    const set = (v) => { T.run.sure = v; yes.classList.toggle("on", v); no.classList.toggle("on", !v); };
+    yes.addEventListener("click", () => set(true));
+    no.addEventListener("click", () => set(false));
+    const note = document.createElement("div");
+    note.className = "tmuted";
+    note.textContent = "« Pas sûr·e » : une erreur coûte moins, une réussite rapporte moins.";
+    const frag = document.createDocumentFragment();
+    frag.append(row, note);
+    return frag;
+  }
+
+  function showQuestion(i) {
+    const run = T.run;
+    run.idx = i;
+    run.sure = true;
+    run.sel = -1;
+    const q = run.questions[i];
+    post({ type: "testFocus", index: run.map[i] });
+    $("t-qcap").textContent = "Énoncé · question " + (i + 1) + " sur " + run.questions.length;
+    $("t-prompt").innerHTML = renderMarkdown(q.prompt);
+    const data = $("t-data");
+    data.hidden = !q.data || q.data.length === 0;
+    $("t-data-b").textContent = "";
+    (q.data || []).forEach((d) => { const s = document.createElement("span"); s.textContent = d; $("t-data-b").appendChild(s); });
+    const box = $("t-answer");
+    box.textContent = "";
+    const cap = document.createElement("div");
+    cap.className = "tcap";
+    cap.textContent = q.kind === "qcm" ? "Ta réponse · un choix" : q.kind === "numeric" ? "Ta réponse · valeur et unité" : "Ta réponse · rédige";
+    box.appendChild(cap);
+    const valid = document.createElement("button");
+    valid.type = "button";
+    valid.className = "tvalid";
+    valid.textContent = "Valider";
+    valid.disabled = true;
+    let read = () => null;
+    if (q.kind === "qcm") {
+      q.choices.forEach((c, k) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "opt-q";
+        b.innerHTML = "<b>" + String.fromCharCode(65 + k) + "</b><span>" + esc(c) + "</span>";
+        b.addEventListener("click", () => {
+          run.sel = k;
+          box.querySelectorAll(".opt-q").forEach((x, n) => x.classList.toggle("on", n === k));
+          valid.disabled = false;
+        });
+        box.appendChild(b);
+      });
+      read = () => ({ choice: run.sel });
+    } else if (q.kind === "numeric") {
+      const row = document.createElement("div");
+      row.className = "tfield";
+      const field = document.createElement("input");
+      field.type = "text";
+      field.inputMode = "decimal";
+      field.autocomplete = "off";
+      field.setAttribute("aria-label", "Valeur");
+      field.placeholder = "0";
+      row.appendChild(field);
+      let unit = null;
+      if (q.unitChoices && q.unitChoices.length) {
+        unit = document.createElement("select");
+        unit.setAttribute("aria-label", "Unité");
+        q.unitChoices.forEach((u) => { const o = document.createElement("option"); o.value = u; o.textContent = u; unit.appendChild(o); });
+        unit.insertBefore(Object.assign(document.createElement("option"), { value: "", textContent: "unité…" }), unit.firstChild);
+        unit.selectedIndex = 0;
+        row.appendChild(unit);
+      } else if (q.unit) {
+        const u = document.createElement("span");
+        u.className = "tmuted";
+        u.style.alignSelf = "center";
+        u.textContent = q.unit;
+        row.appendChild(u);
+      }
+      box.appendChild(row);
+      const ready = () => { valid.disabled = !field.value.trim() || (unit && !unit.value); };
+      field.addEventListener("input", ready);
+      if (unit) unit.addEventListener("change", ready);
+      field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !valid.disabled) { e.preventDefault(); valid.click(); } });
+      read = () => ({ value: field.value, unit: unit ? unit.value : "" });
+      setTimeout(() => field.focus(), 60);
+    } else {
+      const area = document.createElement("textarea");
+      area.setAttribute("aria-label", "Ta réponse");
+      area.placeholder = "En une ou deux phrases…";
+      area.addEventListener("input", () => { valid.disabled = !area.value.trim(); });
+      box.appendChild(area);
+      read = () => ({ text: area.value });
+      setTimeout(() => area.focus(), 60);
+    }
+    box.appendChild(sureRow());
+    valid.addEventListener("click", () => {
+      const answer = read();
+      valid.disabled = true;
+      valid.textContent = q.kind === "open" ? "Phiby corrige…" : "…";
+      box.querySelectorAll("input, select, textarea, .opt-q, .tsure button").forEach((x) => { x.disabled = true; });
+      post(Object.assign({ type: "testAnswer", index: run.map[i] }, answer));
+    });
+    box.appendChild(valid);
+    renderDots();
+    updateHintButton();
+  }
+
+  function onTestResult(m) {
+    const run = T.run;
+    if (!run) return;
+    const k = run.map.indexOf(m.index);
+    if (k < 0 || run.done[k]) return;
+    const sure = run.sure;
+    const penalty = (run.hintsByQ[k] || 0) * 0.5;
+    const points = m.ok ? Math.max(0, (sure ? 1 : 0.5) - penalty) : sure ? -0.5 : 0;
+    run.done[k] = { ok: m.ok, points, correct: m.correct, comment: m.comment };
+    run.points += points;
+    run.streak = m.ok ? run.streak + 1 : 0;
+    run.best = Math.max(run.best, run.streak);
+    const pill = $("t-streak");
+    pill.textContent = "×" + run.streak + " série";
+    pill.classList.remove("bump"); void pill.offsetWidth; if (m.ok) pill.classList.add("bump");
+    if (m.ok) { const mascot = $("mascot"); mascot.classList.remove("hop"); void mascot.offsetWidth; mascot.classList.add("hop"); }
+    renderDots();
+    updateHintButton();
+    const box = $("t-answer");
+    const q = run.questions[k];
+    if (q.kind === "qcm") {
+      box.querySelectorAll(".opt-q").forEach((b, n) => {
+        const good = q.choices[n] === m.correct;
+        b.classList.toggle("good", good);
+        b.classList.toggle("bad", !good && b.classList.contains("on"));
+        b.classList.remove("on");
+      });
+    }
+    box.querySelectorAll(".tvalid, .tsure, .tmuted").forEach((x) => x.remove());
+    const fb = document.createElement("div");
+    fb.className = "tfb " + (m.ok ? "ok" : "ko");
+    fb.innerHTML = "<b>" + (m.ok ? "Bonne réponse" : "Pas tout à fait") + "</b>" + (m.ok ? "" : "Réponse attendue : " + esc(m.correct) + ". ") + esc(m.comment || "");
+    box.appendChild(fb);
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "tvalid";
+    next.textContent = k + 1 < run.questions.length ? "Question suivante" : "Voir le bilan";
+    next.addEventListener("click", () => { if (k + 1 < run.questions.length) showQuestion(k + 1); else finishTest(); });
+    box.appendChild(next);
+    setTimeout(() => next.focus(), 60);
+  }
+
+  function finishTest() {
+    const run = T.run;
+    if (!run) return;
+    stopTimer();
+    const okCount = run.questions.filter((_, k) => run.done[k] && run.done[k].ok).length;
+    const record = Number(store.get("phiby-test-best") || 0);
+    const newRecord = run.best > record;
+    if (newRecord) store.set("phiby-test-best", String(run.best));
+    const box = $("t-report");
+    box.textContent = "";
+    const scores = document.createElement("div");
+    scores.className = "tscores";
+    scores.innerHTML =
+      '<div class="tscore main"><b>' + okCount + " / " + run.questions.length + "</b><span>bonnes réponses</span></div>" +
+      '<div class="tscore' + (newRecord ? " record" : "") + '"><b>×' + run.best + "</b><span>" + (newRecord ? "nouveau record ★" : "meilleure série · record " + record) + "</span></div>" +
+      '<div class="tscore"><b>' + fmt(Math.max(0, run.points)) + "</b><span>points · " + run.hints + " indice" + (run.hints > 1 ? "s" : "") + "</span></div>";
+    box.appendChild(scores);
+    const cap = document.createElement("div");
+    cap.className = "tlabel";
+    cap.textContent = "Question par question";
+    box.appendChild(cap);
+    const missed = [];
+    run.questions.forEach((q, k) => {
+      const r = run.done[k];
+      if (!r || !r.ok) missed.push(k);
+      const row = document.createElement("div");
+      row.className = "trow " + (r && r.ok ? "ok" : "ko");
+      row.style.animationDelay = (k * 40) + "ms";
+      const note = !r ? "pas répondu" : r.ok ? "" : "attendu : " + r.correct + (r.comment ? " — " + r.comment : "");
+      row.innerHTML = "<i>" + (r && r.ok ? "✓" : "✗") + "</i><div><span>" + esc((k + 1) + " · " + q.prompt) + "</span>" + (note ? "<small>" + esc(note) + "</small>" : "") + "</div>";
+      box.appendChild(row);
+    });
+    const foot = document.createElement("div");
+    foot.className = "tfoot";
+    if (missed.length) {
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "tgo alt";
+      again.textContent = "Refaire les " + (missed.length > 1 ? missed.length + " ratées" : "ratée");
+      again.addEventListener("click", () => startRun(run.title, missed.map((k) => run.questions[k]), missed.map((k) => run.map[k])));
+      foot.appendChild(again);
+    }
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "tgo";
+    close.textContent = "Terminer";
+    close.addEventListener("click", closeTest);
+    foot.appendChild(close);
+    box.appendChild(foot);
+    setTestState("report");
+    test.scrollTop = 0;
   }
 
   // ------------------------------------------------------------------ Messages de l'application
@@ -581,12 +906,26 @@
     renderAll();
   }
 
-  if (host) {
-    host.addEventListener("message", (e) => {
-      const m = e.data;
+  function handleMessage(m) {
       switch (m && m.type) {
         case "init": init(m); break;
         case "providers": applyProviders(m.providers, null); break;
+        case "test": {
+          if (m.state === "failed") {
+            $("t-gen-text").textContent = m.message || "Le test n'a pas pu être fabriqué.";
+            $("t-gen").querySelector(".spin").hidden = true;
+            $("t-gen-cancel").textContent = "Retour au réglage";
+            $("t-gen-cancel").dataset.back = "1";
+            setTestState("gen");
+          }
+          break;
+        }
+        case "testQuestions": {
+          const qs = m.questions || [];
+          if (test.dataset.state === "gen" && qs.length) startRun(m.title || "Test", qs, qs.map((_, i) => i));
+          break;
+        }
+        case "testResult": onTestResult(m); break;
         case "openDoc": {
           state.openDoc = m.name ? { name: m.name, app: m.app || "" } : null;
           // Un fichier qui n'est plus ouvert ne reste pas autorisé.
@@ -605,10 +944,10 @@
         case "focus": input.focus(); closePopover(); closeSlash(); break;
         case "mascot": { const el = $("mascot"); el.classList.remove("hop"); void el.offsetWidth; el.classList.add("hop"); break; }
       }
-    });
   }
+  if (host) host.addEventListener("message", (e) => handleMessage(e.data));
 
-  window.__phibyDebug = { addUser, state, setSubject: (s) => { state.choice.subject = s; renderChoice(); }, runCommand: (name, args) => runCommand(COMMANDS.find((c) => c.name === name), args || "") }; // aperçu de développement (UiPreview)
+  window.__phibyDebug = { addUser, state, handle: handleMessage, click: (id) => $(id).click(), setSubject: (s) => { state.choice.subject = s; renderChoice(); }, runCommand: (name, args) => runCommand(COMMANDS.find((c) => c.name === name), args || "") }; // aperçu de développement (UiPreview)
   renderSuggestions();
   post({ type: "ready" });
 })();

@@ -24,6 +24,33 @@
     </header>
     <div class="subjbar" aria-hidden="true"></div>
 
+    <section class="test" id="test" data-state="config" hidden aria-label="Test">
+      <div class="tview tcfg" id="t-config">
+        <div class="tnote">Je te teste sur ce que je vois : <b>ton écran, ton fichier ouvert ou ton dossier</b> (active-les avec le +), sinon sur le programme. Règle le test, puis lance-le.</div>
+        <div class="tgroup"><div class="tlabel">Durée</div><div class="tseg" data-key="minutes"><button type="button" data-v="5">5 min</button><button type="button" data-v="10" class="on">10 min</button><button type="button" data-v="20">20 min</button><button type="button" data-v="0">Sans</button></div></div>
+        <div class="tgroup"><div class="tlabel">Nombre de questions</div><div class="tseg" data-key="questions"><button type="button" data-v="5">5</button><button type="button" data-v="8" class="on">8</button><button type="button" data-v="12">12</button></div></div>
+        <div class="tgroup"><div class="tlabel">Forme des réponses</div><div class="tseg" data-key="form"><button type="button" data-v="qcm">QCM</button><button type="button" data-v="free">Libre</button><button type="button" data-v="mixed" class="on">Mixte</button></div></div>
+        <div class="tgroup"><div class="tlabel">Niveau</div><div class="tseg" data-key="level"><button type="button" data-v="facile">Facile</button><button type="button" data-v="controle" class="on">Contrôle</button><button type="button" data-v="difficile">Difficile</button></div></div>
+        <button class="tswitch on" id="t-hints" type="button" role="switch" aria-checked="true"><span>Indices autorisés <small>3 au plus, chacun retire ½ point</small></span><i></i></button>
+        <div class="tfoot"><button class="tgo" id="t-go" type="button">Lancer le test</button><button class="tlink" id="t-cancel" type="button">Annuler</button></div>
+      </div>
+      <div class="tview tgen" id="t-gen">
+        <div class="spin" aria-hidden="true"><i></i><i></i><i></i></div>
+        <p id="t-gen-text">Phiby prépare ton test…</p>
+        <button class="tlink" id="t-gen-cancel" type="button">Annuler</button>
+      </div>
+      <div class="tview trun" id="t-run">
+        <div class="thead"><b id="t-title">Test</b><span class="tpill" id="t-timer">10:00</span><span class="tpill hot" id="t-streak">×0 série</span><button class="tlink" id="t-quit" type="button">Quitter</button></div>
+        <div class="tdots" id="t-dots"></div>
+        <div class="tsplit">
+          <div class="tq"><div class="tcap" id="t-qcap">Énoncé</div><div class="tprompt md" id="t-prompt"></div><div class="tdata" id="t-data" hidden><div class="tdata-h">Données</div><div class="tdata-b" id="t-data-b"></div></div></div>
+          <div class="ta" id="t-answer"></div>
+        </div>
+        <div class="thintbar"><button class="tpill rose" id="t-hint" type="button">Indice</button><span class="tmuted" id="t-hintnote">chaque indice retire ½ point</span></div>
+      </div>
+      <div class="tview treport" id="t-report"></div>
+    </section>
+
     <main class="chat" id="chat" aria-live="polite">
       <div class="empty" id="empty">
         <div class="empty-mascot"><i></i></div>

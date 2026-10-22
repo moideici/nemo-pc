@@ -175,6 +175,42 @@ internal static class UiPreview
         if (!string.IsNullOrEmpty(subject)) await w.RunScriptAsync("window.__phibyDebug.setSubject(" + System.Text.Json.JsonSerializer.Serialize(subject) + ")");
         w.PushOpenDocument(new NemoPc.Core.Ai.OpenDocument("Devoir-suites.docx", "", "Word"));
         w.PushExtraFolder(Environment.GetEnvironmentVariable("NEMO_PREVIEW_EXTRA"));
+        var testMode = Environment.GetEnvironmentVariable("NEMO_PREVIEW_TEST");
+        if (!string.IsNullOrEmpty(testMode))
+        {
+            if (testMode != "config") w.Width = 760;
+            await Task.Delay(300);
+            await w.RunScriptAsync("window.__phibyDebug.runCommand('teste-moi')");
+            if (testMode != "config")
+            {
+                await w.RunScriptAsync("window.__phibyDebug.click('t-go')");
+                await w.RunScriptAsync("""
+                    window.__phibyDebug.handle({ type: "testQuestions", title: "Énergie cinétique", questions: [
+                      { kind: "qcm", prompt: "Quelle est l'expression de l'énergie cinétique ?", data: [], choices: ["½ m v²", "m v", "m g h", "m / v"], unit: "", unitChoices: [] },
+                      { kind: "numeric", prompt: "Un chariot roule sans frottements. Calcule son énergie cinétique.", data: ["m = 1,2 kg", "v = 3 m/s"], choices: [], unit: "", unitChoices: ["J", "kJ", "W", "N"] },
+                      { kind: "open", prompt: "Énonce le théorème de l'énergie cinétique.", data: [], choices: [], unit: "", unitChoices: [] },
+                      { kind: "qcm", prompt: "Si la vitesse double, l'énergie cinétique…", data: [], choices: ["double", "est multipliée par 4", "ne change pas"], unit: "", unitChoices: [] }] });
+                    """);
+                await Task.Delay(300);
+                await w.RunScriptAsync("document.querySelectorAll('.opt-q')[0].click(); document.querySelector('.tvalid').click();");
+                await w.RunScriptAsync("window.__phibyDebug.handle({ type: 'testResult', index: 0, ok: true, correct: '½ m v²', comment: 'Définition du cours.' })");
+                await w.RunScriptAsync("document.querySelector('#t-answer .tvalid').click()");
+                await Task.Delay(300);
+                await w.RunScriptAsync("document.querySelector('.tfield input').value = '5,4'; document.querySelector('.tfield input').dispatchEvent(new Event('input')); var u=document.querySelector('.tfield select'); u.value='kJ'; u.dispatchEvent(new Event('change')); document.querySelector('.tvalid').click();");
+                await w.RunScriptAsync("window.__phibyDebug.handle({ type: 'testResult', index: 1, ok: false, correct: '5,4 J', comment: 'Bonne valeur, mais pas la bonne unité.' })");
+                if (testMode == "report")
+                {
+                    await w.RunScriptAsync("document.getElementById('t-quit').click()");
+                }
+                else
+                {
+                    await w.RunScriptAsync("window.__phibyDebug.addUser('/indice'); document.getElementById('t-streak')");
+                    w.BeginAssistant();
+                    w.AppendAssistant("Pense à ce que tu as converti : l'énergie s'exprime en **joules** quand m est en kg et v en m/s.");
+                    w.EndAssistant();
+                }
+            }
+        }
         await Task.Delay(300); // les messages vers la page arrivent après le script qui suit : on leur laisse le temps
         switch (Environment.GetEnvironmentVariable("NEMO_PREVIEW_MENU"))
         {

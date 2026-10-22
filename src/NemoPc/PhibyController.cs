@@ -1,3 +1,4 @@
+using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 using NemoPc.Core.Ai;
@@ -32,6 +33,9 @@ internal sealed class PhibyController : IDisposable
     private bool _unavailableNotified;
     private PhibyPermissions _permissions = PhibyPermissions.None;
     private string _extraFolder = "";
+    private IReadOnlyList<TestQuestion> _testQuestions = [];
+    private CancellationTokenSource? _testRun;
+    private int _testFocus = -1;
 
     public PhibyController(TrayController tray, Func<bool> isLocked, Func<Task<string?>> studentName, Action<string> openSection)
     {
@@ -111,6 +115,11 @@ internal sealed class PhibyController : IDisposable
         window.StopRequested += () => _running?.Cancel();
         window.NewConversationRequested += NewConversation;
         window.PickFolderRequested += PickExtraFolder;
+        window.TestStartRequested += (spec, choice) => _ = StartTestAsync(spec, choice);
+        window.TestAnswered += answer => _ = GradeAsync(answer);
+        window.TestHintRequested += (index, number) => _ = HintAsync(index, number);
+        window.TestFocusChanged += index => _testFocus = index;
+        window.TestEnded += EndTest;
         window.ClearFolderRequested += () => { _extraFolder = ""; _window?.PushExtraFolder(null); };
         window.ChoiceChanged += choice => _permissions = choice.Permissions;
         window.ActionRequested += id => _openSection(id == "settings" ? "Réglages:ia" : "Phiby");
@@ -269,7 +278,7 @@ internal sealed class PhibyController : IDisposable
         try
         {
             await EnsureCoursesAsync(cts.Token);
-            var system = PhibyPrompt.Build(prefs.Style, choice.Permissions, !string.IsNullOrWhiteSpace(prefs.CoursesFolder), _name, DateTimeOffset.Now, choice.Subject);
+            var system = PhibyPrompt.Build(prefs.Style, choice.Permissions, !string.IsNullOrWhiteSpace(prefs.CoursesFolder), _name, DateTimeOffset.Now, choice.Subject) + TestContext();
             await _chat.AskAsync(client, new ModelEffort(model, effort), system, text, OnAgentEvent, cts.Token);
         }
         catch (OperationCanceledException)
@@ -292,6 +301,144 @@ internal sealed class PhibyController : IDisposable
             window.EndAssistant();
             window.SetBusy(false);
         }
+    }
+
+    // ------------------------------------------------------------------ « /teste-moi » : un test dans le panneau
+
+    /// <summary>Pendant un test, le prof sait quelle question l'élève a sous les yeux : il l'aide (méthode, indice) sans JAMAIS donner la réponse.</summary>
+    private string TestContext() => _testQuestions.Count > 0 && _testFocus >= 0 && _testFocus < _testQuestions.Count
+        ? $"\n\nTEST EN COURS : l'élève passe un test et regarde la question {_testFocus + 1} sur {_testQuestions.Count} : « {_testQuestions[_testFocus].Prompt} ». " +
+          "Aide-le à comprendre (méthode, notion, indice) mais ne donne JAMAIS la réponse à cette question ni aux suivantes."
+        : "";
+
+    private (string Model, string Effort)? Resolve(PhibyChoice choice, out ProviderInfo? info, out string? problem)
+    {
+        info = AiProviders.Find(choice.Provider);
+        problem = null;
+        if (info is null || AiRuntime.NotReadyReason(choice.Provider) is { } reason)
+        {
+            problem = $"{info?.Label ?? "Ce fournisseur"} : {AiRuntime.NotReadyReason(choice.Provider) ?? "indisponible"}. Connecte-le dans les réglages.";
+            return null;
+        }
+        return (string.IsNullOrWhiteSpace(choice.Model) ? info.DefaultModel : choice.Model, info.HasEffort(choice.Effort) ? choice.Effort : info.DefaultEffort);
+    }
+
+    /// <summary>Une question posée au prof, une réponse complète (jamais montrée dans la conversation) : fabriquer un test, corriger une rédaction, trouver un indice.</summary>
+    private async Task<string> AskOnceAsync(PhibyChoice choice, string system, string question, bool withTools, CancellationToken ct)
+    {
+        var resolved = Resolve(choice, out _, out var problem) ?? throw new LlmException(problem ?? "Fournisseur indisponible.");
+        var client = AiRuntime.CreateClient(choice.Provider, choice.AccountId)!;
+        var chat = withTools ? NewChat() : new PhibyChat([]);
+        var reply = new StringBuilder();
+        await chat.AskAsync(client, new ModelEffort(resolved.Model, resolved.Effort), system, question, evt => { if (evt is AgentText text) reply.Append(text.Text); }, ct);
+        return reply.ToString();
+    }
+
+    private async Task StartTestAsync(TestSpec spec, PhibyChoice choice)
+    {
+        if (_window is null) return;
+        var window = _window;
+        _testRun?.Cancel();
+        var cts = new CancellationTokenSource();
+        _testRun = cts;
+        _permissions = choice.Permissions;
+        window.PushTest("generating");
+        try
+        {
+            await EnsureCoursesAsync(cts.Token);
+            var prefs = AiRuntime.Prefs.Phiby;
+            var hasContext = choice.Permissions.Screen || choice.Permissions.OpenFile || choice.Permissions.Folder;
+            var system = PhibyPrompt.Build(TeachingStyle.Direct, choice.Permissions, !string.IsNullOrWhiteSpace(prefs.CoursesFolder), _name, DateTimeOffset.Now, choice.Subject) +
+                "\n\nTU PRÉPARES UN TEST : tu réponds uniquement par le JSON demandé, jamais par une conversation.";
+            var reply = await AskOnceAsync(choice, system, PhibyTestPrompt.Build(spec, choice.Subject, hasContext), withTools: true, cts.Token);
+            var (title, questions) = PhibyTestPrompt.Parse(reply);
+            if (cts.IsCancellationRequested) return;
+            if (questions.Count == 0)
+            {
+                Log.Warn("Phiby : test illisible : " + (reply.Length > 200 ? reply[..200] : reply));
+                window.PushTest("failed", "Phiby n'a pas réussi à fabriquer le test. Réessaie, ou donne-lui plus de contexte avec le « + » (écran, fichier ouvert, dossier).");
+                return;
+            }
+            _testQuestions = questions;
+            _testFocus = 0;
+            window.SetWide(true);
+            window.PushTestQuestions(string.IsNullOrWhiteSpace(title) ? "Test" : title, questions);
+        }
+        catch (OperationCanceledException) { /* l'élève a annulé */ }
+        catch (Exception ex) when (ex is LlmException or HttpRequestException or InvalidOperationException)
+        {
+            Log.Warn("Phiby : test impossible : " + ex.Message);
+            window.PushTest("failed", ex.Message);
+        }
+    }
+
+    private async Task GradeAsync(TestAnswerRequest answer)
+    {
+        if (_window is null || answer.Index < 0 || answer.Index >= _testQuestions.Count) return;
+        var window = _window;
+        var q = _testQuestions[answer.Index];
+        switch (q.Kind)
+        {
+            case "qcm":
+                window.PushTestResult(answer.Index, answer.Choice == q.CorrectIndex, q.Choices[q.CorrectIndex], q.Explanation);
+                break;
+            case "numeric":
+            {
+                var verdict = NumericAnswer.Check(q, answer.Value, answer.Unit);
+                var note = verdict.Given is null ? "Je n'ai pas lu de nombre dans ta réponse."
+                    : verdict.ValueOk && !verdict.UnitOk ? "Bonne valeur, mais pas la bonne unité."
+                    : !verdict.ValueOk && verdict.UnitOk ? "L'unité est bonne, mais pas la valeur." : "";
+                window.PushTestResult(answer.Index, verdict.Ok, NumericAnswer.Display(q), string.Join(' ', new[] { note, q.Explanation }.Where(t => t.Length > 0)));
+                break;
+            }
+            default:
+            {
+                var cts = _testRun ?? new CancellationTokenSource();
+                try
+                {
+                    var reply = await AskOnceAsync(_choiceForTest(), "Tu es le professeur qui corrige un test.", PhibyTestPrompt.GradeOpen(q, answer.Text ?? ""), withTools: false, cts.Token);
+                    var grade = PhibyTestPrompt.ParseGrade(reply);
+                    window.PushTestResult(answer.Index, grade?.Ok ?? false, q.Reference, grade is { } g && g.Comment.Length > 0 ? g.Comment : grade is null ? "Je n'ai pas pu corriger : compare avec la réponse attendue." : q.Explanation);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log.Warn("Phiby : correction impossible : " + ex.Message);
+                    window.PushTestResult(answer.Index, false, q.Reference, "Je n'ai pas pu corriger (" + ex.Message + "). Compare avec la réponse attendue.");
+                }
+                break;
+            }
+        }
+    }
+
+    private PhibyChoice _lastTestChoice = new(AiProviders.OpenAi, null, "", "auto", null, PhibyPermissions.None);
+    private PhibyChoice _choiceForTest() => _window?.Choice ?? _lastTestChoice;
+
+    private async Task HintAsync(int index, int number)
+    {
+        if (_window is null || index < 0 || index >= _testQuestions.Count) return;
+        var window = _window;
+        try
+        {
+            window.SetActivity("Phiby cherche un indice…");
+            var text = await AskOnceAsync(_choiceForTest(), "Tu es un professeur bienveillant qui donne un indice, jamais la réponse.", PhibyTestPrompt.Hint(_testQuestions[index], number), withTools: false, (_testRun ?? new CancellationTokenSource()).Token);
+            window.BeginAssistant();
+            window.AppendAssistant(text.Trim());
+            window.EndAssistant();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            window.ShowNotice("Pas d'indice cette fois : " + ex.Message, error: false);
+        }
+        finally { window.SetActivity(""); }
+    }
+
+    private void EndTest()
+    {
+        _testRun?.Cancel();
+        _testRun = null;
+        _testQuestions = [];
+        _testFocus = -1;
+        _window?.SetWide(false);
     }
 
     private void OnAgentEvent(AgentEvent evt)

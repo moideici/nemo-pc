@@ -12,6 +12,9 @@ using Forms = System.Windows.Forms;
 namespace NemoPc;
 
 /// <summary>Le choix fait dans le panneau pour la prochaine question (fournisseur, compte, modèle, effort, prof, autorisations).</summary>
+/// <summary>La réponse donnée à une question d'un test : un choix (QCM), une valeur et une unité (numérique) ou un texte (rédaction).</summary>
+internal sealed record TestAnswerRequest(int Index, int Choice, string? Value, string? Unit, string? Text);
+
 internal sealed record PhibyChoice(string Provider, string? AccountId, string Model, string Effort, string? Subject, PhibyPermissions Permissions);
 
 /// <summary>
@@ -43,6 +46,14 @@ internal sealed class PhibyWindow : Window
     public event Action? PickFolderRequested;
     /// <summary>L'élève retire le dossier ajouté.</summary>
     public event Action? ClearFolderRequested;
+    /// <summary>« /teste-moi » : le réglage du test et le choix en cours (fournisseur, modèle, prof, autorisations).</summary>
+    public event Action<TestSpec, PhibyChoice>? TestStartRequested;
+    public event Action<TestAnswerRequest>? TestAnswered;
+    /// <summary>Un indice demandé pour la question (index, numéro de l'indice).</summary>
+    public event Action<int, int>? TestHintRequested;
+    /// <summary>La question affichée a changé (le prof sait où en est l'élève quand il discute).</summary>
+    public event Action<int>? TestFocusChanged;
+    public event Action? TestEnded;
 
     public PhibyWindow()
     {
@@ -118,6 +129,26 @@ internal sealed class PhibyWindow : Window
                     break;
                 case "stop": StopRequested?.Invoke(); break;
                 case "new": NewConversationRequested?.Invoke(); break;
+                case "testStart":
+                {
+                    var spec = root.GetProperty("spec");
+                    int Int(string name, int fallback) => spec.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
+                    string Text(string name, string fallback) => spec.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
+                    var form = Text("form", "mixed") switch { "qcm" => TestForm.Qcm, "free" => TestForm.Free, _ => TestForm.Mixed };
+                    var test = new TestSpec(Int("minutes", 10), Int("questions", 8), form, Text("level", "controle"), !spec.TryGetProperty("hints", out var h) || h.ValueKind != JsonValueKind.False).Normalized();
+                    _choice = ReadChoice(root.GetProperty("choice"));
+                    TestStartRequested?.Invoke(test, _choice);
+                    break;
+                }
+                case "testAnswer":
+                {
+                    string? Text(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                    TestAnswered?.Invoke(new TestAnswerRequest(root.GetProperty("index").GetInt32(), root.TryGetProperty("choice", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : -1, Text("value"), Text("unit"), Text("text")));
+                    break;
+                }
+                case "testHint": TestHintRequested?.Invoke(root.GetProperty("index").GetInt32(), root.GetProperty("number").GetInt32()); break;
+                case "testFocus": TestFocusChanged?.Invoke(root.GetProperty("index").GetInt32()); break;
+                case "testEnd": TestEnded?.Invoke(); break;
                 case "pickFolder": PickFolderRequested?.Invoke(); break;
                 case "clearFolder": ClearFolderRequested?.Invoke(); break;
                 case "hide": Hide(); break;
@@ -224,6 +255,30 @@ internal sealed class PhibyWindow : Window
     /// <summary>Le dossier ajouté à cette conversation (null = aucun).</summary>
     public void PushExtraFolder(string? folder) => Send(new { type = "extraFolder", name = string.IsNullOrWhiteSpace(folder) ? null : Path.GetFileName(folder.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : folder });
 
+    /// <summary>L'état du test côté page : « generating » (le prof fabrique les questions) ou « failed » (avec la raison).</summary>
+    public void PushTest(string state, string? message = null) => Send(new { type = "test", state, message });
+
+    /// <summary>Les questions du test, SANS les réponses : la correction se fait ici, côté application.</summary>
+    public void PushTestQuestions(string title, IReadOnlyList<TestQuestion> questions) => Send(new
+    {
+        type = "testQuestions",
+        title,
+        questions = questions.Select(q => new { kind = q.Kind, prompt = q.Prompt, data = q.Data, choices = q.Choices, unit = q.UnitChoices.Count > 0 ? "" : q.Unit, unitChoices = q.UnitChoices })
+    });
+
+    public void PushTestResult(int index, bool ok, string correct, string comment) => Send(new { type = "testResult", index, ok, correct, comment });
+
+    private Forms.Screen? _screen;
+    private bool _wide;
+
+    /// <summary>Élargit le panneau pour un test (énoncé et réponse côte à côte), ou le remet à sa largeur normale.</summary>
+    public void SetWide(bool wide)
+    {
+        if (_wide == wide || _screen is null) return;
+        _wide = wide;
+        _ = PlaceOnAsync(_screen);
+    }
+
     public void BeginAssistant() => Send(new { type = "assistantStart" });
     public void AppendAssistant(string delta) => Send(new { type = "delta", text = delta });
     public void EndAssistant() => Send(new { type = "assistantEnd" });
@@ -286,7 +341,10 @@ internal sealed class PhibyWindow : Window
         var work = screen.WorkingArea;
         var handle = new WindowInteropHelper(this).EnsureHandle();
         var scale = ScaleOf(screen);
-        var width = (int)Math.Min(work.Width * 0.5, Math.Max(work.Width / 6.0, 400 * scale));
+        _screen = screen;
+        var width = _wide
+            ? (int)Math.Min(work.Width * 0.6, Math.Max(work.Width * 0.34, 720 * scale))
+            : (int)Math.Min(work.Width * 0.5, Math.Max(work.Width / 6.0, 400 * scale));
         var x = work.Right - width;
         const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
         NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, x, work.Top, 260, 260, flags);   // arrive sur le bon écran
