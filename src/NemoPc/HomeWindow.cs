@@ -285,7 +285,8 @@ internal sealed class HomeWindow : Window
             LastExercise: () => _tray.OnLastExercise?.Invoke(),
             OpenSite: route => _tray.OnOpenSite?.Invoke(route),
             OpenPhiby: () => _tray.OnOpenPhiby?.Invoke(),
-            OpenSettings: tab => OpenSection("Réglages:" + tab)),
+            OpenSettings: tab => OpenSection("Réglages:" + tab),
+            AskPhiby: question => _tray.OnAskPhiby?.Invoke(question)),
             _home, _tray.NextSessionText, () => _runner.IsLocked, _taught, () => _tray.PhibyHotkeyText());
         _page.Margin = new Thickness(32, 24, 28, 32);
         _page.Children.Add(dashboard.Build());

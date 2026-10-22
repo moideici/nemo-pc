@@ -33,6 +33,8 @@ internal sealed class TrayController : IDisposable
     public Action? OnOpenHome { get; set; }
     /// <summary>Ouvre Phiby, le compagnon de révision (même chose que son raccourci clavier).</summary>
     public Action? OnOpenPhiby { get; set; }
+    /// <summary>Une question tapée sur l'accueil : Phiby s'ouvre et la reçoit.</summary>
+    public Action<string>? OnAskPhiby { get; set; }
     /// <summary>Ouvre la fenêtre principale sur une section (« Réglages:ia », « Phiby »…).</summary>
     public Action<string>? OnOpenSection { get; set; }
     /// <summary>Le raccourci de Phiby en clair, pour le menu (« Ctrl+Alt+Space »).</summary>

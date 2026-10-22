@@ -151,6 +151,7 @@ public partial class App : System.Windows.Application
                 _home.OpenSection(section);
             }));
         _tray.OnOpenPhiby = _phiby.Open;
+        _tray.OnAskPhiby = _phiby.Ask;
         _tray.OnOpenSection = section => Dispatcher.BeginInvoke(() =>
         {
             _home ??= new HomeWindow(_tray, _runner);

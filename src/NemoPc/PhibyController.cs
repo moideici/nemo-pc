@@ -152,7 +152,10 @@ internal sealed class PhibyController : IDisposable
 
     public void Open() => _ = OpenAsync();
 
-    private async Task OpenAsync()
+    /// <summary>Ouvre Phiby et lui pose tout de suite la question tapée ailleurs (l'accueil).</summary>
+    public void Ask(string question) => _ = OpenAsync(question);
+
+    private async Task OpenAsync(string? question = null)
     {
         if (_isLocked())
         {
@@ -185,6 +188,7 @@ internal sealed class PhibyController : IDisposable
         window.Activate();
         NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(window).Handle);
         window.FocusInput();
+        if (!string.IsNullOrWhiteSpace(question)) window.PushPrefill(question.Trim(), send: true);
         _ = WarmUpAsync();
     }
 

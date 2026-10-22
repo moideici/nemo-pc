@@ -932,6 +932,11 @@
           if (!state.openDoc && state.choice.permissions.openFile) { state.choice.permissions.openFile = false; emitChoice(); } else renderCtx();
           break;
         }
+        case "prefill": {
+          if (m.send) { if (!state.busy) send(m.text); }
+          else { input.value = m.text || ""; grow(); input.focus(); }
+          break;
+        }
         case "extraFolder": state.extraFolder = m.name || null; renderCtx(); break;
         case "assistantStart": beginBot(); break;
         case "delta": appendDelta(m.text || ""); break;

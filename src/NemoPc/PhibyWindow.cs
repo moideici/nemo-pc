@@ -279,6 +279,9 @@ internal sealed class PhibyWindow : Window
         _ = PlaceOnAsync(_screen);
     }
 
+    /// <summary>Met du texte dans la saisie (et l'envoie si <paramref name="send"/>) : la question tapée sur l'accueil.</summary>
+    public void PushPrefill(string text, bool send) => Send(new { type = "prefill", text, send });
+
     public void BeginAssistant() => Send(new { type = "assistantStart" });
     public void AppendAssistant(string delta) => Send(new { type = "delta", text = delta });
     public void EndAssistant() => Send(new { type = "assistantEnd" });
