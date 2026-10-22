@@ -199,6 +199,10 @@ internal sealed class NativeBuildRun : IDisposable
 
     public string ProviderLabel { get; private set; } = "";
 
+    private readonly StreamPreview _preview = new();
+    /// <summary>Le texte lisible de la génération en cours (appelé depuis un fil d'arrière-plan).</summary>
+    public event Action<string>? PreviewChanged;
+
     /// <summary>Terminé en échec, avec la raison (jamais en cas d'annulation volontaire).</summary>
     public Task<string> Failed => _failed.Task;
 
@@ -246,7 +250,16 @@ internal sealed class NativeBuildRun : IDisposable
         {
             await mcp.ConnectAsync(_cts.Token).ConfigureAwait(false);
             var result = await SessionBuildAgent.RunAsync(client, mcp, choice, prompt,
-                e => { if (e is AgentToolStarted s) Log.Info($"Construction native : outil {s.Name}."); }, _cts.Token,
+                e =>
+                {
+                    switch (e)
+                    {
+                        case AgentText t: _preview.AddText(t.Text); break;
+                        case AgentToolArgs a: _preview.AddToolArgs(a.Name, a.Delta); break;
+                        case AgentToolStarted s: Log.Info($"Construction native : outil {s.Name}."); _preview.ToolStarted(s.Name, s.ArgumentsJson); break;
+                    }
+                    PreviewChanged?.Invoke(_preview.Render());
+                }, _cts.Token,
                 scan ? SessionBuildAgent.ScanSystemPrompt : null, scan ? SessionBuildAgent.IsScanDoneTool : null).ConfigureAwait(false);
             if (result.Published) Log.Info(scan ? "Tâche native terminée." : "Construction native : séance publiée.");
             else Fail(result.Error ?? "Le modèle n'a rien publié.");
