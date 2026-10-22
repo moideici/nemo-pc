@@ -20,6 +20,9 @@ internal static class AppPaths
     public static string PlanCache => Path.Combine(DataDir, "plan-cache.json");
     /// <summary>Clés d'API et jetons de connexion de l'IA, chaque valeur chiffrée avec DPAPI (voir SecretVault).</summary>
     /// <summary>Les modèles que chaque fournisseur propose, gardés d'un lancement à l'autre (voir ModelCatalogStore).</summary>
+    /// <summary>Les anciennes versions des fichiers que Phiby a modifiés (avec l'accord de l'élève).</summary>
+    public static string PhibyBackups => Path.Combine(DataDir, "phiby-sauvegardes");
+
     public static string ModelCatalog => Path.Combine(DataDir, "models-catalog.json");
     public static string Secrets => Path.Combine(DataDir, "secrets.json");
     public static string LogFile => Path.Combine(DataDir, "nemo-pc.log");

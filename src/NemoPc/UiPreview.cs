@@ -218,6 +218,7 @@ internal static class UiPreview
             case "slash": await w.RunScriptAsync("(function(){var i=document.getElementById('input');i.value='/';i.dispatchEvent(new Event('input'));})()"); break;
             case "subject": await w.RunScriptAsync("document.getElementById('subject-btn').click()"); break;
             case "model": await w.RunScriptAsync("document.getElementById('sel-model').click()"); break;
+            case "approve": Log.Info("APPROVE " + await w.RunScriptAsync("(function(){try{window.__phibyDebug.handle({ type: 'approve', id: 'x1', path: 'maths/suites.md', kind: 'Remplacer un passage', preview: 'Avant : 3. Apres : 2.' });return document.querySelectorAll('.approval').length}catch(e){return String(e)}})()")); break;
         }
         await Task.Delay(900);
         if (shotPath is null) return;

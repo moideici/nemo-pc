@@ -43,7 +43,9 @@ internal sealed class PhibyController : IDisposable
         _isLocked = isLocked;
         _studentName = studentName;
         _openSection = openSection;
-        _tools = new PhibyTools(() => _permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env, extraFolder: () => _extraFolder);
+        _tools = new PhibyTools(() => _permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env, extraFolder: () => _extraFolder,
+            control: new WindowsInputControl(), isOwnWindow: (x, y) => Application.Current.Dispatcher.Invoke(() => _window?.Contains(x, y) ?? false),
+            approver: new ChatApprover(() => _window), backupFolder: () => AppPaths.PhibyBackups);
         _chat = NewChat();
         _hotkey.Pressed += () => Application.Current.Dispatcher.BeginInvoke(Toggle);
         AiRuntime.Changed += OnPrefsChanged;
@@ -487,6 +489,13 @@ internal sealed class PhibyController : IDisposable
             _window.AllowClose = true;
             _window.Close();
         }
+    }
+
+    /// <summary>Demande l'accord de l'élève dans la conversation (le panneau affiche la modification et deux boutons).</summary>
+    private sealed class ChatApprover(Func<PhibyWindow?> window) : IPhibyApprover
+    {
+        public Task<bool> ApproveAsync(FileEditRequest request, CancellationToken ct) =>
+            window() is { } w ? w.RequestApprovalAsync(request, ct) : Task.FromResult(false);
     }
 
     /// <summary>Une source d'outils dont l'instance réelle n'existe pas encore à la création de la conversation (le MCP se connecte au premier usage).</summary>

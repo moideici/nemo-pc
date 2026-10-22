@@ -12,12 +12,25 @@ public interface IPhibyEnvironment
     string? ClipboardText();
     /// <summary>Le fichier ouvert dans l'application de la fenêtre active (Word, Excel, PowerPoint, un lecteur de PDF), ou null s'il n'y en a pas de reconnaissable.</summary>
     OpenDocument? OpenDocument();
+    /// <summary>Où est la dernière capture sur le bureau (pour convertir les coordonnées lues sur l'image), ou null si rien n'a été capturé.</summary>
+    CaptureGeometry? LastCapture => null;
+}
+
+/// <summary>Une modification de fichier proposée par Phiby, montrée à l'élève dans la conversation (« Autoriser » ou « Refuser »).</summary>
+public sealed record FileEditRequest(string Path, string Kind, string Preview);
+
+/// <summary>Demande l'accord de l'élève, dans la conversation, AVANT toute écriture. Sans accord (ou sans réponse), rien n'est écrit.</summary>
+public interface IPhibyApprover
+{
+    Task<bool> ApproveAsync(FileEditRequest request, CancellationToken ct);
 }
 
 /// <summary>
-/// Les outils LOCAUX de Phiby : écran, fenêtre active, presse-papiers, et UN dossier de cours. Chaque outil vérifie l'autorisation AU MOMENT de l'appel
-/// (<paramref name="permissions"/> est relue à chaque fois : l'élève peut les changer en cours de conversation) ; refusé, il explique au modèle
-/// comment demander à l'élève de l'activer. Lecture seule : aucun outil n'écrit, ne clique, ne tape ni ne lance rien.
+/// Les outils LOCAUX de Phiby : écran, fenêtre active, presse-papiers, un dossier de cours, le fichier ouvert — en LECTURE ; et, seulement avec les autorisations
+/// « Contrôler mon PC » (souris et clavier) et « Modifier mes fichiers » (chaque modification demande l'accord de l'élève dans la conversation), des actions. Chaque outil
+/// vérifie l'autorisation AU MOMENT de l'appel (<paramref name="permissions"/> est relue à chaque fois : l'élève peut les changer en cours de conversation) ; refusé, il
+/// explique au modèle comment demander à l'élève de l'activer. Garde-fous : fenêtres sensibles refusées, panneau de Phiby jamais visé, raccourcis dangereux interdits,
+/// écriture limitée aux dossiers autorisés et aux fichiers texte, sauvegarde avant chaque modification.
 /// </summary>
 public sealed class PhibyTools : IToolSource
 {
@@ -49,12 +62,21 @@ public sealed class PhibyTools : IToolSource
     private readonly IPhibyEnvironment _env;
     private readonly Func<IReadOnlyList<string>> _sensitiveTitles;
     private readonly Action<string>? _onSensitive;
+    private readonly IPhibyControl? _control;
+    private readonly Func<int, int, bool>? _isOwnWindow;
+    private readonly IPhibyApprover? _approver;
+    private readonly Func<string>? _backupFolder;
 
     public PhibyTools(Func<PhibyPermissions> permissions, Func<string> coursesFolder, IPhibyEnvironment env,
-        Func<IReadOnlyList<string>>? sensitiveTitles = null, Action<string>? onActivity = null, Func<string>? extraFolder = null)
+        Func<IReadOnlyList<string>>? sensitiveTitles = null, Action<string>? onActivity = null, Func<string>? extraFolder = null,
+        IPhibyControl? control = null, Func<int, int, bool>? isOwnWindow = null, IPhibyApprover? approver = null, Func<string>? backupFolder = null)
     {
         _permissions = permissions;
         _folder = coursesFolder;
+        _control = control;
+        _isOwnWindow = isOwnWindow;
+        _approver = approver;
+        _backupFolder = backupFolder;
         _extraFolder = extraFolder ?? (() => "");
         _env = env;
         _sensitiveTitles = sensitiveTitles ?? (() => DefaultSensitiveTitles);
@@ -75,7 +97,14 @@ public sealed class PhibyTools : IToolSource
         new("lire_fichier", "Lit un fichier du dossier de cours : texte, Word, PowerPoint, Excel (par pages de 30 000 caractères, paramètre « debut »), image ou PDF. Nécessite l'autorisation « Dossier ».",
             """{"type":"object","properties":{"chemin":{"type":"string","description":"Chemin relatif au dossier de cours"},"debut":{"type":"integer","description":"Position du premier caractère à lire (pagination)"},"source":{"type":"string","enum":["cours","supplementaire"],"description":"Quel dossier : « cours » (défaut) ou le dossier supplémentaire"}},"required":["chemin"]}"""),
         new("lire_fichier_ouvert", "Lit le fichier que l'élève a ouvert en ce moment dans Word, Excel, PowerPoint ou un lecteur de PDF (devoir, cours, copie). Nécessite l'autorisation « Fichier ouvert ».",
-            """{"type":"object","properties":{"debut":{"type":"integer","description":"Position du premier caractère à lire (pagination)"}}}""")
+            """{"type":"object","properties":{"debut":{"type":"integer","description":"Position du premier caractère à lire (pagination)"}}}"""),
+        new("controle_pc", "Contrôle la souris et le clavier de l'élève pour agir à sa place (cliquer, taper, raccourcis) : UNE liste d'actions exécutées à la suite, puis une capture du résultat. " +
+            "Toujours capture_ecran d'abord : les coordonnées x et y sont celles de CETTE image. Maximum 20 actions. Nécessite les autorisations « Contrôler mon PC » et « Mon écran ». " +
+            "Jamais de mot de passe ; jamais envoyer, supprimer, acheter ou fermer sans enregistrer sans que l'élève l'ait demandé clairement.",
+            """{"type":"object","properties":{"actions":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"type":{"type":"string","enum":["move","click","double_click","right_click","drag","scroll","type","key","wait"]},"x":{"type":"integer"},"y":{"type":"integer"},"to_x":{"type":"integer","description":"drag : point d'arrivée"},"to_y":{"type":"integer"},"text":{"type":"string","description":"type : le texte à taper (500 caractères au plus)"},"keys":{"type":"string","description":"key : un raccourci, ex. ctrl+c, enter, alt+tab (jamais la touche Windows ni Alt+F4)"},"amount":{"type":"integer","description":"scroll : crans de molette, négatif pour descendre"},"ms":{"type":"integer","description":"wait : millisecondes (3000 au plus)"}},"required":["type"]}}},"required":["actions"]}"""),
+        new("modifier_fichier", "Modifie ou crée un fichier TEXTE dans le dossier de cours (ou le dossier supplémentaire). L'élève voit la modification dans la conversation et doit l'AUTORISER à chaque fois ; une sauvegarde est gardée. " +
+            "Pour changer un passage : « remplacer » (le texte exact, présent UNE seule fois) et « par ». Pour créer ou réécrire un fichier : « contenu ». Nécessite l'autorisation « Modifier mes fichiers ».",
+            """{"type":"object","properties":{"chemin":{"type":"string","description":"Chemin relatif au dossier"},"source":{"type":"string","enum":["cours","supplementaire"]},"remplacer":{"type":"string","description":"Le passage exact à remplacer (une seule occurrence)"},"par":{"type":"string","description":"Le nouveau texte"},"contenu":{"type":"string","description":"Tout le contenu (création ou réécriture complète)"}},"required":["chemin"]}""")
     ];
 
     public bool Owns(string toolName) => Tools.Any(t => t.Name == toolName);
@@ -121,6 +150,31 @@ public sealed class PhibyTools : IToolSource
                 var start = args.RootElement.TryGetProperty("debut", out var d) && d.ValueKind == JsonValueKind.Number ? Math.Max(0, d.GetInt32()) : 0;
                 return Read(RootFor(Arg("source")), Arg("chemin"), start);
 
+            case "controle_pc":
+            {
+                if (!permissions.Control) return Refused("de contrôler son PC (souris et clavier)", "Contrôler mon PC");
+                if (!permissions.Screen) return new ToolOutcome("Le contrôle du PC demande aussi de voir l'écran : dis à l'élève de cocher « Mon écran » dans le menu « + ».", IsError: true);
+                if (_control is null) return new ToolOutcome("Le contrôle du PC n'est pas disponible ici.", IsError: true);
+                if (SensitiveWindow() is { } sensitiveWindow)
+                    return new ToolOutcome($"La fenêtre active (« {sensitiveWindow} ») semble sensible : aucune action. Demande à l'élève de le faire lui-même.", IsError: true);
+                var plan = ControlPlan.Parse(argumentsJson, out var planProblem);
+                if (plan is null) return new ToolOutcome("Actions refusées : " + planProblem, IsError: true);
+                if (_env.LastCapture is not { } geometry) return new ToolOutcome("Fais d'abord capture_ecran : les coordonnées se lisent sur cette image.", IsError: true);
+                var onScreen = ControlPlan.ToScreen(plan, geometry, out var pointProblem);
+                if (onScreen is null) return new ToolOutcome("Actions refusées : " + pointProblem, IsError: true);
+                if (_isOwnWindow is not null && onScreen.Any(a => a.Type is "move" or "click" or "double_click" or "right_click" or "scroll" or "drag" && (_isOwnWindow(a.X, a.Y) || (a.Type == "drag" && _isOwnWindow(a.ToX, a.ToY)))))
+                    return new ToolOutcome("Un point visé tombe sur le panneau de Phiby lui-même : vise l'autre côté de l'écran.", IsError: true);
+                _onSensitive?.Invoke("Phiby contrôle ton PC… (touche Échap pour l'arrêter)");
+                var done = await _control.RunAsync(onScreen, ct).ConfigureAwait(false);
+                await Task.Delay(450, ct).ConfigureAwait(false);
+                var after = await _env.CaptureScreenAsync(ct).ConfigureAwait(false);
+                return new ToolOutcome(done.Message, !done.Ok, after);
+            }
+
+            case "modifier_fichier":
+                if (!permissions.Edit) return Refused("de modifier ses fichiers", "Modifier mes fichiers");
+                return await EditFileAsync(RootFor(Arg("source")), Arg("chemin"), Arg("remplacer"), Arg("par"), Arg("contenu"), ct).ConfigureAwait(false);
+
             case "lire_fichier_ouvert":
                 if (!permissions.OpenFile) return Refused("l'accès au fichier qu'il a ouvert", "Fichier ouvert");
                 if (_env.OpenDocument() is not { } open)
@@ -138,6 +192,87 @@ public sealed class PhibyTools : IToolSource
         var title = _env.ActiveWindowTitle();
         if (string.IsNullOrWhiteSpace(title)) return null;
         return _sensitiveTitles().Any(k => !string.IsNullOrWhiteSpace(k) && title.Contains(k, StringComparison.OrdinalIgnoreCase)) ? title : null;
+    }
+
+    public const int MaxEditedFileBytes = 512 * 1024;
+    public const int MaxNewContentChars = 200_000;
+
+    /// <summary>Jamais écrits, même dans le dossier autorisé : des programmes et des scripts qui s'exécuteraient ensuite sans que l'élève s'en rende compte.</summary>
+    private static readonly HashSet<string> NeverWritten = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".dll", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".vbs", ".vbe", ".wsf", ".msi", ".lnk", ".scr", ".sys", ".reg", ".jar", ".hta", ".cpl", ".url", ".sh"
+    };
+
+    /// <summary>
+    /// Modifie (ou crée) un fichier TEXTE sous le dossier autorisé, après l'accord de l'élève dans la conversation. Un fichier texte seulement (jamais un programme ni un script),
+    /// 512 Ko au plus, un passage à remplacer qui n'existe qu'UNE fois, une sauvegarde de l'ancienne version, une écriture atomique. Sans demandeur d'accord : rien n'est écrit.
+    /// </summary>
+    private async Task<ToolOutcome> EditFileAsync(string root, string? relative, string? find, string? replacement, string? content, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(root)) return NoFolder();
+        if (_approver is null) return new ToolOutcome("La modification de fichiers n'est pas disponible ici (aucun moyen de demander l'accord de l'élève).", IsError: true);
+        if (string.IsNullOrWhiteSpace(relative)) return new ToolOutcome("« chemin » est requis.", IsError: true);
+        if (SafePath.Resolve(root, relative) is not { } path) return new ToolOutcome("Chemin hors du dossier autorisé : refusé.", IsError: true);
+        var extension = Path.GetExtension(path);
+        if (NeverWritten.Contains(extension)) return new ToolOutcome($"Un fichier « {extension} » est un programme ou un script : jamais écrit par Phiby.", IsError: true);
+        if (!TextExtensions.Contains(extension)) return new ToolOutcome($"Seuls les fichiers texte se modifient (« {extension} » ne l'est pas : Word, PDF, images ne sont pas modifiables).", IsError: true);
+        if (File.Exists(path) && (File.GetAttributes(path) & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReadOnly)) != 0)
+            return new ToolOutcome("Ce fichier est caché, système ou en lecture seule : refusé.", IsError: true);
+
+        var exists = File.Exists(path);
+        string before = "", after;
+        string kind;
+        if (find is not null)
+        {
+            if (!exists) return new ToolOutcome("Ce fichier n'existe pas : donne « contenu » pour le créer.", IsError: true);
+            if (find.Length == 0) return new ToolOutcome("« remplacer » ne peut pas être vide.", IsError: true);
+            if (new FileInfo(path).Length > MaxEditedFileBytes) return new ToolOutcome($"Fichier trop gros pour être modifié (limite {MaxEditedFileBytes / 1024} Ko).", IsError: true);
+            before = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
+            var first = before.IndexOf(find, StringComparison.Ordinal);
+            if (first < 0) return new ToolOutcome("Le passage à remplacer n'a pas été trouvé tel quel (relis le fichier d'abord).", IsError: true);
+            if (before.IndexOf(find, first + find.Length, StringComparison.Ordinal) >= 0) return new ToolOutcome("Le passage à remplacer existe plusieurs fois : donne-en un plus long, pour qu'il soit unique.", IsError: true);
+            after = before[..first] + (replacement ?? "") + before[(first + find.Length)..];
+            kind = "Remplacer un passage";
+        }
+        else if (content is not null)
+        {
+            if (exists && new FileInfo(path).Length > MaxEditedFileBytes) return new ToolOutcome($"Fichier trop gros pour être réécrit (limite {MaxEditedFileBytes / 1024} Ko).", IsError: true);
+            if (exists) before = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
+            after = content;
+            kind = exists ? "Réécrire tout le fichier" : "Créer le fichier";
+        }
+        else return new ToolOutcome("Donne « remplacer » et « par » (changer un passage) ou « contenu » (créer ou réécrire).", IsError: true);
+        if (after.Length > MaxNewContentChars) return new ToolOutcome($"Contenu trop long (limite {MaxNewContentChars} caractères).", IsError: true);
+        if (before == after) return new ToolOutcome("Rien à changer : le fichier a déjà ce contenu.");
+
+        var shown = SafePath.Relative(root, path);
+        var approved = await _approver.ApproveAsync(new FileEditRequest(shown, kind, EditPreview(find ?? before, find is null ? after : replacement ?? "", find is null)), ct).ConfigureAwait(false);
+        if (!approved) return new ToolOutcome("L'élève a refusé cette modification : ne la refais pas, propose autre chose ou demande-lui ce qu'il veut.", IsError: true);
+
+        try
+        {
+            if (exists && _backupFolder?.Invoke() is { Length: > 0 } backups)
+            {
+                Directory.CreateDirectory(backups);
+                File.Copy(path, Path.Combine(backups, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Path.GetFileName(path)}"), overwrite: true);
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + ".phiby.tmp";
+            await File.WriteAllTextAsync(temp, after, new UTF8Encoding(false), ct).ConfigureAwait(false);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new ToolOutcome("Écriture impossible : " + ex.Message, IsError: true);
+        }
+        return new ToolOutcome($"« {shown} » modifié ({kind.ToLowerInvariant()}).{(exists ? " L'ancienne version est sauvegardée." : "")}");
+    }
+
+    /// <summary>Ce que l'élève lit avant d'autoriser : l'ancien passage puis le nouveau (ou le début du nouveau contenu), coupés pour tenir dans la conversation.</summary>
+    internal static string EditPreview(string old, string @new, bool wholeFile)
+    {
+        static string Clip(string text) => text.Length <= 900 ? text : text[..900] + "\n[… coupé]";
+        return wholeFile ? "Nouveau contenu :\n" + Clip(@new) : "Avant :\n" + Clip(old) + "\n\nAprès :\n" + Clip(@new);
     }
 
     private ToolOutcome NoFolder() => new("Aucun dossier de cours n'est choisi (Phiby → réglages → Dossier de cours).", IsError: true);
