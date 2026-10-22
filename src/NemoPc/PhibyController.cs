@@ -31,6 +31,7 @@ internal sealed class PhibyController : IDisposable
     private bool _registered;
     private bool _unavailableNotified;
     private PhibyPermissions _permissions = PhibyPermissions.None;
+    private string _extraFolder = "";
 
     public PhibyController(TrayController tray, Func<bool> isLocked, Func<Task<string?>> studentName, Action<string> openSection)
     {
@@ -38,7 +39,7 @@ internal sealed class PhibyController : IDisposable
         _isLocked = isLocked;
         _studentName = studentName;
         _openSection = openSection;
-        _tools = new PhibyTools(() => _permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env);
+        _tools = new PhibyTools(() => _permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env, extraFolder: () => _extraFolder);
         _chat = NewChat();
         _hotkey.Pressed += () => Application.Current.Dispatcher.BeginInvoke(Toggle);
         AiRuntime.Changed += OnPrefsChanged;
@@ -109,6 +110,8 @@ internal sealed class PhibyController : IDisposable
         window.ForceRequested += choice => _ = AskAsync(ForcePrompt, choice);
         window.StopRequested += () => _running?.Cancel();
         window.NewConversationRequested += NewConversation;
+        window.PickFolderRequested += PickExtraFolder;
+        window.ClearFolderRequested += () => { _extraFolder = ""; _window?.PushExtraFolder(null); };
         window.ChoiceChanged += choice => _permissions = choice.Permissions;
         window.ActionRequested += id => _openSection(id == "settings" ? "Réglages:ia" : "Phiby");
         _windowReady = InitializeWindowAsync(window);
@@ -167,6 +170,7 @@ internal sealed class PhibyController : IDisposable
         var screen = _env.Target != IntPtr.Zero ? Forms.Screen.FromHandle(_env.Target) : Forms.Screen.FromPoint(Forms.Cursor.Position);
         AiRuntime.RefreshStaleModelsInBackground(); // la liste des modèles peut avoir changé depuis hier : relue pendant que l'élève tape
         window.PushProviders();
+        window.PushOpenDocument(_env.OpenDocument()); // le fichier ouvert dans la fenêtre d'avant : proposé dans le menu « + »
         window.Show();
         await window.PlaceOnAsync(screen);
         window.Activate();
@@ -179,7 +183,30 @@ internal sealed class PhibyController : IDisposable
     {
         _running?.Cancel();
         _chat = NewChat();
+        _extraFolder = "";
         _window?.Clear();
+        _window?.PushExtraFolder(null);
+    }
+
+    /// <summary>Le dossier ajouté à CETTE conversation, en plus du dossier de cours des réglages : Phiby ne voit que lui (lecture seule), jusqu'à la nouvelle conversation.</summary>
+    private void PickExtraFolder()
+    {
+        using var dialog = new Forms.FolderBrowserDialog
+        {
+            Description = "Un dossier de plus pour cette conversation. Phiby le lit sans rien modifier, et ne verra que lui.",
+            UseDescriptionForTitle = true,
+            SelectedPath = _extraFolder
+        };
+        // La boîte s'ouvre devant le panneau (toujours au premier plan) : sans propriétaire, elle passerait dessous.
+        var owner = _window is null ? null : new System.Windows.Forms.NativeWindow();
+        if (owner is not null) owner.AssignHandle(new System.Windows.Interop.WindowInteropHelper(_window!).Handle);
+        try
+        {
+            if (dialog.ShowDialog(owner) != Forms.DialogResult.OK) return;
+        }
+        finally { owner?.ReleaseHandle(); }
+        _extraFolder = dialog.SelectedPath;
+        _window?.PushExtraFolder(_extraFolder);
     }
 
     /// <summary>

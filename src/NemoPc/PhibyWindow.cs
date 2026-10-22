@@ -39,6 +39,10 @@ internal sealed class PhibyWindow : Window
     /// <summary>Un bouton d'un avis a été cliqué (identifiant, ex. « settings »).</summary>
     public event Action<string>? ActionRequested;
     public event Action<PhibyChoice>? ChoiceChanged;
+    /// <summary>L'élève veut ajouter un dossier à cette conversation (bouton « + » → « Un autre dossier »).</summary>
+    public event Action? PickFolderRequested;
+    /// <summary>L'élève retire le dossier ajouté.</summary>
+    public event Action? ClearFolderRequested;
 
     public PhibyWindow()
     {
@@ -114,6 +118,8 @@ internal sealed class PhibyWindow : Window
                     break;
                 case "stop": StopRequested?.Invoke(); break;
                 case "new": NewConversationRequested?.Invoke(); break;
+                case "pickFolder": PickFolderRequested?.Invoke(); break;
+                case "clearFolder": ClearFolderRequested?.Invoke(); break;
                 case "hide": Hide(); break;
                 case "action": ActionRequested?.Invoke(root.GetProperty("id").GetString() ?? ""); break;
                 case "copy":
@@ -132,7 +138,7 @@ internal sealed class PhibyWindow : Window
     {
         string Str(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         var permissions = c.TryGetProperty("permissions", out var p) && p.ValueKind == JsonValueKind.Object
-            ? new PhibyPermissions(Flag(p, "screen"), Flag(p, "folder"), Flag(p, "clipboard"), Flag(p, "courses"))
+            ? new PhibyPermissions(Flag(p, "screen"), Flag(p, "folder"), Flag(p, "clipboard"), Flag(p, "courses"), Flag(p, "openFile"))
             : PhibyPermissions.None;
         var effort = Str("effort");
         return new PhibyChoice(Str("provider"), Str("account") is { Length: > 0 } account ? account : null, Str("model"), effort.Length == 0 ? "auto" : effort,
@@ -200,7 +206,7 @@ internal sealed class PhibyWindow : Window
                 model = ResolvedPhibyModel(info, defaults),
                 effort = defaults.Effort,
                 subject = "",
-                permissions = new { screen = defaults.Permissions.Screen, folder = defaults.Permissions.Folder, clipboard = defaults.Permissions.Clipboard, courses = defaults.Permissions.Courses }
+                permissions = new { screen = defaults.Permissions.Screen, folder = defaults.Permissions.Folder, clipboard = defaults.Permissions.Clipboard, courses = defaults.Permissions.Courses, openFile = defaults.Permissions.OpenFile }
             }
         });
     }
@@ -211,6 +217,12 @@ internal sealed class PhibyWindow : Window
 
     /// <summary>Met à jour l'état « connecté / pas connecté » des fournisseurs et comptes (après une connexion dans les réglages).</summary>
     public void PushProviders() => Send(new { type = "providers", providers = Providers() });
+
+    /// <summary>Le fichier détecté dans la fenêtre que l'élève utilisait (null = aucun) : le menu « + » le propose.</summary>
+    public void PushOpenDocument(OpenDocument? document) => Send(new { type = "openDoc", name = document?.Name, app = document?.App });
+
+    /// <summary>Le dossier ajouté à cette conversation (null = aucun).</summary>
+    public void PushExtraFolder(string? folder) => Send(new { type = "extraFolder", name = string.IsNullOrWhiteSpace(folder) ? null : Path.GetFileName(folder.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : folder });
 
     public void BeginAssistant() => Send(new { type = "assistantStart" });
     public void AppendAssistant(string delta) => Send(new { type = "delta", text = delta });

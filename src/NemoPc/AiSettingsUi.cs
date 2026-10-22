@@ -414,6 +414,7 @@ internal static class AiSettingsUi
         permissionsBox.Children.Add(Permission("Voir mon écran (capture quand Phiby en a besoin)", prefs.Permissions.Screen, (p, v) => p with { Screen = v }));
         permissionsBox.Children.Add(Permission("Lire mon dossier de cours", prefs.Permissions.Folder, (p, v) => p with { Folder = v }));
         permissionsBox.Children.Add(Permission("Lire mon presse-papiers", prefs.Permissions.Clipboard, (p, v) => p with { Clipboard = v }));
+        permissionsBox.Children.Add(Permission("Lire le fichier ouvert (Word, Excel, PowerPoint, PDF) dans la fenêtre que j'utilise", prefs.Permissions.OpenFile, (p, v) => p with { OpenFile = v }));
         permissionsBox.Children.Add(Permission("Consulter mes cours, notes, devoirs et agenda Nemo", prefs.Permissions.Courses, (p, v) => p with { Courses = v }));
 
         var folder = new TextBox { Text = prefs.CoursesFolder, IsReadOnly = true, MinWidth = 300, Margin = new Thickness(0, 4, 8, 0) };

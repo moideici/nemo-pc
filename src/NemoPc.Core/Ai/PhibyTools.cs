@@ -10,6 +10,8 @@ public interface IPhibyEnvironment
     Task<ImagePart?> CaptureScreenAsync(CancellationToken ct);
     string? ActiveWindowTitle();
     string? ClipboardText();
+    /// <summary>Le fichier ouvert dans l'application de la fenêtre active (Word, Excel, PowerPoint, un lecteur de PDF), ou null s'il n'y en a pas de reconnaissable.</summary>
+    OpenDocument? OpenDocument();
 }
 
 /// <summary>
@@ -43,15 +45,17 @@ public sealed class PhibyTools : IToolSource
 
     private readonly Func<PhibyPermissions> _permissions;
     private readonly Func<string> _folder;
+    private readonly Func<string> _extraFolder;
     private readonly IPhibyEnvironment _env;
     private readonly Func<IReadOnlyList<string>> _sensitiveTitles;
     private readonly Action<string>? _onSensitive;
 
     public PhibyTools(Func<PhibyPermissions> permissions, Func<string> coursesFolder, IPhibyEnvironment env,
-        Func<IReadOnlyList<string>>? sensitiveTitles = null, Action<string>? onActivity = null)
+        Func<IReadOnlyList<string>>? sensitiveTitles = null, Action<string>? onActivity = null, Func<string>? extraFolder = null)
     {
         _permissions = permissions;
         _folder = coursesFolder;
+        _extraFolder = extraFolder ?? (() => "");
         _env = env;
         _sensitiveTitles = sensitiveTitles ?? (() => DefaultSensitiveTitles);
         _onSensitive = onActivity;
@@ -65,17 +69,19 @@ public sealed class PhibyTools : IToolSource
         new("fenetre_active", "Donne le titre de la fenêtre que l'élève utilise en ce moment. Nécessite l'autorisation « Écran ».", NoArgs),
         new("presse_papiers", "Lit le texte que l'élève a copié (énoncé, extrait de cours…). Nécessite l'autorisation « Presse-papiers ».", NoArgs),
         new("lister_dossier", "Liste le contenu d'un dossier de cours de l'élève (sous le dossier autorisé). Sans chemin : la racine. Nécessite l'autorisation « Dossier ».",
-            """{"type":"object","properties":{"chemin":{"type":"string","description":"Chemin relatif au dossier de cours, ex. maths/chapitre-3"}}}"""),
+            """{"type":"object","properties":{"chemin":{"type":"string","description":"Chemin relatif au dossier de cours, ex. maths/chapitre-3"},"source":{"type":"string","enum":["cours","supplementaire"],"description":"Quel dossier : « cours » (défaut) ou le dossier supplémentaire que l'élève a ajouté à cette conversation"}}}"""),
         new("chercher_dans_dossier", "Cherche un mot dans les NOMS de fichiers puis dans le CONTENU des fichiers texte du dossier de cours (les cours sont parfois mal rangés). Nécessite l'autorisation « Dossier ».",
-            """{"type":"object","properties":{"requete":{"type":"string","description":"Mot ou expression à chercher"}},"required":["requete"]}"""),
-        new("lire_fichier", "Lit un fichier du dossier de cours : texte (par pages de 30 000 caractères, paramètre « debut »), image ou PDF. Nécessite l'autorisation « Dossier ».",
-            """{"type":"object","properties":{"chemin":{"type":"string","description":"Chemin relatif au dossier de cours"},"debut":{"type":"integer","description":"Position du premier caractère à lire (pagination)"}},"required":["chemin"]}""")
+            """{"type":"object","properties":{"requete":{"type":"string","description":"Mot ou expression à chercher"},"source":{"type":"string","enum":["cours","supplementaire"],"description":"Quel dossier : « cours » (défaut) ou le dossier supplémentaire"}},"required":["requete"]}"""),
+        new("lire_fichier", "Lit un fichier du dossier de cours : texte, Word, PowerPoint, Excel (par pages de 30 000 caractères, paramètre « debut »), image ou PDF. Nécessite l'autorisation « Dossier ».",
+            """{"type":"object","properties":{"chemin":{"type":"string","description":"Chemin relatif au dossier de cours"},"debut":{"type":"integer","description":"Position du premier caractère à lire (pagination)"},"source":{"type":"string","enum":["cours","supplementaire"],"description":"Quel dossier : « cours » (défaut) ou le dossier supplémentaire"}},"required":["chemin"]}"""),
+        new("lire_fichier_ouvert", "Lit le fichier que l'élève a ouvert en ce moment dans Word, Excel, PowerPoint ou un lecteur de PDF (devoir, cours, copie). Nécessite l'autorisation « Fichier ouvert ».",
+            """{"type":"object","properties":{"debut":{"type":"integer","description":"Position du premier caractère à lire (pagination)"}}}""")
     ];
 
     public bool Owns(string toolName) => Tools.Any(t => t.Name == toolName);
 
     private static ToolOutcome Refused(string what, string box) =>
-        new($"L'élève n'a pas autorisé {what}. Dis-lui de cocher « {box} » en haut du panneau Phiby si tu en as besoin, puis continue sans.", IsError: true);
+        new($"L'élève n'a pas autorisé {what}. Dis-lui de cocher « {box} » dans le menu « + » du panneau Phiby si tu en as besoin, puis continue sans.", IsError: true);
 
     public async Task<ToolOutcome> CallAsync(string toolName, string argumentsJson, CancellationToken ct)
     {
@@ -104,16 +110,23 @@ public sealed class PhibyTools : IToolSource
 
             case "lister_dossier":
                 if (!permissions.Folder) return Refused("l'accès à son dossier de cours", "Dossier");
-                return List(Arg("chemin"));
+                return List(RootFor(Arg("source")), Arg("chemin"));
 
             case "chercher_dans_dossier":
                 if (!permissions.Folder) return Refused("l'accès à son dossier de cours", "Dossier");
-                return Search(Arg("requete"), ct);
+                return Search(RootFor(Arg("source")), Arg("requete"), ct);
 
             case "lire_fichier":
                 if (!permissions.Folder) return Refused("l'accès à son dossier de cours", "Dossier");
                 var start = args.RootElement.TryGetProperty("debut", out var d) && d.ValueKind == JsonValueKind.Number ? Math.Max(0, d.GetInt32()) : 0;
-                return Read(Arg("chemin"), start);
+                return Read(RootFor(Arg("source")), Arg("chemin"), start);
+
+            case "lire_fichier_ouvert":
+                if (!permissions.OpenFile) return Refused("l'accès au fichier qu'il a ouvert", "Fichier ouvert");
+                if (_env.OpenDocument() is not { } open)
+                    return new ToolOutcome("Aucun fichier reconnaissable n'est ouvert dans la fenêtre active (Word, Excel, PowerPoint ou PDF enregistré). Demande à l'élève de l'enregistrer, ou de copier le passage utile.", IsError: true);
+                var from = args.RootElement.TryGetProperty("debut", out var df) && df.ValueKind == JsonValueKind.Number ? Math.Max(0, df.GetInt32()) : 0;
+                return ReadFile(open.Path, from, $"Fichier ouvert dans {open.App} : « {open.Name} »\n\n");
 
             default:
                 return new ToolOutcome($"Outil inconnu : {toolName}.", IsError: true);
@@ -129,9 +142,11 @@ public sealed class PhibyTools : IToolSource
 
     private ToolOutcome NoFolder() => new("Aucun dossier de cours n'est choisi (Phiby → réglages → Dossier de cours).", IsError: true);
 
-    private ToolOutcome List(string? relative)
+    /// <summary>Le dossier visé par l'outil : celui des réglages, ou le dossier supplémentaire ajouté à la conversation (« supplementaire »).</summary>
+    private string RootFor(string? source) => string.Equals(source, "supplementaire", StringComparison.OrdinalIgnoreCase) ? _extraFolder() : _folder();
+
+    private ToolOutcome List(string root, string? relative)
     {
-        var root = _folder();
         if (string.IsNullOrWhiteSpace(root)) return NoFolder();
         if (SafePath.Resolve(root, relative) is not { } path || !Directory.Exists(path))
             return new ToolOutcome("Dossier introuvable ou hors du dossier de cours autorisé.", IsError: true);
@@ -154,9 +169,8 @@ public sealed class PhibyTools : IToolSource
         return new ToolOutcome(lines.Count == 0 ? "(dossier vide)" : string.Join('\n', lines));
     }
 
-    private ToolOutcome Search(string? query, CancellationToken ct)
+    private ToolOutcome Search(string root, string? query, CancellationToken ct)
     {
-        var root = _folder();
         if (string.IsNullOrWhiteSpace(root)) return NoFolder();
         if (string.IsNullOrWhiteSpace(query)) return new ToolOutcome("Donne un mot à chercher.", IsError: true);
         if (SafePath.Resolve(root, ".") is not { } top) return new ToolOutcome("Le dossier de cours est introuvable.", IsError: true);
@@ -190,18 +204,35 @@ public sealed class PhibyTools : IToolSource
         return new ToolOutcome(result.ToString().TrimEnd());
     }
 
-    private ToolOutcome Read(string? relative, int start)
+    private ToolOutcome Read(string root, string? relative, int start)
     {
-        var root = _folder();
         if (string.IsNullOrWhiteSpace(root)) return NoFolder();
         if (SafePath.Resolve(root, relative) is not { } path || !File.Exists(path))
             return new ToolOutcome("Fichier introuvable ou hors du dossier de cours autorisé.", IsError: true);
+        return ReadFile(path, start, "");
+    }
+
+    /// <summary>Lit un fichier DÉJÀ autorisé (dans le dossier de cours, ou le fichier ouvert) : PDF et images joints, Office et texte par pages.</summary>
+    private ToolOutcome ReadFile(string path, int start, string header)
+    {
+        if (!File.Exists(path)) return new ToolOutcome("Fichier introuvable.", IsError: true);
         var info = new FileInfo(path);
         if (info.Extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
         {
             if (info.Length > MaxPdfBytes) return new ToolOutcome($"PDF trop gros ({info.Length / 1024 / 1024} Mo, limite {MaxPdfBytes / 1024 / 1024} Mo).", IsError: true);
             try { return new ToolOutcome($"PDF « {info.Name} » joint.", Image: new ImagePart("application/pdf", Convert.ToBase64String(File.ReadAllBytes(path)))); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new ToolOutcome("Lecture impossible : " + ex.Message, IsError: true); }
+        }
+        if (OfficeText.IsOffice(path))
+        {
+            if (info.Length > 25 * 1024 * 1024) return new ToolOutcome($"Fichier trop gros ({info.Length / 1024 / 1024} Mo).", IsError: true);
+            var office = OfficeText.Extract(path);
+            if (office is null) return new ToolOutcome("Ce fichier n'est pas lisible (protégé, abîmé ou verrouillé). Demande à l'élève de copier le passage utile.", IsError: true);
+            if (office.Length == 0) return new ToolOutcome(header + "(le fichier ne contient pas de texte)");
+            if (start >= office.Length) return new ToolOutcome("(fin du fichier)");
+            var part = office.Substring(start, Math.Min(PageChars, office.Length - start));
+            var next = start + part.Length;
+            return new ToolOutcome(header + (next < office.Length ? $"{part}\n\n[… suite : rappelle l'outil avec debut={next} ; fichier de {office.Length} caractères]" : part));
         }
         if (info.Length > MaxFileBytes) return new ToolOutcome($"Fichier trop gros ({info.Length / 1024} Ko, limite {MaxFileBytes / 1024} Ko).", IsError: true);
         var extension = info.Extension;
@@ -215,7 +246,7 @@ public sealed class PhibyTools : IToolSource
             if (start >= text.Length) return new ToolOutcome("(fin du fichier)");
             var page = text.Substring(start, Math.Min(PageChars, text.Length - start));
             var end = start + page.Length;
-            return new ToolOutcome(end < text.Length ? $"{page}\n\n[… suite : rappelle lire_fichier avec debut={end} ; fichier de {text.Length} caractères]" : page);
+            return new ToolOutcome(header + (end < text.Length ? $"{page}\n\n[… suite : rappelle l'outil avec debut={end} ; fichier de {text.Length} caractères]" : page));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

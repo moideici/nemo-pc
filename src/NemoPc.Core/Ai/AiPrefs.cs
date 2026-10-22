@@ -4,10 +4,10 @@ namespace NemoPc.Core.Ai;
 public sealed record ModelEffort(string Model, string Effort);
 
 /// <summary>Ce que Phiby a le droit de faire. Chaque case a une valeur par défaut dans les réglages ; l'élève peut la changer à chaque ouverture.</summary>
-public sealed record PhibyPermissions(bool Screen = false, bool Folder = false, bool Clipboard = false, bool Courses = true)
+public sealed record PhibyPermissions(bool Screen = false, bool Folder = false, bool Clipboard = false, bool Courses = true, bool OpenFile = false)
 {
-    public static PhibyPermissions None { get; } = new(false, false, false, false);
-    public bool Any => Screen || Folder || Clipboard || Courses;
+    public static PhibyPermissions None { get; } = new(false, false, false, false, false);
+    public bool Any => Screen || Folder || Clipboard || Courses || OpenFile;
 }
 
 /// <summary>Le ton du prof : <c>Direct</c> donne la réponse, <c>Guide</c> n'aide qu'étape par étape, <c>Balanced</c> (défaut) guide mais cède si l'élève insiste.</summary>

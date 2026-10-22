@@ -171,7 +171,18 @@ internal static class UiPreview
             w.AppendAssistant("Exactement. Comme $\\Delta > 0$, il y a **deux solutions**. Quelle formule te donne la première ?");
             w.SetActivity("Phiby regarde ton écran…");
         }
-        if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_COLLAPSED") == "1") await w.RunScriptAsync("document.getElementById('fold').click()");
+        var subject = Environment.GetEnvironmentVariable("NEMO_PREVIEW_SUBJECT");
+        if (!string.IsNullOrEmpty(subject)) await w.RunScriptAsync("window.__phibyDebug.setSubject(" + System.Text.Json.JsonSerializer.Serialize(subject) + ")");
+        w.PushOpenDocument(new NemoPc.Core.Ai.OpenDocument("Devoir-suites.docx", "", "Word"));
+        w.PushExtraFolder(Environment.GetEnvironmentVariable("NEMO_PREVIEW_EXTRA"));
+        await Task.Delay(300); // les messages vers la page arrivent après le script qui suit : on leur laisse le temps
+        switch (Environment.GetEnvironmentVariable("NEMO_PREVIEW_MENU"))
+        {
+            case "plus": await w.RunScriptAsync("document.getElementById('btn-plus').click()"); break;
+            case "slash": await w.RunScriptAsync("(function(){var i=document.getElementById('input');i.value='/';i.dispatchEvent(new Event('input'));})()"); break;
+            case "subject": await w.RunScriptAsync("document.getElementById('subject-btn').click()"); break;
+            case "model": await w.RunScriptAsync("document.getElementById('sel-model').click()"); break;
+        }
         await Task.Delay(900);
         if (shotPath is null) return;
         await w.CaptureAsync(shotPath);

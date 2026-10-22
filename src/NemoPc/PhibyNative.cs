@@ -97,6 +97,65 @@ internal sealed class PhibyEnvironment : IPhibyEnvironment
         }
     }
 
+    private static readonly string[] OpenableExtensions = [".docx", ".pptx", ".xlsx", ".pdf", ".txt", ".md", ".csv", ".png", ".jpg", ".jpeg"];
+
+    /// <summary>
+    /// Le fichier ouvert dans la fenêtre que l'élève utilisait (Word, Excel, PowerPoint, un lecteur de PDF) : le TITRE de la fenêtre donne le nom, et la liste des
+    /// fichiers récents de Windows (les raccourcis « Récents ») donne l'emplacement. Aucune automatisation de Word, rien n'est écrit, aucun autre programme n'est
+    /// touché. Un fichier jamais enregistré, ou absent des récents, n'est pas détecté (null) : Phiby ne devine jamais un chemin.
+    /// </summary>
+    public OpenDocument? OpenDocument()
+    {
+        try
+        {
+            if (Target == IntPtr.Zero) return null;
+            NativeMethods.GetWindowThreadProcessId(Target, out var pid);
+            string? process;
+            try { process = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; }
+            catch (ArgumentException) { return null; }
+            if (OpenDocumentTitle.Parse(NativeMethods.WindowTitle(Target), process) is not var (name, app)) return null;
+            var path = FindInRecent(name);
+            return path is null ? null : new OpenDocument(Path.GetFileName(path), path, app);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Phiby : fichier ouvert non détecté : " + ex.Message);
+            return null;
+        }
+    }
+
+    private static string? FindInRecent(string name)
+    {
+        var recent = Environment.GetFolderPath(Environment.SpecialFolder.Recent);
+        if (!Directory.Exists(recent)) return null;
+        var stem = Path.GetFileNameWithoutExtension(name);
+        // Les raccourcis sont nommés « Devoir.docx.lnk » : on ne résout que ceux qui portent ce nom, du plus récent au plus ancien.
+        var candidates = new DirectoryInfo(recent).EnumerateFiles("*.lnk")
+            .Where(f => f.Name.StartsWith(stem, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(f => f.LastWriteTimeUtc)
+            .Take(20);
+        var targets = new List<string>();
+        var shellType = Type.GetTypeFromProgID("WScript.Shell");
+        if (shellType is null) return null;
+        dynamic? shell = Activator.CreateInstance(shellType);
+        try
+        {
+            foreach (var link in candidates)
+            {
+                string? target;
+                try { target = (string?)shell!.CreateShortcut(link.FullName).TargetPath; }
+                catch (COMException) { continue; }
+                if (!string.IsNullOrWhiteSpace(target) && File.Exists(target) && OpenableExtensions.Contains(Path.GetExtension(target), StringComparer.OrdinalIgnoreCase))
+                    targets.Add(target);
+            }
+        }
+        finally
+        {
+            if (shell is not null) Marshal.FinalReleaseComObject(shell);
+        }
+        return OpenDocumentTitle.Match(name, targets);
+    }
+
     public Task<ImagePart?> CaptureScreenAsync(CancellationToken ct) => Task.Run<ImagePart?>(() =>
     {
         try

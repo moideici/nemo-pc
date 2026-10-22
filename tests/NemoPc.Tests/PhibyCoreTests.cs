@@ -85,6 +85,8 @@ public class PhibyToolsTests
         public Task<ImagePart?> CaptureScreenAsync(CancellationToken ct) { Captures++; return Task.FromResult<ImagePart?>(new ImagePart("image/png", "AAA")); }
         public string? ActiveWindowTitle() => Title;
         public string? ClipboardText() => Clip;
+        public OpenDocument? Open;
+        public OpenDocument? OpenDocument() => Open;
     }
 
     private static PhibyTools Tools(string folder, PhibyPermissions permissions, FakeEnv? env = null, Action<string>? activity = null) =>
@@ -99,6 +101,7 @@ public class PhibyToolsTests
     [InlineData("lister_dossier")]
     [InlineData("chercher_dans_dossier")]
     [InlineData("lire_fichier")]
+    [InlineData("lire_fichier_ouvert")]
     public async Task Refuse_sans_autorisation_et_dit_quelle_case_cocher(string tool)
     {
         using var root = new TempFolder();
