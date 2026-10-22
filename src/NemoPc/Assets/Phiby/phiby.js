@@ -25,7 +25,7 @@
 
   const state = {
     providers: [], subjects: [], hotkey: "",
-    choice: { provider: "", account: "", model: "", effort: "auto", subject: "", permissions: { screen: false, folder: false, clipboard: false, courses: true, openFile: false } },
+    choice: { provider: "", account: "", model: "", effort: "auto", subject: "", permissions: { screen: false, folder: false, clipboard: false, courses: true, openFile: false, control: false, edit: false } },
     openDoc: null, extraFolder: null,
     busy: false, live: null, buffer: ""
   };
@@ -154,9 +154,11 @@
     if (state.extraFolder) chips.push({ label: "Dossier : " + state.extraFolder, off: () => { state.extraFolder = null; post({ type: "clearFolder" }); renderCtx(); } });
     if (perms.clipboard) chips.push({ label: "Copié", off: () => setPerm("clipboard", false) });
     if (perms.courses) chips.push({ label: "Cours Nemo", off: () => setPerm("courses", false) });
+    if (perms.edit) chips.push({ label: "Modifier mes fichiers", warn: true, off: () => setPerm("edit", false) });
+    if (perms.control) chips.push({ label: "Contrôle du PC · Échap = stop", warn: true, off: () => setPerm("control", false) });
     chips.filter(Boolean).forEach((c) => {
       const el = document.createElement("span");
-      el.className = "chip-ctx" + (c.file ? " file" : "") + (c.sub ? " sub" : "");
+      el.className = "chip-ctx" + (c.file ? " file" : "") + (c.sub ? " sub" : "") + (c.warn ? " warn" : "");
       el.appendChild(document.createTextNode(c.label));
       if (c.off) {
         const x = document.createElement("button");
@@ -228,6 +230,14 @@
       item("extra", state.extraFolder ? "Dossier : " + state.extraFolder : "Un autre dossier…", state.extraFolder ? "Ajouté à cette conversation — clique pour en changer" : "En plus du dossier de cours, pour cette conversation", '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6"/>', !!state.extraFolder, false, () => { closePopover(); post({ type: "pickFolder" }); });
       item("clipboard", "Ce que j'ai copié", "Le texte du presse-papiers", PERMS[2][3], perms.clipboard, false, toggle("clipboard"));
       item("courses", "Mes cours Nemo", "Cours, notes, devoirs, agenda", PERMS[3][3], perms.courses, false, toggle("courses"));
+      root.insertAdjacentHTML("beforeend", "<h4>Laisser Phiby agir (désactivé par défaut)</h4>");
+      item("edit", "Modifier mes fichiers", "Fichiers texte du dossier. Tu autorises chaque modification dans la conversation ; une sauvegarde est gardée.", '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>', perms.edit, false, toggle("edit"));
+      item("control", "Contrôler mon PC", "Souris et clavier, par enchaînements (clics, texte, raccourcis). Échap ou un coup de souris l'arrête.", '<path d="M5 3l5 15 2-6 6-2zM13 13l5 5"/>', perms.control, false, () => {
+        const on = !state.choice.permissions.control;
+        state.choice.permissions.control = on;
+        if (on) state.choice.permissions.screen = true; // pour agir, Phiby doit voir l'écran
+        emitChoice(); closePopover();
+      });
     }, "plus");
   });
 
@@ -521,6 +531,25 @@
       });
       box.appendChild(b);
     });
+  }
+
+  /** Une modification de fichier proposée par Phiby : l'élève lit ce qui change, puis autorise ou refuse. Rien n'est écrit sans son clic. */
+  function showApproval(m) {
+    hideEmpty();
+    const card = document.createElement("div");
+    card.className = "approval";
+    card.id = "ap-" + m.id;
+    card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-label", "Autoriser la modification d'un fichier ?");
+    card.innerHTML = '<div class="ap-h"><b>Phiby veut modifier un fichier</b><span>' + esc(m.kind || "") + "</span></div>" +
+      '<div class="ap-file">' + esc(m.path || "") + "</div><pre class=\"ap-pre\">" + esc(m.preview || "") + "</pre>" +
+      '<div class="ap-btns"><button type="button" class="ap-no">Refuser</button><button type="button" class="ap-yes">Autoriser</button></div>';
+    const answer = (ok) => { card.querySelectorAll("button").forEach((b) => { b.disabled = true; }); post({ type: "approval", id: m.id, ok }); };
+    card.querySelector(".ap-yes").addEventListener("click", () => answer(true));
+    card.querySelector(".ap-no").addEventListener("click", () => answer(false));
+    chat.appendChild(card);
+    toBottom();
+    card.querySelector(".ap-no").focus();
   }
 
   function setBusy(busy) {
@@ -937,6 +966,8 @@
           else { input.value = m.text || ""; grow(); input.focus(); }
           break;
         }
+        case "approve": showApproval(m); break;
+        case "approveDone": { const card = document.getElementById("ap-" + m.id); if (card) card.remove(); break; }
         case "extraFolder": state.extraFolder = m.name || null; renderCtx(); break;
         case "assistantStart": beginBot(); break;
         case "delta": appendDelta(m.text || ""); break;

@@ -149,6 +149,9 @@ internal sealed class PhibyWindow : Window
                 case "testHint": TestHintRequested?.Invoke(root.GetProperty("index").GetInt32(), root.GetProperty("number").GetInt32()); break;
                 case "testFocus": TestFocusChanged?.Invoke(root.GetProperty("index").GetInt32()); break;
                 case "testEnd": TestEnded?.Invoke(); break;
+                case "approval":
+                    if (_approvals.TryRemove(root.GetProperty("id").GetString() ?? "", out var pending)) pending.TrySetResult(root.GetProperty("ok").GetBoolean());
+                    break;
                 case "pickFolder": PickFolderRequested?.Invoke(); break;
                 case "clearFolder": ClearFolderRequested?.Invoke(); break;
                 case "hide": Hide(); break;
@@ -169,7 +172,7 @@ internal sealed class PhibyWindow : Window
     {
         string Str(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         var permissions = c.TryGetProperty("permissions", out var p) && p.ValueKind == JsonValueKind.Object
-            ? new PhibyPermissions(Flag(p, "screen"), Flag(p, "folder"), Flag(p, "clipboard"), Flag(p, "courses"), Flag(p, "openFile"))
+            ? new PhibyPermissions(Flag(p, "screen"), Flag(p, "folder"), Flag(p, "clipboard"), Flag(p, "courses"), Flag(p, "openFile"), Flag(p, "control"), Flag(p, "edit"))
             : PhibyPermissions.None;
         var effort = Str("effort");
         return new PhibyChoice(Str("provider"), Str("account") is { Length: > 0 } account ? account : null, Str("model"), effort.Length == 0 ? "auto" : effort,
@@ -237,7 +240,7 @@ internal sealed class PhibyWindow : Window
                 model = ResolvedPhibyModel(info, defaults),
                 effort = defaults.Effort,
                 subject = "",
-                permissions = new { screen = defaults.Permissions.Screen, folder = defaults.Permissions.Folder, clipboard = defaults.Permissions.Clipboard, courses = defaults.Permissions.Courses, openFile = defaults.Permissions.OpenFile }
+                permissions = new { screen = defaults.Permissions.Screen, folder = defaults.Permissions.Folder, clipboard = defaults.Permissions.Clipboard, courses = defaults.Permissions.Courses, openFile = defaults.Permissions.OpenFile, control = false, edit = false }
             }
         });
     }
@@ -362,6 +365,27 @@ internal sealed class PhibyWindow : Window
     public struct RectPx { public int Left, Top, Right, Bottom; }
 
     /// <summary>Où la fenêtre est vraiment, en pixels (aperçu de développement : vérifier le placement sur chaque écran).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource<bool>> _approvals = new();
+
+    /// <summary>Montre à l'élève, DANS la conversation, ce que Phiby veut écrire, et attend son « Autoriser » ou son « Refuser ». Annulé ou fermé : refusé.</summary>
+    public async Task<bool> RequestApprovalAsync(FileEditRequest request, CancellationToken ct)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _approvals[id] = pending;
+        Send(new { type = "approve", id, path = request.Path, kind = request.Kind, preview = request.Preview });
+        using var registration = ct.Register(() => pending.TrySetResult(false));
+        try { return await pending.Task.ConfigureAwait(false); }
+        finally { _approvals.TryRemove(id, out _); Send(new { type = "approveDone", id }); }
+    }
+
+    /// <summary>Le point (en pixels d'écran) tombe-t-il sur ce panneau ? Phiby ne clique jamais sur lui-même.</summary>
+    public bool Contains(int x, int y)
+    {
+        var r = ActualRect();
+        return IsVisible && x >= r.Left && x <= r.Right && y >= r.Top && y <= r.Bottom;
+    }
+
     public RectPx ActualRect()
     {
         GetWindowRect(new WindowInteropHelper(this).Handle, out var rect);

@@ -83,6 +83,9 @@ internal sealed class PhibyEnvironment : IPhibyEnvironment
 
     public IntPtr Target { get; set; }
 
+    /// <summary>Où est la dernière capture sur le bureau : les coordonnées que Phiby lit sur l'image s'y convertissent.</summary>
+    public CaptureGeometry? LastCapture { get; private set; }
+
     public string? ActiveWindowTitle() => Target == IntPtr.Zero ? null : NativeMethods.WindowTitle(Target) is { Length: > 0 } title ? title : null;
 
     public string? ClipboardText()
@@ -165,6 +168,7 @@ internal sealed class PhibyEnvironment : IPhibyEnvironment
             using var full = new System.Drawing.Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = System.Drawing.Graphics.FromImage(full)) g.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
             var scale = Math.Min(1.0, (double)MaxEdge / Math.Max(bounds.Width, bounds.Height));
+            LastCapture = new CaptureGeometry(bounds.Left, bounds.Top, bounds.Width, bounds.Height, scale);
             using var scaled = scale < 1.0 ? new System.Drawing.Bitmap(full, (int)(bounds.Width * scale), (int)(bounds.Height * scale)) : null;
             using var stream = new MemoryStream();
             (scaled ?? full).Save(stream, System.Drawing.Imaging.ImageFormat.Png);

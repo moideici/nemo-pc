@@ -45,6 +45,8 @@ public static class PhibyPrompt
         if (permissions.Screen) allowed.Add("voir son écran (capture_ecran, fenetre_active)");
         if (permissions.Clipboard) allowed.Add("lire son presse-papiers (presse_papiers)");
         if (permissions.Folder) allowed.Add(hasFolder ? "lire son dossier de cours (lister_dossier, chercher_dans_dossier, lire_fichier)" : "lire un dossier de cours (mais aucun n'est choisi)");
+        if (permissions.Control) allowed.Add("contrôler sa souris et son clavier (controle_pc) : capture_ecran d'abord, puis UNE liste d'actions à la suite (clics, texte, raccourcis), puis vérifie sur la capture rendue ; jamais de mot de passe, et rien d'irréversible (envoyer, supprimer, acheter, fermer sans enregistrer) sans que l'élève l'ait demandé clairement dans CE message ; s'il te dit d'arrêter ou si une action est refusée, arrête-toi");
+        if (permissions.Edit) allowed.Add("modifier ou créer des fichiers texte de son dossier (modifier_fichier) : l'élève voit chaque modification et doit l'autoriser dans la conversation ; lis le fichier avant, change le strict nécessaire, et s'il refuse, n'insiste pas");
         if (permissions.OpenFile) allowed.Add("lire le fichier qu'il a ouvert dans Word, Excel, PowerPoint ou un lecteur de PDF (lire_fichier_ouvert)");
         if (permissions.Courses) allowed.Add("consulter ses cours, notes, devoirs et agenda Nemo");
         text.Append("\nAUTORISATIONS À CET INSTANT : ").Append(allowed.Count == 0 ? "aucune — réponds avec ce qu'il écrit." : string.Join(" ; ", allowed) + ".");
