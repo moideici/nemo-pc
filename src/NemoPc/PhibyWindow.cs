@@ -12,6 +12,9 @@ using Forms = System.Windows.Forms;
 namespace NemoPc;
 
 /// <summary>Le choix fait dans le panneau pour la prochaine question (fournisseur, compte, modèle, effort, prof, autorisations).</summary>
+/// <summary>La réponse donnée à une question d'un test : un choix (QCM), une valeur et une unité (numérique) ou un texte (rédaction).</summary>
+internal sealed record TestAnswerRequest(int Index, int Choice, string? Value, string? Unit, string? Text);
+
 internal sealed record PhibyChoice(string Provider, string? AccountId, string Model, string Effort, string? Subject, PhibyPermissions Permissions);
 
 /// <summary>
@@ -39,6 +42,18 @@ internal sealed class PhibyWindow : Window
     /// <summary>Un bouton d'un avis a été cliqué (identifiant, ex. « settings »).</summary>
     public event Action<string>? ActionRequested;
     public event Action<PhibyChoice>? ChoiceChanged;
+    /// <summary>L'élève veut ajouter un dossier à cette conversation (bouton « + » → « Un autre dossier »).</summary>
+    public event Action? PickFolderRequested;
+    /// <summary>L'élève retire le dossier ajouté.</summary>
+    public event Action? ClearFolderRequested;
+    /// <summary>« /teste-moi » : le réglage du test et le choix en cours (fournisseur, modèle, prof, autorisations).</summary>
+    public event Action<TestSpec, PhibyChoice>? TestStartRequested;
+    public event Action<TestAnswerRequest>? TestAnswered;
+    /// <summary>Un indice demandé pour la question (index, numéro de l'indice).</summary>
+    public event Action<int, int>? TestHintRequested;
+    /// <summary>La question affichée a changé (le prof sait où en est l'élève quand il discute).</summary>
+    public event Action<int>? TestFocusChanged;
+    public event Action? TestEnded;
 
     public PhibyWindow()
     {
@@ -114,6 +129,28 @@ internal sealed class PhibyWindow : Window
                     break;
                 case "stop": StopRequested?.Invoke(); break;
                 case "new": NewConversationRequested?.Invoke(); break;
+                case "testStart":
+                {
+                    var spec = root.GetProperty("spec");
+                    int Int(string name, int fallback) => spec.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
+                    string Text(string name, string fallback) => spec.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
+                    var form = Text("form", "mixed") switch { "qcm" => TestForm.Qcm, "free" => TestForm.Free, _ => TestForm.Mixed };
+                    var test = new TestSpec(Int("minutes", 10), Int("questions", 8), form, Text("level", "controle"), !spec.TryGetProperty("hints", out var h) || h.ValueKind != JsonValueKind.False).Normalized();
+                    _choice = ReadChoice(root.GetProperty("choice"));
+                    TestStartRequested?.Invoke(test, _choice);
+                    break;
+                }
+                case "testAnswer":
+                {
+                    string? Text(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                    TestAnswered?.Invoke(new TestAnswerRequest(root.GetProperty("index").GetInt32(), root.TryGetProperty("choice", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : -1, Text("value"), Text("unit"), Text("text")));
+                    break;
+                }
+                case "testHint": TestHintRequested?.Invoke(root.GetProperty("index").GetInt32(), root.GetProperty("number").GetInt32()); break;
+                case "testFocus": TestFocusChanged?.Invoke(root.GetProperty("index").GetInt32()); break;
+                case "testEnd": TestEnded?.Invoke(); break;
+                case "pickFolder": PickFolderRequested?.Invoke(); break;
+                case "clearFolder": ClearFolderRequested?.Invoke(); break;
                 case "hide": Hide(); break;
                 case "action": ActionRequested?.Invoke(root.GetProperty("id").GetString() ?? ""); break;
                 case "copy":
@@ -132,7 +169,7 @@ internal sealed class PhibyWindow : Window
     {
         string Str(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         var permissions = c.TryGetProperty("permissions", out var p) && p.ValueKind == JsonValueKind.Object
-            ? new PhibyPermissions(Flag(p, "screen"), Flag(p, "folder"), Flag(p, "clipboard"), Flag(p, "courses"))
+            ? new PhibyPermissions(Flag(p, "screen"), Flag(p, "folder"), Flag(p, "clipboard"), Flag(p, "courses"), Flag(p, "openFile"))
             : PhibyPermissions.None;
         var effort = Str("effort");
         return new PhibyChoice(Str("provider"), Str("account") is { Length: > 0 } account ? account : null, Str("model"), effort.Length == 0 ? "auto" : effort,
@@ -160,7 +197,8 @@ internal sealed class PhibyWindow : Window
     private static object ProviderView(ProviderInfo info)
     {
         var accounts = AiRuntime.Prefs.Ordered(info.Id).Select(a => new { id = a.Id, label = a.Label, ready = AiRuntime.AccountReady(a) }).ToList();
-        var choice = AiRuntime.Prefs.ChoiceFor(info.Id);
+        var choice = AiRuntime.ChoiceFor(info.Id);
+        var catalog = AiRuntime.Catalog.Get(info.Id);
         return new
         {
             id = info.Id,
@@ -168,7 +206,11 @@ internal sealed class PhibyWindow : Window
             @short = info.Id switch { AiProviders.OpenAi => "OpenAI", AiProviders.Gemini => "Gemini", _ => "Claude API" },
             ready = AiRuntime.IsReady(info.Id),
             accounts,
-            models = info.Models.Select(m => new { id = m.Id, label = m.Label }),
+            // La liste que le fournisseur propose vraiment (avec les efforts de chaque modèle), sinon la liste de secours.
+            models = catalog.Count > 0
+                ? catalog.Select(m => (object)new { id = m.Id, label = m.Label, efforts = m.Efforts })
+                : info.Models.Select(m => (object)new { id = m.Id, label = m.Label, efforts = (IReadOnlyList<string>?)null }),
+            fresh = catalog.Count > 0,
             efforts = info.Efforts,
             defaults = new { model = choice.Model, effort = choice.Effort }
         };
@@ -192,16 +234,53 @@ internal sealed class PhibyWindow : Window
             {
                 provider = info.Id,
                 account = AiRuntime.Prefs.Ordered(info.Id).FirstOrDefault()?.Id ?? "",
-                model = defaults.Model,
+                model = ResolvedPhibyModel(info, defaults),
                 effort = defaults.Effort,
                 subject = "",
-                permissions = new { screen = defaults.Permissions.Screen, folder = defaults.Permissions.Folder, clipboard = defaults.Permissions.Clipboard, courses = defaults.Permissions.Courses }
+                permissions = new { screen = defaults.Permissions.Screen, folder = defaults.Permissions.Folder, clipboard = defaults.Permissions.Clipboard, courses = defaults.Permissions.Courses, openFile = defaults.Permissions.OpenFile }
             }
         });
     }
 
+    /// <summary>Le modèle par défaut de Phiby, sauf s'il n'existe plus chez le fournisseur (alors le premier modèle proposé).</summary>
+    private static string ResolvedPhibyModel(ProviderInfo info, PhibyPrefs defaults) =>
+        ModelChoiceResolver.Resolve(new ModelEffort(defaults.Model, defaults.Effort), AiRuntime.Catalog.Get(info.Id), false).Model;
+
     /// <summary>Met à jour l'état « connecté / pas connecté » des fournisseurs et comptes (après une connexion dans les réglages).</summary>
     public void PushProviders() => Send(new { type = "providers", providers = Providers() });
+
+    /// <summary>Le fichier détecté dans la fenêtre que l'élève utilisait (null = aucun) : le menu « + » le propose.</summary>
+    public void PushOpenDocument(OpenDocument? document) => Send(new { type = "openDoc", name = document?.Name, app = document?.App });
+
+    /// <summary>Le dossier ajouté à cette conversation (null = aucun).</summary>
+    public void PushExtraFolder(string? folder) => Send(new { type = "extraFolder", name = string.IsNullOrWhiteSpace(folder) ? null : Path.GetFileName(folder.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : folder });
+
+    /// <summary>L'état du test côté page : « generating » (le prof fabrique les questions) ou « failed » (avec la raison).</summary>
+    public void PushTest(string state, string? message = null) => Send(new { type = "test", state, message });
+
+    /// <summary>Les questions du test, SANS les réponses : la correction se fait ici, côté application.</summary>
+    public void PushTestQuestions(string title, IReadOnlyList<TestQuestion> questions) => Send(new
+    {
+        type = "testQuestions",
+        title,
+        questions = questions.Select(q => new { kind = q.Kind, prompt = q.Prompt, data = q.Data, choices = q.Choices, unit = q.UnitChoices.Count > 0 ? "" : q.Unit, unitChoices = q.UnitChoices })
+    });
+
+    public void PushTestResult(int index, bool ok, string correct, string comment) => Send(new { type = "testResult", index, ok, correct, comment });
+
+    private Forms.Screen? _screen;
+    private bool _wide;
+
+    /// <summary>Élargit le panneau pour un test (énoncé et réponse côte à côte), ou le remet à sa largeur normale.</summary>
+    public void SetWide(bool wide)
+    {
+        if (_wide == wide || _screen is null) return;
+        _wide = wide;
+        _ = PlaceOnAsync(_screen);
+    }
+
+    /// <summary>Met du texte dans la saisie (et l'envoie si <paramref name="send"/>) : la question tapée sur l'accueil.</summary>
+    public void PushPrefill(string text, bool send) => Send(new { type = "prefill", text, send });
 
     public void BeginAssistant() => Send(new { type = "assistantStart" });
     public void AppendAssistant(string delta) => Send(new { type = "delta", text = delta });
@@ -231,16 +310,62 @@ internal sealed class PhibyWindow : Window
 
     // ------------------------------------------------------------------ placement
 
-    public void PlaceOn(Forms.Screen screen)
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(System.Drawing.Point pt, uint flags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    /// <summary>L'échelle d'affichage de CET écran (1 = 100 %, 1,5 = 150 %…), lue sur l'écran lui-même et non sur la fenêtre, qui est peut-être encore sur un autre.</summary>
+    private static double ScaleOf(Forms.Screen screen)
+    {
+        try
+        {
+            var center = new System.Drawing.Point(screen.Bounds.Left + screen.Bounds.Width / 2, screen.Bounds.Top + screen.Bounds.Height / 2);
+            var monitor = MonitorFromPoint(center, 2 /* MONITOR_DEFAULTTONEAREST */);
+            if (GetDpiForMonitor(monitor, 0 /* MDT_EFFECTIVE_DPI */, out var dpi, out _) == 0 && dpi >= 96) return dpi / 96.0;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // Windows trop ancien : échelle de la fenêtre, faute de mieux
+        }
+        return 1.0;
+    }
+
+    /// <summary>
+    /// Colle le panneau au bord droit de la zone utile de <paramref name="screen"/>, sur toute sa hauteur — EN PIXELS, par Windows lui-même. Avant, la largeur
+    /// et la position étaient converties en unités WPF avec l'échelle de la fenêtre (celle de l'ancien écran) : sur deux écrans de résolutions différentes, le
+    /// panneau dépassait à droite et sa page se retrouvait toute comprimée. Ici : on lit l'échelle de l'écran visé, la largeur vaut 1/6 de l'écran sans jamais
+    /// descendre sous 400 pixels LOGIQUES (la page web a toujours de quoi s'afficher), et la fenêtre passe d'abord sur le bon écran (Windows en ajuste alors
+    /// l'échelle) avant de recevoir sa taille finale.
+    /// </summary>
+    public async Task PlaceOnAsync(Forms.Screen screen)
     {
         var work = screen.WorkingArea;
-        new WindowInteropHelper(this).EnsureHandle();
-        var dpi = VisualTreeHelper.GetDpi(this);
-        var width = Math.Max(380 * dpi.DpiScaleX, work.Width / 6.0);   // 1/6 de l'écran, sans descendre sous une largeur lisible
-        Left = (work.Right - width) / dpi.DpiScaleX;
-        Top = work.Top / dpi.DpiScaleY;
-        Width = width / dpi.DpiScaleX;
-        Height = work.Height / dpi.DpiScaleY;
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        var scale = ScaleOf(screen);
+        _screen = screen;
+        var width = _wide
+            ? (int)Math.Min(work.Width * 0.6, Math.Max(work.Width * 0.34, 720 * scale))
+            : (int)Math.Min(work.Width * 0.5, Math.Max(work.Width / 6.0, 400 * scale));
+        var x = work.Right - width;
+        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
+        NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, x, work.Top, 260, 260, flags);   // arrive sur le bon écran
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);                 // l'échelle de l'écran est prise en compte
+        NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, x, work.Top, width, work.Height, flags);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RectPx rect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RectPx { public int Left, Top, Right, Bottom; }
+
+    /// <summary>Où la fenêtre est vraiment, en pixels (aperçu de développement : vérifier le placement sur chaque écran).</summary>
+    public RectPx ActualRect()
+    {
+        GetWindowRect(new WindowInteropHelper(this).Handle, out var rect);
+        return rect;
     }
 
     /// <summary>Place la fenêtre hors de l'écran (préchauffage : WebView2 a besoin d'une fenêtre affichée, mais l'élève ne doit rien voir).</summary>

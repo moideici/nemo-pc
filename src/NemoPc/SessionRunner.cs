@@ -1336,6 +1336,7 @@ internal sealed class SessionRunner
             {
                 window.RestrictNavigation = true;
                 window.ShowGenerationWaiting();
+                native.PreviewChanged += text => window.Dispatcher.BeginInvoke(() => window.SetGenerationPreview(text));
                 using var nativeProgress = new BuildProgressNotice(text => window.ShowNotice(text, "Relancer", false), label: native.ProviderLabel);
                 using var linked = native.LinkTo(buildCts.Token);
                 try

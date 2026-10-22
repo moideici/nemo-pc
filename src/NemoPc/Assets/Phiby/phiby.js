@@ -1,7 +1,7 @@
 /* Phiby — la page du panneau. Elle ne connaît rien du réseau ni du disque : tout passe par des messages JSON avec l'application (WebView2).
  *
- * App -> page : init, providers, user?, assistantStart, delta, assistantEnd, activity, busy, notice, clear, focus, mascot
- * Page -> app : ready, send, force, stop, new, hide, choice, action, copy, link
+ * App -> page : init, providers, openDoc, extraFolder, assistantStart, delta, assistantEnd, activity, busy, notice, clear, focus, mascot
+ * Page -> app : ready, send, force, stop, new, hide, choice, action, copy, link, pickFolder, clearFolder
  */
 (function () {
   "use strict";
@@ -25,7 +25,8 @@
 
   const state = {
     providers: [], subjects: [], hotkey: "",
-    choice: { provider: "", account: "", model: "", effort: "auto", subject: "", permissions: { screen: false, folder: false, clipboard: false, courses: true } },
+    choice: { provider: "", account: "", model: "", effort: "auto", subject: "", permissions: { screen: false, folder: false, clipboard: false, courses: true, openFile: false } },
+    openDoc: null, extraFolder: null,
     busy: false, live: null, buffer: ""
   };
 
@@ -72,180 +73,250 @@
     return html;
   }
 
+  // ------------------------------------------------------------------ Matières : une couleur SECONDAIRE par matière (le rose reste celui de Phiby)
+
+  const SUBJECT_COLORS = [
+    [/math/i, "#BED8FF"], [/physi|chim/i, "#7BE595"], [/svt|vie et la terre|biolog/i, "#6FE3E1"], [/^\s*s\.?i\.?\s*$|ing[ée]nieur/i, "#FFB86B"],
+    [/fran[cç]ais|lettre|litt[ée]r/i, "#FF8A6D"], [/hist|g[ée]o|emc/i, "#F5EA4D"], [/angl/i, "#FF99C1"], [/espagnol|lv2|allemand|italien|langue/i, "#9ED0FF"],
+    [/philo/i, "#C9B8FF"], [/nsi|info/i, "#C8F169"], [/[ée]co|ses/i, "#E8C9A0"]
+  ];
+  const AUTO_COLOR = "#FFAACD";
+  const OTHER_COLOR = "#DDD8C8";
+  function subjectColor(name) {
+    if (!name) return AUTO_COLOR;
+    const hit = SUBJECT_COLORS.find(([re]) => re.test(name));
+    return hit ? hit[1] : OTHER_COLOR;
+  }
+
+  // ------------------------------------------------------------------ Commandes (tape « / »)
+
+  const COMMANDS = [
+    { name: "indice", hint: "un coup de pouce, sans la réponse", text: "Donne-moi un indice pour avancer, sans me donner la réponse." },
+    { name: "etapes", hint: "on avance pas à pas", text: "Aide-moi étape par étape : pose-moi la première question utile." },
+    { name: "corrige", hint: "vérifie mon fichier ou mon écran", text: "Corrige mon travail (le fichier que j'ai ouvert, ou ce que tu vois à l'écran) : dis-moi ce qui est juste, ce qui est faux et pourquoi, sans tout réécrire.", needsContext: true },
+    { name: "reponse", hint: "je force : la réponse directe", force: true },
+    { name: "prof", hint: "changer de matière", action: "prof" },
+    { name: "teste-moi", hint: "un test, avec réponses à droite", action: "test" },
+    { name: "nouveau", hint: "nouvelle conversation", action: "new" }
+  ];
+  const QUICK = [["Un indice, pas la réponse", "indice"], ["Étape par étape", "etapes"], ["Donne-moi la solution", "reponse"]];
+  const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
   // ------------------------------------------------------------------ Choix
 
   function currentProvider() { return state.providers.find((p) => p.id === state.choice.provider) || state.providers[0]; }
+  const effortLabel = (value) => (EFFORTS.find((e) => e[0] === value) || EFFORTS[0])[1];
 
   function emitChoice() {
-    updateSubtitle();
-    renderSummary();
+    renderChoice();
     post({ type: "choice", choice: state.choice });
   }
 
-  function updateSubtitle() {
+  /** Les Efforts que le modèle choisi accepte (la liste du fournisseur les donne) ; tous ceux du fournisseur si on ne sait pas. */
+  function allowedEfforts() {
     const p = currentProvider();
-    if (!p) return;
-    const effort = (EFFORTS.find((e) => e[0] === state.choice.effort) || EFFORTS[0])[1].toLowerCase();
-    const acc = p.accounts.length > 1 ? " · " + ((p.accounts.find((a) => a.id === state.choice.account) || p.accounts[0] || {}).label || "") : "";
-    $("subtitle").textContent = p.short + acc + " · " + (state.choice.model || "—") + " · " + effort;
+    const base = p ? p.efforts : ["auto"];
+    const model = p && p.models.find((m) => m.id === state.choice.model);
+    if (!model || !model.efforts || !model.efforts.length) return base;
+    return base.filter((e) => e === "auto" || model.efforts.includes(e));
   }
 
-  function renderProviders() {
-    const box = $("providers");
-    box.textContent = "";
-    state.providers.forEach((p) => {
-      const b = document.createElement("button");
-      b.className = "pill" + (p.id === state.choice.provider ? " on" : "") + (p.ready ? "" : " off");
-      b.title = p.ready ? p.label : p.label + " — pas connecté";
-      b.innerHTML = '<span class="dot ' + (p.ready ? "ok" : "") + '"></span>' + esc(p.short);
-      b.addEventListener("click", () => {
-        state.choice.provider = p.id;
-        const def = p.defaults || {};
-        state.choice.model = def.model || (p.models[0] && p.models[0].id) || "";
-        state.choice.effort = p.efforts.includes(def.effort) ? def.effort : p.efforts[0];
-        state.choice.account = (p.accounts[0] || {}).id || "";
-        renderAll();
-        b.classList.add("pop");
-        $("mascot").classList.remove("hop"); void $("mascot").offsetWidth; $("mascot").classList.add("hop");
-        emitChoice();
-      });
-      box.appendChild(b);
-    });
+  function fixEffort() {
+    const allowed = allowedEfforts();
+    if (!allowed.includes(state.choice.effort)) state.choice.effort = allowed.includes("medium") ? "medium" : allowed[0];
   }
 
-  function renderAccounts() {
+  /** Tout ce qui dépend du choix : le prof (couleur de la matière), les trois pastilles du bas et les pastilles de contexte. */
+  function renderChoice() {
+    fixEffort();
     const p = currentProvider();
-    const row = $("row-accounts");
-    const list = p ? p.accounts : [];
-    row.hidden = list.length < 2;
-    const box = $("accounts");
+    const subject = state.choice.subject;
+    document.documentElement.style.setProperty("--subj", subjectColor(subject));
+    $("subtitle").textContent = subject ? "Prof · " + subject : "Prof auto";
+    if (p) {
+      const model = p.models.find((m) => m.id === state.choice.model);
+      const acc = p.accounts.length > 1 ? " · " + ((p.accounts.find((a) => a.id === state.choice.account) || p.accounts[0] || {}).label || "") : "";
+      $("sel-provider-label").textContent = p.short + acc;
+      $("sel-model-label").textContent = (model && model.label) || state.choice.model || "—";
+      $("sel-effort-label").textContent = effortLabel(state.choice.effort);
+    }
+    renderCtx();
+  }
+
+  function renderCtx() {
+    const box = $("ctx");
     box.textContent = "";
-    list.forEach((a) => {
-      const b = document.createElement("button");
-      b.className = "pill" + (a.id === state.choice.account ? " on" : "") + (a.ready ? "" : " off");
-      b.innerHTML = '<span class="dot ' + (a.ready ? "ok" : "") + '"></span>' + esc(a.label);
-      b.addEventListener("click", () => { state.choice.account = a.id; renderAccounts(); emitChoice(); });
-      box.appendChild(b);
+    const perms = state.choice.permissions;
+    const chips = [];
+    if (perms.screen) chips.push({ label: "Écran", off: () => setPerm("screen", false) });
+    if (perms.openFile) chips.push({ label: state.openDoc ? state.openDoc.name : "Fichier ouvert", file: true, off: () => setPerm("openFile", false) });
+    if (perms.folder) chips.push({ label: "Dossier de cours", off: () => setPerm("folder", false) });
+    if (state.extraFolder) chips.push({ label: "Dossier : " + state.extraFolder, off: () => { state.extraFolder = null; post({ type: "clearFolder" }); renderCtx(); } });
+    if (perms.clipboard) chips.push({ label: "Copié", off: () => setPerm("clipboard", false) });
+    if (perms.courses) chips.push({ label: "Cours Nemo", off: () => setPerm("courses", false) });
+    chips.filter(Boolean).forEach((c) => {
+      const el = document.createElement("span");
+      el.className = "chip-ctx" + (c.file ? " file" : "") + (c.sub ? " sub" : "");
+      el.appendChild(document.createTextNode(c.label));
+      if (c.off) {
+        const x = document.createElement("button");
+        x.type = "button";
+        x.textContent = "✕";
+        x.setAttribute("aria-label", "Retirer : " + c.label);
+        x.addEventListener("click", c.off);
+        el.appendChild(x);
+      }
+      box.appendChild(el);
     });
+    box.hidden = box.childElementCount === 0;
   }
 
-  function renderEffort() {
-    const p = currentProvider();
-    const allowed = p ? p.efforts : ["auto"];
-    const box = $("effort");
-    box.textContent = "";
-    const at = Math.max(0, EFFORTS.findIndex((e) => e[0] === state.choice.effort));
-    EFFORTS.forEach(([value, label], i) => {
-      const b = document.createElement("button");
-      b.textContent = label;
-      b.disabled = !allowed.includes(value);
-      b.style.opacity = b.disabled ? ".35" : "1";
-      b.className = (value === state.choice.effort ? "on" : i < at ? "fill" : "");
-      b.setAttribute("role", "radio");
-      b.setAttribute("aria-checked", value === state.choice.effort ? "true" : "false");
-      b.addEventListener("click", () => { if (b.disabled) return; state.choice.effort = value; renderEffort(); emitChoice(); });
-      box.appendChild(b);
-    });
+  function setPerm(key, value) {
+    state.choice.permissions[key] = value;
+    emitChoice();
   }
 
-  function renderPerms() {
-    const box = $("perms");
-    box.textContent = "";
-    PERMS.forEach(([key, label, hint, icon]) => {
-      const on = !!state.choice.permissions[key];
-      const b = document.createElement("button");
-      b.className = "perm" + (on ? " on" : "");
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-      b.innerHTML = '<svg viewBox="0 0 24 24">' + icon + '</svg><span class="t">' + esc(label) + "<small>" + esc(hint) + '</small></span><span class="check"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span>';
-      b.addEventListener("click", () => { state.choice.permissions[key] = !on; renderPerms(); emitChoice(); });
-      box.appendChild(b);
-    });
-  }
-
-  function renderMenuLabels() {
-    $("model-label").textContent = state.choice.model || "—";
-    $("subject-label").textContent = state.choice.subject || "Auto";
-  }
-
-  function setOpen(open) {
-    $("pickers").classList.toggle("open", open);
-    $("summary").setAttribute("aria-expanded", open ? "true" : "false");
-  }
-
-  /** La ligne repliée : fournisseur, modèle, effort et les quatre autorisations en petit (allumées = actives). */
-  function renderSummary() {
-    const p = currentProvider();
-    if (!p) return;
-    const effort = (EFFORTS.find((e) => e[0] === state.choice.effort) || EFFORTS[0])[1];
-    const icons = PERMS.map(([key, label, , icon]) => '<span class="ico' + (state.choice.permissions[key] ? " on" : "") + '" title="' + esc(label) + '"><svg viewBox="0 0 24 24">' + icon + "</svg></span>").join("");
-    $("summary").innerHTML = '<span class="chip rose">' + esc(p.short) + '</span><span class="chip mono">' + esc(state.choice.model || "—") + '</span><span class="chip">' + esc(effort) + "</span>" + icons +
-      '<span class="more"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span>';
-  }
-
-  function renderAll() {
-    renderProviders(); renderAccounts(); renderEffort(); renderPerms(); renderMenuLabels(); updateSubtitle(); renderSummary();
-  }
+  function renderAll() { renderChoice(); }
 
   // ------------------------------------------------------------------ Popovers
 
   const pop = $("popover");
-  function closePopover() { pop.hidden = true; pop.textContent = ""; }
-  function openPopover(anchor, build) {
+  function closePopover() { pop.hidden = true; pop.textContent = ""; pop.dataset.for = ""; }
+  function openPopover(anchor, build, key) {
+    if (!pop.hidden && pop.dataset.for === key) { closePopover(); return; }
     pop.textContent = "";
     build(pop);
+    pop.dataset.for = key || "";
     pop.hidden = false;
     const r = anchor.getBoundingClientRect();
-    pop.style.minWidth = Math.max(220, r.width) + "px";
+    pop.style.minWidth = Math.max(230, Math.min(r.width, 330)) + "px";
     const w = pop.offsetWidth;
     pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left)) + "px";
     const below = r.bottom + 6;
     pop.style.top = below + "px";
     if (below + pop.offsetHeight > window.innerHeight - 8) pop.style.top = Math.max(8, r.top - pop.offsetHeight - 6) + "px";
   }
-  document.addEventListener("mousedown", (e) => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest(".menu-btn")) closePopover(); });
+  document.addEventListener("mousedown", (e) => {
+    if (!pop.hidden && !pop.contains(e.target) && !e.target.closest(".sel, .plus, .prof")) closePopover();
+    if (!slash.hidden && !slash.contains(e.target) && e.target !== input) closeSlash();
+  });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { if (!pop.hidden) closePopover(); else post({ type: "hide" }); }
+    if (e.key === "Escape") { if (!pop.hidden) closePopover(); else if (!slash.hidden) closeSlash(); else post({ type: "hide" }); }
   });
 
-  $("model-btn").addEventListener("click", (e) => {
-    if (!pop.hidden) { closePopover(); return; }
-    const p = currentProvider();
+  const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
+
+  /** Le menu « + » : tout ce que Phiby peut voir, en cases à allumer ; le fichier ouvert détecté et un dossier de plus. */
+  $("btn-plus").addEventListener("click", (e) => {
     openPopover(e.currentTarget, (root) => {
-      root.insertAdjacentHTML("beforeend", "<h4>Modèle · " + esc(p.short) + "</h4>");
+      root.insertAdjacentHTML("beforeend", "<h4>Ajouter au contexte</h4>");
+      const item = (key, title, hint, icon, on, disabled, click) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "menu-item" + (on ? " on" : "");
+        b.disabled = !!disabled;
+        b.innerHTML = '<svg class="ico" viewBox="0 0 24 24">' + icon + '</svg><span class="t">' + esc(title) + (hint ? "<small>" + esc(hint) + "</small>" : "") + '</span><span class="check">' + CHECK + "</span>";
+        b.addEventListener("click", click);
+        root.appendChild(b);
+      };
+      const perms = state.choice.permissions;
+      const toggle = (key) => () => { state.choice.permissions[key] = !state.choice.permissions[key]; emitChoice(); closePopover(); };
+      item("screen", "Mon écran", "Une capture quand Phiby en a besoin", PERMS[0][3], perms.screen, false, toggle("screen"));
+      const doc = state.openDoc;
+      item("openFile", doc ? doc.name : "Le fichier ouvert", doc ? "Ouvert dans " + doc.app + " — détecté" : "Aucun fichier détecté (Word, Excel, PowerPoint, PDF enregistré)", '<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>', perms.openFile, !doc, toggle("openFile"));
+      item("folder", "Mon dossier de cours", "Celui choisi dans les réglages de Phiby", PERMS[1][3], perms.folder, false, toggle("folder"));
+      item("extra", state.extraFolder ? "Dossier : " + state.extraFolder : "Un autre dossier…", state.extraFolder ? "Ajouté à cette conversation — clique pour en changer" : "En plus du dossier de cours, pour cette conversation", '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6"/>', !!state.extraFolder, false, () => { closePopover(); post({ type: "pickFolder" }); });
+      item("clipboard", "Ce que j'ai copié", "Le texte du presse-papiers", PERMS[2][3], perms.clipboard, false, toggle("clipboard"));
+      item("courses", "Mes cours Nemo", "Cours, notes, devoirs, agenda", PERMS[3][3], perms.courses, false, toggle("courses"));
+    }, "plus");
+  });
+
+  $("sel-provider").addEventListener("click", (e) => {
+    openPopover(e.currentTarget, (root) => {
+      root.insertAdjacentHTML("beforeend", "<h4>Fournisseur</h4>");
+      state.providers.forEach((p) => {
+        const b = document.createElement("button");
+        b.className = "opt" + (p.id === state.choice.provider ? " on" : "");
+        b.innerHTML = '<span class="pill-dot ' + (p.ready ? "ok" : "") + '"></span><span>' + esc(p.label) + "</span>" + (p.ready ? "" : '<span class="id">pas connecté</span>');
+        b.addEventListener("click", () => {
+          state.choice.provider = p.id;
+          const def = p.defaults || {};
+          state.choice.model = def.model || (p.models[0] && p.models[0].id) || "";
+          state.choice.effort = p.efforts.includes(def.effort) ? def.effort : p.efforts[0];
+          state.choice.account = (p.accounts[0] || {}).id || "";
+          const m = $("mascot"); m.classList.remove("hop"); void m.offsetWidth; m.classList.add("hop");
+          emitChoice();
+          closePopover();
+        });
+        root.appendChild(b);
+        if (p.id === state.choice.provider && p.accounts.length > 1) {
+          p.accounts.forEach((a) => {
+            const sub = document.createElement("button");
+            sub.className = "opt sub" + (a.id === state.choice.account ? " on" : "");
+            sub.innerHTML = '<span class="pill-dot ' + (a.ready ? "ok" : "") + '"></span><span>' + esc(a.label) + "</span>";
+            sub.addEventListener("click", () => { state.choice.account = a.id; emitChoice(); closePopover(); });
+            root.appendChild(sub);
+          });
+        }
+      });
+    }, "provider");
+  });
+
+  $("sel-model").addEventListener("click", (e) => {
+    const p = currentProvider();
+    if (!p) return;
+    openPopover(e.currentTarget, (root) => {
+      root.insertAdjacentHTML("beforeend", "<h4>Modèle · " + esc(p.short) + (p.fresh ? " · liste à jour" : " · liste de secours") + "</h4>");
       p.models.forEach((m) => {
         const b = document.createElement("button");
         b.className = "opt" + (m.id === state.choice.model ? " on" : "");
         b.innerHTML = "<span>" + esc(m.label) + '</span><span class="id">' + esc(m.id) + "</span>";
-        b.addEventListener("click", () => { state.choice.model = m.id; renderMenuLabels(); emitChoice(); closePopover(); });
+        b.addEventListener("click", () => { state.choice.model = m.id; emitChoice(); closePopover(); });
         root.appendChild(b);
       });
       const free = document.createElement("div");
       free.className = "free";
       free.innerHTML = '<input placeholder="Autre modèle (identifiant)" spellcheck="false"><button class="go" type="button">OK</button>';
-      const input = free.querySelector("input");
-      const apply = () => { const v = input.value.trim(); if (!v) return; state.choice.model = v; renderMenuLabels(); emitChoice(); closePopover(); };
+      const field = free.querySelector("input");
+      const apply = () => { const v = field.value.trim(); if (!v) return; state.choice.model = v; emitChoice(); closePopover(); };
       free.querySelector("button").addEventListener("click", apply);
-      input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); apply(); } });
+      field.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); apply(); } });
       root.appendChild(free);
-    });
+    }, "model");
   });
 
-  $("subject-btn").addEventListener("click", (e) => {
-    if (!pop.hidden) { closePopover(); return; }
+  $("sel-effort").addEventListener("click", (e) => {
     openPopover(e.currentTarget, (root) => {
+      root.insertAdjacentHTML("beforeend", "<h4>Effort de réflexion</h4>");
+      const allowed = allowedEfforts();
+      EFFORTS.forEach(([value, label]) => {
+        const b = document.createElement("button");
+        b.className = "opt" + (value === state.choice.effort ? " on" : "");
+        b.disabled = !allowed.includes(value);
+        b.style.opacity = b.disabled ? ".4" : "1";
+        b.innerHTML = "<span>" + esc(label) + "</span>";
+        b.addEventListener("click", () => { state.choice.effort = value; emitChoice(); closePopover(); });
+        root.appendChild(b);
+      });
+    }, "effort");
+  });
+
+  function openSubjects() {
+    openPopover($("subject-btn"), (root) => {
       root.insertAdjacentHTML("beforeend", "<h4>Quel prof ?</h4>");
       const chips = document.createElement("div");
       chips.className = "chips";
       [""].concat(state.subjects).forEach((s) => {
         const b = document.createElement("button");
         b.className = "pill" + (s === state.choice.subject ? " on" : "");
-        b.textContent = s || "Auto";
-        b.addEventListener("click", () => { state.choice.subject = s; renderMenuLabels(); emitChoice(); closePopover(); });
+        b.innerHTML = '<span class="sw" style="background:' + subjectColor(s) + '"></span>' + esc(s || "Auto");
+        b.addEventListener("click", () => { state.choice.subject = s; emitChoice(); closePopover(); });
         chips.appendChild(b);
       });
       root.appendChild(chips);
-    });
-  });
+    }, "subject");
+  }
+  $("subject-btn").addEventListener("click", openSubjects);
 
   // ------------------------------------------------------------------ Conversation
 
@@ -254,9 +325,11 @@
   const toBottom = () => { chat.scrollTop = chat.scrollHeight; };
 
   function hideEmpty() { const e = $("empty"); if (e) e.remove(); }
+  function clearQuick() { document.querySelectorAll(".quick").forEach((q) => q.remove()); }
 
   function addUser(text) {
     hideEmpty();
+    clearQuick();
     const m = document.createElement("div");
     m.className = "msg user";
     const b = document.createElement("div");
@@ -269,10 +342,12 @@
 
   function beginBot() {
     hideEmpty();
+    clearQuick();
     const m = document.createElement("div");
     m.className = "msg bot";
     const b = document.createElement("div");
     b.className = "bubble live";
+    b.insertAdjacentHTML("beforeend", '<div class="who"><i></i>Phiby</div>');
     const body = document.createElement("div");
     body.className = "md";
     b.appendChild(body);
@@ -299,9 +374,26 @@
         copy.addEventListener("click", () => { post({ type: "copy", text: live.text }); copy.textContent = "Copié ✓"; setTimeout(() => (copy.textContent = "Copier"), 1400); });
         tools.appendChild(copy);
         live.root.appendChild(tools);
+        renderQuick();
       }
     }
     if (stick) toBottom();
+  }
+
+  /** Sous la dernière réponse : trois boutons pour la suite (un indice, pas à pas, la solution). */
+  function renderQuick() {
+    clearQuick();
+    if (!test.hidden && test.dataset.state === "run") return; // pendant un test, le prof n'offre pas la solution en un clic
+    const box = document.createElement("div");
+    box.className = "quick";
+    QUICK.forEach(([label, cmd]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.addEventListener("click", () => runCommand(COMMANDS.find((c) => c.name === cmd), ""));
+      box.appendChild(b);
+    });
+    chat.appendChild(box);
   }
 
   function appendDelta(text) {
@@ -330,33 +422,90 @@
     if (link) { e.preventDefault(); post({ type: "link", url: link.href }); }
   });
 
-  // ------------------------------------------------------------------ Saisie
+  // ------------------------------------------------------------------ Saisie et commandes
 
   const input = $("input");
-  function grow() { input.style.height = "auto"; input.style.height = Math.min(150, input.scrollHeight) + "px"; }
-  input.addEventListener("input", grow);
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
-  });
-  function send(textOverride) {
-    const text = (textOverride != null ? textOverride : input.value).trim();
-    if (!text || state.busy) return;
-    addUser(text);
+  const slash = $("slash");
+  let slashMatches = [];
+  let slashAt = 0;
+
+  function grow() { input.style.height = "auto"; input.style.height = Math.min(170, input.scrollHeight) + "px"; }
+
+  function closeSlash() { slash.hidden = true; slashMatches = []; }
+
+  /** La liste des commandes, tant que la saisie commence par « / » (filtrée par ce qu'on a tapé). */
+  function updateSlash() {
+    const m = /^\/([^\s]*)/.exec(input.value);
+    if (!m || state.busy) { closeSlash(); return; }
+    const typed = norm(m[1]);
+    slashMatches = COMMANDS.filter((c) => c.name.startsWith(typed));
+    slashAt = Math.min(slashAt, Math.max(0, slashMatches.length - 1));
+    slash.textContent = "";
+    if (!slashMatches.length) {
+      slash.insertAdjacentHTML("beforeend", '<div class="none">Aucune commande « /' + esc(m[1]) + " »</div>");
+    }
+    slashMatches.forEach((c, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = i === slashAt ? "on" : "";
+      b.setAttribute("role", "option");
+      b.innerHTML = "<b>/" + esc(c.name) + "</b><span>" + esc(c.hint) + "</span>";
+      b.addEventListener("mousedown", (ev) => { ev.preventDefault(); chooseSlash(i); });
+      slash.appendChild(b);
+    });
+    slash.hidden = false;
+    slash.style.bottom = Math.round(window.innerHeight - $("box").getBoundingClientRect().top + 8) + "px";
+  }
+
+  function chooseSlash(i) {
+    const c = slashMatches[i];
+    if (!c) return;
+    const args = input.value.replace(/^\/[^\s]*\s*/, "").trim();
+    closeSlash();
+    runCommand(c, args);
+  }
+
+  /** Exécute une commande : le texte affiché est « /indice » (+ ce que l'élève a ajouté), la consigne envoyée au prof est la phrase complète. */
+  function runCommand(c, args) {
+    if (!c || state.busy) return;
     input.value = "";
     grow();
-    setOpen(false); // la conversation prend la place : les choix se replient en une ligne
+    if (c.action === "prof") { openSubjects(); return; }
+    if (c.action === "new") { post({ type: "new" }); return; }
+    if (c.action === "test") { openTestConfig(); return; }
+    if (c.name === "indice" && T.run && T.run.questions && test.dataset.state === "run") { requestHint(); return; }
+    if (c.needsContext) {
+      // Sans rien à regarder, la commande n'a pas de sens : on allume le fichier ouvert s'il y en a un, sinon l'écran.
+      const perms = state.choice.permissions;
+      if (!perms.screen && !perms.openFile) { if (state.openDoc) perms.openFile = true; else perms.screen = true; emitChoice(); }
+    }
+    const shown = "/" + c.name + (args ? " " + args : "");
+    if (c.force) { addUser(shown); post({ type: "force", choice: state.choice }); return; }
+    send(c.text + (args ? " " + args : ""), shown);
+  }
+
+  input.addEventListener("input", () => { grow(); updateSlash(); });
+  input.addEventListener("keydown", (e) => {
+    if (!slash.hidden && slashMatches.length) {
+      if (e.key === "ArrowDown") { e.preventDefault(); slashAt = (slashAt + 1) % slashMatches.length; updateSlash(); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); slashAt = (slashAt - 1 + slashMatches.length) % slashMatches.length; updateSlash(); return; }
+      if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || e.key === "Tab") { e.preventDefault(); chooseSlash(slashAt); return; }
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+
+  function send(textOverride, shown) {
+    const text = (textOverride != null ? textOverride : input.value).trim();
+    if (!text || state.busy) return;
+    addUser(shown || text);
+    input.value = "";
+    grow();
+    closeSlash();
     post({ type: "send", text, choice: state.choice });
   }
   $("btn-send").addEventListener("click", () => send());
-  $("btn-force").addEventListener("click", () => {
-    if (state.busy) return;
-    addUser("Je force : donne-moi la réponse.");
-    post({ type: "force", choice: state.choice });
-  });
   $("btn-stop").addEventListener("click", () => post({ type: "stop" }));
-  $("btn-new").addEventListener("click", () => { post({ type: "new" }); setOpen(true); });
-  $("summary").addEventListener("click", () => setOpen(true));
-  $("fold").addEventListener("click", () => setOpen(false));
+  $("btn-new").addEventListener("click", () => post({ type: "new" }));
   $("btn-hide").addEventListener("click", () => post({ type: "hide" }));
 
   function renderSuggestions() {
@@ -367,7 +516,7 @@
       const b = document.createElement("button");
       b.textContent = s;
       b.addEventListener("click", () => {
-        if (i === 0 && !state.choice.permissions.screen) { state.choice.permissions.screen = true; renderPerms(); emitChoice(); }
+        if (i === 0 && !state.choice.permissions.screen) { state.choice.permissions.screen = true; emitChoice(); }
         send(s);
       });
       box.appendChild(b);
@@ -378,8 +527,9 @@
     state.busy = busy;
     $("btn-send").hidden = busy;
     $("btn-stop").hidden = !busy;
-    $("btn-force").disabled = busy;
+    $("btn-plus").disabled = busy;
     input.disabled = busy;
+    if (busy) closeSlash();
     if (!busy) { input.focus(); setActivity(""); }
   }
 
@@ -404,10 +554,334 @@
   function clearAll() {
     state.live = null;
     chat.textContent = "";
-    chat.insertAdjacentHTML("beforeend", '<div class="empty" id="empty"><div class="empty-mascot"><i></i></div><h2>Une question ?</h2><p>Pose-la comme tu veux. Si tu m\'y autorises, je regarde ton écran, ton cours ou ce que tu as copié.</p><div class="suggestions" id="suggestions"></div></div>');
+    chat.insertAdjacentHTML("beforeend", '<div class="empty" id="empty"><div class="empty-mascot"><i></i></div><h2>Une question ?</h2><p>Pose-la comme tu veux, ou tape <b>/</b> pour une commande. Avec le <b>+</b>, je regarde ton écran, ton fichier ouvert ou ton dossier.</p><div class="suggestions" id="suggestions"></div></div>');
     renderSuggestions();
     $("notice").hidden = true;
+    state.extraFolder = null;
+    renderCtx();
     setActivity("");
+    if (!test.hidden) { stopTimer(); T.run = null; setTestState(null); }
+  }
+
+  // ------------------------------------------------------------------ /teste-moi : un test dans le panneau
+
+  const T = { spec: { minutes: 10, questions: 8, form: "mixed", level: "controle", hints: true }, run: null, timer: 0 };
+  const test = $("test");
+  const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ","));
+  const store = {
+    get(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } }
+  };
+
+  function setTestState(st) {
+    ["t-config", "t-gen", "t-run", "t-report"].forEach((c) => document.body.classList.remove(c));
+    if (!st) { test.hidden = true; return; }
+    test.hidden = false;
+    test.dataset.state = st;
+    document.body.classList.add("t-" + st);
+  }
+
+  function stopTimer() { if (T.timer) { clearInterval(T.timer); T.timer = 0; } }
+
+  function closeTest() {
+    stopTimer();
+    T.run = null;
+    setTestState(null);
+    post({ type: "testEnd" });
+    input.focus();
+  }
+
+  function openTestConfig() {
+    closeSlash();
+    closePopover();
+    setTestState("config");
+  }
+
+  document.querySelectorAll(".tseg").forEach((seg) => {
+    seg.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+      const key = seg.dataset.key;
+      T.spec[key] = key === "minutes" || key === "questions" ? Number(b.dataset.v) : b.dataset.v;
+    });
+  });
+  $("t-hints").addEventListener("click", (e) => {
+    T.spec.hints = !T.spec.hints;
+    e.currentTarget.classList.toggle("on", T.spec.hints);
+    e.currentTarget.setAttribute("aria-checked", T.spec.hints ? "true" : "false");
+  });
+  $("t-cancel").addEventListener("click", closeTest);
+  $("t-go").addEventListener("click", () => {
+    $("t-gen-text").textContent = "Phiby prépare ton test…";
+    $("t-gen-cancel").textContent = "Annuler";
+    $("t-gen-cancel").dataset.back = "";
+    $("t-gen").querySelector(".spin").hidden = false;
+    setTestState("gen");
+    post({ type: "testStart", spec: T.spec, choice: state.choice });
+  });
+  $("t-gen-cancel").addEventListener("click", (e) => {
+    if (e.currentTarget.dataset.back) { setTestState("config"); return; }
+    closeTest();
+  });
+  $("t-quit").addEventListener("click", () => { if (T.run && Object.keys(T.run.done).length > 0) finishTest(); else closeTest(); });
+  $("t-hint").addEventListener("click", requestHint);
+
+  function startRun(title, questions, map) {
+    T.run = { title, questions, map, idx: 0, done: {}, streak: 0, best: 0, points: 0, hints: 0, hintsByQ: {}, sure: true, sel: -1, remaining: T.spec.minutes * 60 };
+    $("t-title").textContent = title;
+    $("t-streak").textContent = "×0 série";
+    stopTimer();
+    $("t-timer").hidden = T.spec.minutes <= 0;
+    if (T.spec.minutes > 0) {
+      tick();
+      T.timer = setInterval(() => { T.run.remaining -= 1; tick(); if (T.run.remaining <= 0) finishTest(); }, 1000);
+    }
+    renderDots();
+    setTestState("run");
+    showQuestion(0);
+  }
+
+  function tick() {
+    const s = Math.max(0, T.run.remaining);
+    $("t-timer").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  function renderDots() {
+    const box = $("t-dots");
+    box.textContent = "";
+    T.run.questions.forEach((_, i) => {
+      const d = document.createElement("span");
+      const r = T.run.done[i];
+      d.className = r ? (r.ok ? "ok" : "ko") : i === T.run.idx ? "here" : "todo";
+      d.textContent = r ? (r.ok ? "✓" : "✗") : i === T.run.idx ? String(i + 1) : "";
+      box.appendChild(d);
+    });
+  }
+
+  function updateHintButton() {
+    const left = TEST_MAX_HINTS - T.run.hints;
+    const b = $("t-hint");
+    b.hidden = !T.spec.hints;
+    $("t-hintnote").hidden = !T.spec.hints;
+    b.textContent = "Indice · " + left + " restant" + (left > 1 ? "s" : "");
+    b.disabled = left <= 0 || !!T.run.done[T.run.idx];
+  }
+  const TEST_MAX_HINTS = 3;
+
+  function requestHint() {
+    const run = T.run;
+    if (!run || !T.spec.hints || run.hints >= TEST_MAX_HINTS || run.done[run.idx] || state.busy) return;
+    run.hints += 1;
+    const orig = run.map[run.idx];
+    run.hintsByQ[run.idx] = (run.hintsByQ[run.idx] || 0) + 1;
+    addUser("/indice");
+    post({ type: "testHint", index: orig, number: run.hints });
+    updateHintButton();
+  }
+
+  function sureRow() {
+    const row = document.createElement("div");
+    row.className = "tsure";
+    row.innerHTML = '<button type="button" class="on">Je suis sûr·e</button><button type="button">Pas sûr·e</button>';
+    const [yes, no] = row.querySelectorAll("button");
+    const set = (v) => { T.run.sure = v; yes.classList.toggle("on", v); no.classList.toggle("on", !v); };
+    yes.addEventListener("click", () => set(true));
+    no.addEventListener("click", () => set(false));
+    const note = document.createElement("div");
+    note.className = "tmuted";
+    note.textContent = "« Pas sûr·e » : une erreur coûte moins, une réussite rapporte moins.";
+    const frag = document.createDocumentFragment();
+    frag.append(row, note);
+    return frag;
+  }
+
+  function showQuestion(i) {
+    const run = T.run;
+    run.idx = i;
+    run.sure = true;
+    run.sel = -1;
+    const q = run.questions[i];
+    post({ type: "testFocus", index: run.map[i] });
+    $("t-qcap").textContent = "Énoncé · question " + (i + 1) + " sur " + run.questions.length;
+    $("t-prompt").innerHTML = renderMarkdown(q.prompt);
+    const data = $("t-data");
+    data.hidden = !q.data || q.data.length === 0;
+    $("t-data-b").textContent = "";
+    (q.data || []).forEach((d) => { const s = document.createElement("span"); s.textContent = d; $("t-data-b").appendChild(s); });
+    const box = $("t-answer");
+    box.textContent = "";
+    const cap = document.createElement("div");
+    cap.className = "tcap";
+    cap.textContent = q.kind === "qcm" ? "Ta réponse · un choix" : q.kind === "numeric" ? "Ta réponse · valeur et unité" : "Ta réponse · rédige";
+    box.appendChild(cap);
+    const valid = document.createElement("button");
+    valid.type = "button";
+    valid.className = "tvalid";
+    valid.textContent = "Valider";
+    valid.disabled = true;
+    let read = () => null;
+    if (q.kind === "qcm") {
+      q.choices.forEach((c, k) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "opt-q";
+        b.innerHTML = "<b>" + String.fromCharCode(65 + k) + "</b><span>" + esc(c) + "</span>";
+        b.addEventListener("click", () => {
+          run.sel = k;
+          box.querySelectorAll(".opt-q").forEach((x, n) => x.classList.toggle("on", n === k));
+          valid.disabled = false;
+        });
+        box.appendChild(b);
+      });
+      read = () => ({ choice: run.sel });
+    } else if (q.kind === "numeric") {
+      const row = document.createElement("div");
+      row.className = "tfield";
+      const field = document.createElement("input");
+      field.type = "text";
+      field.inputMode = "decimal";
+      field.autocomplete = "off";
+      field.setAttribute("aria-label", "Valeur");
+      field.placeholder = "0";
+      row.appendChild(field);
+      let unit = null;
+      if (q.unitChoices && q.unitChoices.length) {
+        unit = document.createElement("select");
+        unit.setAttribute("aria-label", "Unité");
+        q.unitChoices.forEach((u) => { const o = document.createElement("option"); o.value = u; o.textContent = u; unit.appendChild(o); });
+        unit.insertBefore(Object.assign(document.createElement("option"), { value: "", textContent: "unité…" }), unit.firstChild);
+        unit.selectedIndex = 0;
+        row.appendChild(unit);
+      } else if (q.unit) {
+        const u = document.createElement("span");
+        u.className = "tmuted";
+        u.style.alignSelf = "center";
+        u.textContent = q.unit;
+        row.appendChild(u);
+      }
+      box.appendChild(row);
+      const ready = () => { valid.disabled = !field.value.trim() || (unit && !unit.value); };
+      field.addEventListener("input", ready);
+      if (unit) unit.addEventListener("change", ready);
+      field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !valid.disabled) { e.preventDefault(); valid.click(); } });
+      read = () => ({ value: field.value, unit: unit ? unit.value : "" });
+      setTimeout(() => field.focus(), 60);
+    } else {
+      const area = document.createElement("textarea");
+      area.setAttribute("aria-label", "Ta réponse");
+      area.placeholder = "En une ou deux phrases…";
+      area.addEventListener("input", () => { valid.disabled = !area.value.trim(); });
+      box.appendChild(area);
+      read = () => ({ text: area.value });
+      setTimeout(() => area.focus(), 60);
+    }
+    box.appendChild(sureRow());
+    valid.addEventListener("click", () => {
+      const answer = read();
+      valid.disabled = true;
+      valid.textContent = q.kind === "open" ? "Phiby corrige…" : "…";
+      box.querySelectorAll("input, select, textarea, .opt-q, .tsure button").forEach((x) => { x.disabled = true; });
+      post(Object.assign({ type: "testAnswer", index: run.map[i] }, answer));
+    });
+    box.appendChild(valid);
+    renderDots();
+    updateHintButton();
+  }
+
+  function onTestResult(m) {
+    const run = T.run;
+    if (!run) return;
+    const k = run.map.indexOf(m.index);
+    if (k < 0 || run.done[k]) return;
+    const sure = run.sure;
+    const penalty = (run.hintsByQ[k] || 0) * 0.5;
+    const points = m.ok ? Math.max(0, (sure ? 1 : 0.5) - penalty) : sure ? -0.5 : 0;
+    run.done[k] = { ok: m.ok, points, correct: m.correct, comment: m.comment };
+    run.points += points;
+    run.streak = m.ok ? run.streak + 1 : 0;
+    run.best = Math.max(run.best, run.streak);
+    const pill = $("t-streak");
+    pill.textContent = "×" + run.streak + " série";
+    pill.classList.remove("bump"); void pill.offsetWidth; if (m.ok) pill.classList.add("bump");
+    if (m.ok) { const mascot = $("mascot"); mascot.classList.remove("hop"); void mascot.offsetWidth; mascot.classList.add("hop"); }
+    renderDots();
+    updateHintButton();
+    const box = $("t-answer");
+    const q = run.questions[k];
+    if (q.kind === "qcm") {
+      box.querySelectorAll(".opt-q").forEach((b, n) => {
+        const good = q.choices[n] === m.correct;
+        b.classList.toggle("good", good);
+        b.classList.toggle("bad", !good && b.classList.contains("on"));
+        b.classList.remove("on");
+      });
+    }
+    box.querySelectorAll(".tvalid, .tsure, .tmuted").forEach((x) => x.remove());
+    const fb = document.createElement("div");
+    fb.className = "tfb " + (m.ok ? "ok" : "ko");
+    fb.innerHTML = "<b>" + (m.ok ? "Bonne réponse" : "Pas tout à fait") + "</b>" + (m.ok ? "" : "Réponse attendue : " + esc(m.correct) + ". ") + esc(m.comment || "");
+    box.appendChild(fb);
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "tvalid";
+    next.textContent = k + 1 < run.questions.length ? "Question suivante" : "Voir le bilan";
+    next.addEventListener("click", () => { if (k + 1 < run.questions.length) showQuestion(k + 1); else finishTest(); });
+    box.appendChild(next);
+    setTimeout(() => next.focus(), 60);
+  }
+
+  function finishTest() {
+    const run = T.run;
+    if (!run) return;
+    stopTimer();
+    const okCount = run.questions.filter((_, k) => run.done[k] && run.done[k].ok).length;
+    const record = Number(store.get("phiby-test-best") || 0);
+    const newRecord = run.best > record;
+    if (newRecord) store.set("phiby-test-best", String(run.best));
+    const box = $("t-report");
+    box.textContent = "";
+    const scores = document.createElement("div");
+    scores.className = "tscores";
+    scores.innerHTML =
+      '<div class="tscore main"><b>' + okCount + " / " + run.questions.length + "</b><span>bonnes réponses</span></div>" +
+      '<div class="tscore' + (newRecord ? " record" : "") + '"><b>×' + run.best + "</b><span>" + (newRecord ? "nouveau record ★" : "meilleure série · record " + record) + "</span></div>" +
+      '<div class="tscore"><b>' + fmt(Math.max(0, run.points)) + "</b><span>points · " + run.hints + " indice" + (run.hints > 1 ? "s" : "") + "</span></div>";
+    box.appendChild(scores);
+    const cap = document.createElement("div");
+    cap.className = "tlabel";
+    cap.textContent = "Question par question";
+    box.appendChild(cap);
+    const missed = [];
+    run.questions.forEach((q, k) => {
+      const r = run.done[k];
+      if (!r || !r.ok) missed.push(k);
+      const row = document.createElement("div");
+      row.className = "trow " + (r && r.ok ? "ok" : "ko");
+      row.style.animationDelay = (k * 40) + "ms";
+      const note = !r ? "pas répondu" : r.ok ? "" : "attendu : " + r.correct + (r.comment ? " — " + r.comment : "");
+      row.innerHTML = "<i>" + (r && r.ok ? "✓" : "✗") + "</i><div><span>" + esc((k + 1) + " · " + q.prompt) + "</span>" + (note ? "<small>" + esc(note) + "</small>" : "") + "</div>";
+      box.appendChild(row);
+    });
+    const foot = document.createElement("div");
+    foot.className = "tfoot";
+    if (missed.length) {
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "tgo alt";
+      again.textContent = "Refaire les " + (missed.length > 1 ? missed.length + " ratées" : "ratée");
+      again.addEventListener("click", () => startRun(run.title, missed.map((k) => run.questions[k]), missed.map((k) => run.map[k])));
+      foot.appendChild(again);
+    }
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "tgo";
+    close.textContent = "Terminer";
+    close.addEventListener("click", closeTest);
+    foot.appendChild(close);
+    box.appendChild(foot);
+    setTestState("report");
+    test.scrollTop = 0;
   }
 
   // ------------------------------------------------------------------ Messages de l'application
@@ -417,9 +891,8 @@
     document.documentElement.classList.toggle("calm", !!m.calm);
     state.subjects = m.subjects || [];
     state.hotkey = m.hotkey || "";
-    $("hint").textContent = "Entrée : envoyer · Maj+Entrée : ligne" + (state.hotkey ? " · " + state.hotkey + " : cacher" : "");
+    $("hint").textContent = "Entrée : envoyer" + (state.hotkey ? " · " + state.hotkey + " : cacher" : "");
     applyProviders(m.providers, m.choice);
-    setOpen(true);
     renderSuggestions();
     post({ type: "choice", choice: state.choice });
   }
@@ -433,12 +906,38 @@
     renderAll();
   }
 
-  if (host) {
-    host.addEventListener("message", (e) => {
-      const m = e.data;
+  function handleMessage(m) {
       switch (m && m.type) {
         case "init": init(m); break;
         case "providers": applyProviders(m.providers, null); break;
+        case "test": {
+          if (m.state === "failed") {
+            $("t-gen-text").textContent = m.message || "Le test n'a pas pu être fabriqué.";
+            $("t-gen").querySelector(".spin").hidden = true;
+            $("t-gen-cancel").textContent = "Retour au réglage";
+            $("t-gen-cancel").dataset.back = "1";
+            setTestState("gen");
+          }
+          break;
+        }
+        case "testQuestions": {
+          const qs = m.questions || [];
+          if (test.dataset.state === "gen" && qs.length) startRun(m.title || "Test", qs, qs.map((_, i) => i));
+          break;
+        }
+        case "testResult": onTestResult(m); break;
+        case "openDoc": {
+          state.openDoc = m.name ? { name: m.name, app: m.app || "" } : null;
+          // Un fichier qui n'est plus ouvert ne reste pas autorisé.
+          if (!state.openDoc && state.choice.permissions.openFile) { state.choice.permissions.openFile = false; emitChoice(); } else renderCtx();
+          break;
+        }
+        case "prefill": {
+          if (m.send) { if (!state.busy) send(m.text); }
+          else { input.value = m.text || ""; grow(); input.focus(); }
+          break;
+        }
+        case "extraFolder": state.extraFolder = m.name || null; renderCtx(); break;
         case "assistantStart": beginBot(); break;
         case "delta": appendDelta(m.text || ""); break;
         case "assistantEnd": endBot(); break;
@@ -447,13 +946,13 @@
         case "notice": showNotice(m); break;
         case "hideNotice": $("notice").hidden = true; break;
         case "clear": clearAll(); break;
-        case "focus": input.focus(); closePopover(); break;
+        case "focus": input.focus(); closePopover(); closeSlash(); break;
         case "mascot": { const el = $("mascot"); el.classList.remove("hop"); void el.offsetWidth; el.classList.add("hop"); break; }
       }
-    });
   }
+  if (host) host.addEventListener("message", (e) => handleMessage(e.data));
 
-  window.__phibyDebug = { addUser }; // aperçu de développement (UiPreview)
+  window.__phibyDebug = { addUser, state, handle: handleMessage, click: (id) => $(id).click(), setSubject: (s) => { state.choice.subject = s; renderChoice(); }, runCommand: (name, args) => runCommand(COMMANDS.find((c) => c.name === name), args || "") }; // aperçu de développement (UiPreview)
   renderSuggestions();
   post({ type: "ready" });
 })();

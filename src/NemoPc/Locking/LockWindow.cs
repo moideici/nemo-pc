@@ -181,20 +181,7 @@ internal sealed class LockWindow : Window
         Grid.SetRow(_web, 1);
         root.Children.Add(_barFrame);
         root.Children.Add(_web);
-        var waitingContent = new StackPanel { MaxWidth = 560, Margin = new Thickness(32), VerticalAlignment = VerticalAlignment.Center };
-        waitingContent.Children.Add(Charte.Logo(48));
-        var waitingTitle = Charte.Title("Ta session prend forme", 32);
-        waitingTitle.Margin = new Thickness(0, 24, 0, 12);
-        waitingContent.Children.Add(waitingTitle);
-        waitingContent.Children.Add(Charte.Body14($"{Assistant.Label} prépare les exercices à partir de ton modèle. La séance s'ouvrira dès qu'elle sera publiée.", muted: true));
-        waitingContent.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 6, Margin = new Thickness(0, 26, 0, 18), Foreground = Charte.ActionBrush });
-        _waitingText.TextWrapping = TextWrapping.Wrap;
-        waitingContent.Children.Add(_waitingText);
-        var reveal = Charte.MakeButton($"Voir {Assistant.Label} et préciser la demande", ButtonKind.Primary);
-        reveal.Margin = new Thickness(0, 24, 0, 0);
-        reveal.Click += (_, _) => HideGenerationWaiting();
-        waitingContent.Children.Add(reveal);
-        _waiting.Child = waitingContent;
+        _waiting.Child = null;
         _waiting.Background = Charte.BgBrush;
         _waiting.Visibility = Visibility.Collapsed;
         Grid.SetRow(_waiting, 1);
@@ -549,8 +536,19 @@ internal sealed class LockWindow : Window
         Navigate(url);
     }
 
+    private GenerationView? _generation;
+
+    /// <summary>Le texte que le modèle écrit en direct, montré derrière l'écran d'attente (construction native seulement).</summary>
+    public void SetGenerationPreview(string text) => _generation?.SetPreview(text);
+
     public void ShowGenerationWaiting()
     {
+        if (_generation is null)
+        {
+            _generation = new GenerationView(Assistant.Label, $"Voir {Assistant.Label} et préciser la demande");
+            _generation.RevealRequested += HideGenerationWaiting;
+            _waiting.Child = _generation;
+        }
         _waiting.Visibility = Visibility.Visible;
         _web.Visibility = Visibility.Hidden; // le WebView natif ne doit pas recouvrir l'écran WPF d'attente
     }

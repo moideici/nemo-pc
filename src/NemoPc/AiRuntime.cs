@@ -49,6 +49,74 @@ internal static class AiRuntime
 
     public static OpenAiDeviceAuth NewDeviceAuth() => new(Http);
 
+    // ------------------------------------------------------------------ modèles : la vraie liste de chaque fournisseur
+
+    private static ModelCatalogStore? _catalog;
+    public static ModelCatalogStore Catalog => _catalog ??= new ModelCatalogStore(AppPaths.ModelCatalog);
+
+    /// <summary>Une liste de modèles vient d'être relue chez un fournisseur (les écrans qui la montrent se redessinent).</summary>
+    public static event Action<string>? ModelsChanged;
+
+    /// <summary>Les modèles à proposer pour ce fournisseur : la liste réelle gardée en cache, sinon la liste de secours de Nemo.</summary>
+    public static IReadOnlyList<ModelOption> ModelsFor(string providerId)
+    {
+        var catalog = Catalog.Get(providerId);
+        if (catalog.Count > 0) return catalog.Select(m => new ModelOption(m.Id, m.Label)).ToList();
+        return AiProviders.Find(providerId)?.Models ?? [];
+    }
+
+    /// <summary>Le modèle et l'effort à utiliser VRAIMENT : le choix enregistré, sauf si ce modèle n'existe plus chez le fournisseur (alors le premier proposé).</summary>
+    public static ModelEffort ChoiceFor(string providerId) =>
+        ModelChoiceResolver.Resolve(Prefs.ChoiceFor(providerId), Catalog.Get(providerId), savedWasDefault: !Prefs.Choices.ContainsKey(providerId));
+
+    /// <summary>Les niveaux d'effort que ce modèle accepte (null = on ne sait pas : tous).</summary>
+    public static IReadOnlyList<string>? EffortsOf(string providerId, string model) =>
+        Catalog.Get(providerId).FirstOrDefault(m => string.Equals(m.Id, model, StringComparison.OrdinalIgnoreCase))?.Efforts;
+
+    public static string CatalogAge(string providerId)
+    {
+        if (Catalog.FetchedAt(providerId) is not { } at) return "liste de secours";
+        var age = DateTimeOffset.Now - at;
+        return age < TimeSpan.FromMinutes(2) ? "à l'instant"
+            : age < TimeSpan.FromHours(1) ? $"il y a {(int)age.TotalMinutes} min"
+            : age < TimeSpan.FromDays(1) ? $"il y a {(int)age.TotalHours} h"
+            : $"il y a {(int)age.TotalDays} j";
+    }
+
+    /// <summary>
+    /// Demande au fournisseur les modèles qu'il propose AUJOURD'HUI (avec le premier compte qui répond) et les garde. Ne lève jamais : une panne laisse la liste
+    /// précédente (ou celle de secours). Vrai si une liste fraîche a été obtenue.
+    /// </summary>
+    public static async Task<bool> RefreshModelsAsync(string providerId, CancellationToken ct = default)
+    {
+        foreach (var account in Prefs.Ordered(providerId).Where(AccountReady))
+        {
+            try
+            {
+                if (CreateSingleClient(account) is not IModelLister lister) return false;
+                var models = await lister.ListModelsAsync(ct).ConfigureAwait(false);
+                if (models.Count == 0) { Log.Warn($"IA : {providerId} n'a renvoyé aucun modèle (liste précédente gardée)."); continue; }
+                Catalog.Set(providerId, models, DateTimeOffset.Now);
+                Log.Info($"IA : {models.Count} modèle(s) chez {providerId} ({string.Join(", ", models.Take(4).Select(m => m.Id))}…).");
+                ModelsChanged?.Invoke(providerId);
+                return true;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Log.Warn($"IA : liste des modèles de {providerId} non lue (compte « {account.Label} ») : {ex.Message}");
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Relit en arrière-plan la liste de chaque fournisseur connecté dont la dernière lecture date de plus de 12 h.</summary>
+    public static void RefreshStaleModelsInBackground()
+    {
+        foreach (var info in AiProviders.Natives)
+            if (IsReady(info.Id) && Catalog.IsStale(info.Id, DateTimeOffset.Now)) _ = RefreshModelsAsync(info.Id);
+    }
+
     /// <summary>Les comptes en pause (quota atteint) : partagés par tout ce qui appelle un modèle, pour ne pas réessayer un compte épuisé à chaque question.</summary>
     public static CooldownBook Cooldowns { get; } = new(() => DateTimeOffset.Now);
 
@@ -131,6 +199,10 @@ internal sealed class NativeBuildRun : IDisposable
 
     public string ProviderLabel { get; private set; } = "";
 
+    private readonly StreamPreview _preview = new();
+    /// <summary>Le texte lisible de la génération en cours (appelé depuis un fil d'arrière-plan).</summary>
+    public event Action<string>? PreviewChanged;
+
     /// <summary>Terminé en échec, avec la raison (jamais en cas d'annulation volontaire).</summary>
     public Task<string> Failed => _failed.Task;
 
@@ -149,7 +221,7 @@ internal sealed class NativeBuildRun : IDisposable
     {
         if (AiRuntime.SessionProviderIfNative() is not { } info || AiRuntime.CreateClient(info.Id) is not { } client) return null;
         var run = new NativeBuildRun { ProviderLabel = info.Label };
-        var choice = AiRuntime.Prefs.ChoiceFor(info.Id);
+        var choice = AiRuntime.ChoiceFor(info.Id);
         if (background && ModelSettings.Current.BackgroundSmallest) choice = Smallest(info, choice);
         var written = Core.Assistants.AssistantSite.ChatGpt.Adapt(prompt); // pas de commandes à barre oblique hors du site : la consigne écrite
         Log.Info($"Construction native : {info.Label}, modèle {choice.Model}, effort {choice.Effort}{(background ? " (arrière-plan)" : "")}.");
@@ -160,7 +232,8 @@ internal sealed class NativeBuildRun : IDisposable
     /// <summary>Le plus petit modèle proposé par le fournisseur (le premier de sa liste est le plus petit ou le défaut), effort au plus bas.</summary>
     private static ModelEffort Smallest(ProviderInfo info, ModelEffort current)
     {
-        var cheapest = info.Id switch
+        // Le plus petit modèle que le fournisseur propose MAINTENANT ; sans liste, le nom habituel.
+        var cheapest = ModelChoiceResolver.Smallest(AiRuntime.Catalog.Get(info.Id))?.Id ?? info.Id switch
         {
             AiProviders.OpenAi => "gpt-5-mini",
             AiProviders.Gemini => "gemini-2.5-flash-lite",
@@ -177,7 +250,16 @@ internal sealed class NativeBuildRun : IDisposable
         {
             await mcp.ConnectAsync(_cts.Token).ConfigureAwait(false);
             var result = await SessionBuildAgent.RunAsync(client, mcp, choice, prompt,
-                e => { if (e is AgentToolStarted s) Log.Info($"Construction native : outil {s.Name}."); }, _cts.Token,
+                e =>
+                {
+                    switch (e)
+                    {
+                        case AgentText t: _preview.AddText(t.Text); break;
+                        case AgentToolArgs a: _preview.AddToolArgs(a.Name, a.Delta); break;
+                        case AgentToolStarted s: Log.Info($"Construction native : outil {s.Name}."); _preview.ToolStarted(s.Name, s.ArgumentsJson); break;
+                    }
+                    PreviewChanged?.Invoke(_preview.Render());
+                }, _cts.Token,
                 scan ? SessionBuildAgent.ScanSystemPrompt : null, scan ? SessionBuildAgent.IsScanDoneTool : null).ConfigureAwait(false);
             if (result.Published) Log.Info(scan ? "Tâche native terminée." : "Construction native : séance publiée.");
             else Fail(result.Error ?? "Le modèle n'a rien publié.");

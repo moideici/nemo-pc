@@ -59,13 +59,23 @@ internal static class Ui
         return new Border { Child = row, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 18), Effect = null };
     }
 
-    /// <summary>Une pastille de texte (« par défaut », « en pause »…), sur une couleur de la palette, texte à l'encre fixe.</summary>
-    public static Border Tag(string text, Color fill, double fontSize = 12) => new()
+    /// <summary>
+    /// Une vraie pastille : coins arrondis à la MOITIÉ de la hauteur, recalculés quand la taille change. (Un rayon énorme comme 999 donne en WPF une forme
+    /// de lentille aux bouts pointus, pas une pastille.)
+    /// </summary>
+    public static T Round<T>(this T border) where T : Border
     {
-        Background = Charte.B(fill), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(999),
-        Padding = new Thickness(9, 1, 9, 2), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock { Text = text, FontFamily = Charte.Body, FontSize = fontSize, FontWeight = FontWeights.Bold, Foreground = Charte.FixedInkBrush }
-    };
+        border.SizeChanged += (_, e) => border.CornerRadius = new CornerRadius(e.NewSize.Height / 2);
+        return border;
+    }
+
+    /// <summary>Une pastille de texte (« par défaut », « en pause »…), sur une couleur de la palette, texte à l'encre fixe.</summary>
+    public static Border Tag(string text, Color fill, double fontSize = 12) => new Border
+    {
+        Background = Charte.B(fill), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2),
+        Padding = new Thickness(11, 2, 11, 3), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = text, FontFamily = Charte.Body, FontSize = fontSize, FontWeight = FontWeights.Bold, Foreground = Charte.FixedInkBrush, VerticalAlignment = VerticalAlignment.Center }
+    }.Round();
 
     /// <summary>Un point d'état plein (connecté = vert) ou creux (pas connecté).</summary>
     public static Ellipse Dot(bool on, double size = 12) => new()

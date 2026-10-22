@@ -10,7 +10,7 @@ namespace NemoPc.Core.Ai;
 /// <c>output_config.effort</c> ; les blocs de réflexion reçus sont gardés (<see cref="ThinkingPart"/>) et renvoyés tels quels au tour suivant.
 /// L'abonnement Claude Pro/Max ne peut PAS servir ici (interdit hors des outils d'Anthropic) : seule une clé d'API fonctionne.
 /// </summary>
-public sealed class AnthropicClient : ILlmClient
+public sealed class AnthropicClient : ILlmClient, IModelLister
 {
     public const string BaseUrl = "https://api.anthropic.com";
     public const string Version = "2023-06-01";
@@ -24,6 +24,25 @@ public sealed class AnthropicClient : ILlmClient
         _http = http;
         _apiKey = apiKey;
         _baseUrl = baseUrl.TrimEnd('/');
+    }
+
+    /// <summary>Les modèles Claude proposés maintenant (<c>GET /v1/models</c>, avec la clé), les plus récents d'abord.</summary>
+    public async Task<IReadOnlyList<CatalogModel>> ListModelsAsync(CancellationToken ct = default)
+    {
+        var key = _apiKey();
+        if (string.IsNullOrWhiteSpace(key)) throw new LlmException("Pas de clé d'API Claude : colle-la dans les réglages.", authProblem: true);
+        var all = new List<CatalogModel>();
+        string? after = null;
+        for (var page = 0; page < 5; page++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, _baseUrl + "/v1/models?limit=100" + (after is null ? "" : "&after_id=" + Uri.EscapeDataString(after)));
+            request.Headers.Add("x-api-key", key);
+            request.Headers.Add("anthropic-version", Version);
+            using var response = await LlmHttp.SendStreamAsync(_http, request, "Claude", ct).ConfigureAwait(false);
+            all.AddRange(ModelCatalogParser.Anthropic(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false), out after));
+            if (after is null) break;
+        }
+        return all.DistinctBy(m => m.Id).ToList();
     }
 
     private sealed class OpenBlock
@@ -76,7 +95,11 @@ public sealed class AnthropicClient : ILlmClient
                             var text = delta["text"]?.GetValue<string>() ?? "";
                             if (text.Length > 0) yield return new TextDelta(text);
                             break;
-                        case "input_json_delta": open.Text.Append(delta["partial_json"]?.GetValue<string>()); break;
+                        case "input_json_delta":
+                            var partial = delta["partial_json"]?.GetValue<string>() ?? "";
+                            open.Text.Append(partial);
+                            if (partial.Length > 0 && open.Type == "tool_use") yield return new ToolArgsDelta(open.Name, partial);
+                            break;
                         case "thinking_delta": open.Text.Append(delta["thinking"]?.GetValue<string>()); break;
                         case "signature_delta": open.Signature = delta["signature"]?.GetValue<string>() ?? open.Signature; break;
                     }

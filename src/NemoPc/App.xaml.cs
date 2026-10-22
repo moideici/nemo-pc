@@ -151,6 +151,7 @@ public partial class App : System.Windows.Application
                 _home.OpenSection(section);
             }));
         _tray.OnOpenPhiby = _phiby.Open;
+        _tray.OnAskPhiby = _phiby.Ask;
         _tray.OnOpenSection = section => Dispatcher.BeginInvoke(() =>
         {
             _home ??= new HomeWindow(_tray, _runner);
@@ -209,6 +210,10 @@ public partial class App : System.Windows.Application
         _runner.Start();
         _focus.Start();
         _phiby.Start();
+        // Les modèles que chaque fournisseur propose changent (nouveaux, retirés) : relus en arrière-plan au plus une fois par 12 h.
+        var modelsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
+        modelsTimer.Tick += (_, _) => { modelsTimer.Stop(); AiRuntime.RefreshStaleModelsInBackground(); };
+        modelsTimer.Start();
         _ = CheckForUpdateAsync(config);
         // Lancement normal : l'animation de démarrage, et l'accueil s'ouvre pendant qu'elle s'efface. Au démarrage de Windows (--tray) : rien, Nemo reste discret.
         if (Environment.GetEnvironmentVariable("NEMO_SHOT_HOME") is { Length: > 0 } shotPath)

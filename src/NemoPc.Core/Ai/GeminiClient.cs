@@ -8,7 +8,7 @@ namespace NemoPc.Core.Ai;
 /// Gemini par clé d'API Google AI Studio (palier gratuit disponible) : <c>streamGenerateContent?alt=sse</c>, clé dans l'en-tête <c>x-goog-api-key</c>
 /// (jamais dans l'adresse, qui finirait dans un journal). L'effort règle le budget de réflexion (<c>thinkingBudget</c>) des modèles 2.5.
 /// </summary>
-public sealed class GeminiClient : ILlmClient
+public sealed class GeminiClient : ILlmClient, IModelLister
 {
     public const string BaseUrl = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -21,6 +21,24 @@ public sealed class GeminiClient : ILlmClient
         _http = http;
         _apiKey = apiKey;
         _baseUrl = baseUrl.TrimEnd('/');
+    }
+
+    /// <summary>Les modèles Gemini proposés maintenant (<c>GET /v1beta/models</c>, avec la clé) : ceux qui savent converser, les plus récents d'abord.</summary>
+    public async Task<IReadOnlyList<CatalogModel>> ListModelsAsync(CancellationToken ct = default)
+    {
+        var key = _apiKey();
+        if (string.IsNullOrWhiteSpace(key)) throw new LlmException("Pas de clé d'API Gemini : colle-la dans les réglages.", authProblem: true);
+        var all = new List<CatalogModel>();
+        string? token = null;
+        for (var page = 0; page < 6; page++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/models?pageSize=100" + (token is null ? "" : "&pageToken=" + Uri.EscapeDataString(token)));
+            request.Headers.Add("x-goog-api-key", key);
+            using var response = await LlmHttp.SendStreamAsync(_http, request, "Gemini", ct).ConfigureAwait(false);
+            all.AddRange(ModelCatalogParser.Gemini(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false), out token));
+            if (token is null) break;
+        }
+        return ModelCatalogParser.SortGemini(all.DistinctBy(m => m.Id));
     }
 
     public async IAsyncEnumerable<LlmEvent> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken ct = default)

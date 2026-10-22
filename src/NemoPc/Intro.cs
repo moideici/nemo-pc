@@ -98,104 +98,13 @@ internal static class Fx
 }
 
 /// <summary>
-/// L'animation de démarrage de l'app : la carte de la marque s'ouvre, « nem● » rebondit en place, des ondes aux couleurs de la charte partent de la bulle,
-/// des confettis éclatent, puis la phrase d'accroche monte. Environ 2,4 secondes, et un clic ou Échap la passe. Sans mouvement (réglage Windows ou mode
-/// confort), elle n'existe pas : l'app s'ouvre directement.
+/// L'animation de démarrage de l'app : l'écran se floute, « Bienvenue » sort du flou lettre par lettre autour de la bulle de Nemo, puis chaque lettre part de son
+/// côté (voir <see cref="WelcomeWindow"/>). Environ 3 secondes, sans jamais gêner les clics. Sans mouvement (réglage Windows ou mode confort), elle n'existe pas :
+/// l'app s'ouvre directement.
 /// </summary>
-internal sealed class SplashWindow : Window
+internal sealed class SplashWindow : WelcomeWindow
 {
-    private readonly Canvas _stage = new() { ClipToBounds = false };
-    private readonly DispatcherTimer _end = new() { Interval = TimeSpan.FromMilliseconds(2350) };
-    private bool _closing;
-
-    public SplashWindow(string? tagline = null)
-    {
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
-        Topmost = true;
-        ShowActivated = false;
-        Width = 980;
-        Height = 620;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Content = _stage;
-
-        var card = new Border
-        {
-            Width = 560, Height = 330, CornerRadius = new CornerRadius(30), Background = Charte.GridBrush(), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(3),
-            RenderTransformOrigin = new Point(0.5, 0.5), Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, Opacity = 0.28, BlurRadius = 36, ShadowDepth = 12, Direction = 270 }
-        };
-        Canvas.SetLeft(card, (Width - card.Width) / 2);
-        Canvas.SetTop(card, (Height - card.Height) / 2);
-        var cardScale = new ScaleTransform(0.7, 0.7);
-        card.RenderTransform = cardScale;
-        _stage.Children.Add(card);
-
-        var logo = Charte.Logo(104);
-        logo.HorizontalAlignment = HorizontalAlignment.Left;
-        var holder = new Grid { Width = logo.Width, Height = logo.Height, RenderTransformOrigin = new Point(0.5, 0.5) };
-        holder.Children.Add(logo);
-        var logoScale = new ScaleTransform(0.2, 0.2);
-        var logoMove = new TranslateTransform(0, 30);
-        holder.RenderTransform = new TransformGroup { Children = { logoScale, logoMove } };
-        holder.Opacity = 0;
-        Canvas.SetLeft(holder, (Width - holder.Width) / 2);
-        Canvas.SetTop(holder, Height / 2 - holder.Height / 2 - 36);
-        _stage.Children.Add(holder);
-
-        var line = new TextBlock
-        {
-            Text = tagline ?? "Révise. Retiens. Réussis.", FontFamily = Charte.Body, FontSize = 22, FontWeight = FontWeights.Bold, Foreground = Charte.InkBrush,
-            Opacity = 0, RenderTransform = new TranslateTransform(0, 16), TextAlignment = TextAlignment.Center, Width = 520
-        };
-        Canvas.SetLeft(line, (Width - line.Width) / 2);
-        Canvas.SetTop(line, Height / 2 + 62);
-        _stage.Children.Add(line);
-
-        var sweep = new Border { Height = 8, Width = 0, CornerRadius = new CornerRadius(4), Background = Charte.B(Charte.Jaune), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2), Opacity = 0 };
-        Canvas.SetLeft(sweep, (Width - 220) / 2);
-        Canvas.SetTop(sweep, Height / 2 + 112);
-        _stage.Children.Add(sweep);
-
-        Loaded += (_, _) => Play(card, cardScale, holder, logoScale, logoMove, logo, line, sweep);
-        MouseLeftButtonDown += (_, _) => Dismiss();
-        KeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); };
-        _end.Tick += (_, _) => { _end.Stop(); Dismiss(); };
-    }
-
-    private void Play(Border card, ScaleTransform cardScale, Grid holder, ScaleTransform logoScale, TranslateTransform logoMove, LogoMark logo, TextBlock line, Border sweep)
-    {
-        var center = new Point(Width / 2, Height / 2 - 20);
-        var spring = Motion.SpringEase;
-        var open = TimeSpan.FromMilliseconds(520);
-        cardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.7, 1, open) { EasingFunction = spring });
-        cardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.7, 1, open) { EasingFunction = spring });
-        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)));
-
-        var pop = new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(900)) { BeginTime = TimeSpan.FromMilliseconds(260), EasingFunction = Motion.ElasticEase };
-        logoScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
-        logoScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
-        logoMove.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(30, 0, TimeSpan.FromMilliseconds(520)) { BeginTime = TimeSpan.FromMilliseconds(260), EasingFunction = Motion.OutEase });
-        holder.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { BeginTime = TimeSpan.FromMilliseconds(260) });
-
-        // La bulle fait son rebond quand le logo est en place ; les ondes et les confettis partent d'elle.
-        Schedule(760, () =>
-        {
-            logo.React(LogoReaction.Done);
-            Fx.Ripple(_stage, center, Charte.Corail, 560, 1000);
-            Fx.Ripple(_stage, center, Charte.Jaune, 700, 1100, 120);
-            Fx.Ripple(_stage, center, Charte.Ciel, 840, 1200, 240);
-            Fx.Confetti(_stage, center, 54, 1.1, 1700);
-        });
-        var rise = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420)) { BeginTime = TimeSpan.FromMilliseconds(1050) };
-        line.BeginAnimation(OpacityProperty, rise);
-        ((TranslateTransform)line.RenderTransform).BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16, 0, TimeSpan.FromMilliseconds(520)) { BeginTime = TimeSpan.FromMilliseconds(1050), EasingFunction = Motion.OutEase });
-        sweep.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { BeginTime = TimeSpan.FromMilliseconds(1300) });
-        sweep.BeginAnimation(WidthProperty, new DoubleAnimation(0, 220, TimeSpan.FromMilliseconds(700)) { BeginTime = TimeSpan.FromMilliseconds(1300), EasingFunction = Motion.OutEase });
-        _end.Start();
-    }
+    public SplashWindow(string? tagline = null) : base("Bienvenue", tagline ?? "Révise. Retiens. Réussis.", bubble: true) { }
 
     private static void Schedule(int ms, Action action)
     {
@@ -204,16 +113,7 @@ internal sealed class SplashWindow : Window
         timer.Start();
     }
 
-    public void Dismiss()
-    {
-        if (_closing) return;
-        _closing = true;
-        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(320));
-        fade.Completed += (_, _) => Close();
-        BeginAnimation(OpacityProperty, fade);
-    }
-
-    /// <summary>Montre le démarrage puis rend la main à <paramref name="then"/> au bon moment (l'accueil s'ouvre pendant que le démarrage s'efface). Sans mouvement : <paramref name="then"/> tout de suite.</summary>
+    /// <summary>Montre le démarrage puis rend la main à <paramref name="then"/> au bon moment (l'accueil s'ouvre pendant que le mot se disperse). Sans mouvement : <paramref name="then"/> tout de suite.</summary>
     public static void Run(Action then)
     {
         if (!Motion.Enabled)
@@ -231,170 +131,32 @@ internal sealed class SplashWindow : Window
             then();
             return;
         }
-        Schedule(1750, then);
+        Schedule(2300, then);
     }
 }
 
 /// <summary>
-/// Le départ d'une session : un voile qui s'assombrit, une onde de couleur, la bulle qui tombe en s'écrasant, « C'est parti ! », la durée et la matière,
-/// des confettis — puis tout s'efface (environ 2,6 s). Pour une session VERROUILLÉE elle couvre l'écran principal (le verrou est déjà dessous) ; pour une
-/// session libre c'est une carte plus discrète au milieu de l'écran. Ne prend jamais le focus, ne bloque rien, et un clic la ferme.
+/// Le départ d'une session : le même flou, « C'est parti ! » qui sort du flou, la matière et la durée dessous, puis les lettres se dispersent (voir <see cref="WelcomeWindow"/>).
+/// Ne prend jamais le focus et ne bloque aucun clic.
 /// </summary>
-internal sealed class SessionIntroWindow : Window
+internal sealed class SessionIntroWindow : WelcomeWindow
 {
-    private readonly Canvas _stage = new();
-    private readonly bool _full;
-
-    private SessionIntroWindow(bool full, string headline, string detail)
-    {
-        _full = full;
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
-        Topmost = true;
-        ShowActivated = false;
-        Content = _stage;
-        var screen = Forms.Screen.PrimaryScreen!.Bounds;
-        if (full)
-        {
-            WindowStartupLocation = WindowStartupLocation.Manual;
-            Left = screen.Left; Top = screen.Top; Width = screen.Width; Height = screen.Height;
-            WindowState = WindowState.Normal;
-        }
-        else
-        {
-            Width = 760; Height = 460;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        }
-        Loaded += (_, _) => Play(headline, detail);
-        MouseLeftButtonDown += (_, _) => Close();
-    }
+    private SessionIntroWindow(string headline, string detail) : base(headline, detail, bubble: true) { }
 
     /// <summary>Pour l'aperçu (--preview intro|introfull) : la même animation, sans rien programmer d'autre.</summary>
-    public static Window ForPreview(bool full) => new SessionIntroWindow(full, "C'est parti !", "Maths · 25 min");
+    public static Window ForPreview(bool full) => new SessionIntroWindow("C'est parti !", "Maths · 25 min");
 
     public static void Play(bool locked, string headline, string detail)
     {
         if (!Motion.Enabled) return;
         try
         {
-            new SessionIntroWindow(locked, headline, detail).Show();
+            new SessionIntroWindow(headline, detail).Show();
         }
         catch (Exception ex)
         {
             Log.Warn("Animation de départ de session impossible : " + ex.Message);
         }
-    }
-
-    private void Play(string headline, string detail)
-    {
-        // Les dimensions réelles en unités WPF (écran à haute résolution : Width est déjà en unités logiques après Loaded).
-        var w = ActualWidth;
-        var h = ActualHeight;
-        var center = new Point(w / 2, h / 2 - 30);
-
-        if (_full)
-        {
-            var veil = new Rectangle { Width = w, Height = h, Fill = new SolidColorBrush(Color.FromArgb(0xE6, 0x0E, 0x14, 0x1F)), Opacity = 0 };
-            _stage.Children.Add(veil);
-            veil.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320)));
-        }
-        else
-        {
-            var card = new Border { Width = 620, Height = 330, CornerRadius = new CornerRadius(28), Background = Charte.GridBrush(), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(3), Opacity = 0 };
-            Canvas.SetLeft(card, (w - 620) / 2);
-            Canvas.SetTop(card, (h - 330) / 2);
-            _stage.Children.Add(card);
-            card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
-        }
-        var ink = _full ? new SolidColorBrush(Color.FromRgb(0xF3, 0xF2, 0xEC)) : Charte.InkBrush;
-
-        // La bulle tombe d'en haut, s'écrase, rebondit.
-        var size = _full ? 120.0 : 90.0;
-        var bubble = Fx.Bubble(size);
-        var move = new TranslateTransform(0, -h * 0.55);
-        var scale = new ScaleTransform(1, 1);
-        bubble.RenderTransform = new TransformGroup { Children = { scale, move } };
-        Canvas.SetLeft(bubble, center.X - size / 2);
-        Canvas.SetTop(bubble, center.Y - size / 2 - (_full ? 70 : 60));
-        _stage.Children.Add(bubble);
-        var fall = new DoubleAnimationUsingKeyFrames { BeginTime = TimeSpan.FromMilliseconds(220), Duration = TimeSpan.FromMilliseconds(900) };
-        fall.KeyFrames.Add(new EasingDoubleKeyFrame(-h * 0.55, KeyTime.FromPercent(0)));
-        fall.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromPercent(0.5), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
-        fall.KeyFrames.Add(new EasingDoubleKeyFrame(-size * 0.55, KeyTime.FromPercent(0.72), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
-        fall.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromPercent(0.9), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
-        fall.KeyFrames.Add(new EasingDoubleKeyFrame(-size * 0.12, KeyTime.FromPercent(0.96), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
-        fall.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromPercent(1), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
-        move.BeginAnimation(TranslateTransform.YProperty, fall);
-        var squash = new DoubleAnimationUsingKeyFrames { BeginTime = TimeSpan.FromMilliseconds(220), Duration = TimeSpan.FromMilliseconds(900) };
-        squash.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromPercent(0)));
-        squash.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromPercent(0.48)));
-        squash.KeyFrames.Add(new EasingDoubleKeyFrame(1.28, KeyTime.FromPercent(0.52)));
-        squash.KeyFrames.Add(new EasingDoubleKeyFrame(0.9, KeyTime.FromPercent(0.62)));
-        squash.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromPercent(0.75)));
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty, squash);
-        var stretch = new DoubleAnimationUsingKeyFrames { BeginTime = TimeSpan.FromMilliseconds(220), Duration = TimeSpan.FromMilliseconds(900) };
-        stretch.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromPercent(0)));
-        stretch.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromPercent(0.48)));
-        stretch.KeyFrames.Add(new EasingDoubleKeyFrame(0.7, KeyTime.FromPercent(0.52)));
-        stretch.KeyFrames.Add(new EasingDoubleKeyFrame(1.1, KeyTime.FromPercent(0.62)));
-        stretch.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromPercent(0.75)));
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, stretch);
-        bubble.RenderTransformOrigin = new Point(0.5, 1);
-
-        // Impact : onde, confettis.
-        var impact = new Point(center.X, center.Y - (_full ? 70 : 60) + size / 2);
-        Schedule(220 + 450, () =>
-        {
-            Fx.Ripple(_stage, impact, Charte.Corail, _full ? 900 : 560, 950);
-            Fx.Ripple(_stage, impact, Charte.Jaune, _full ? 1100 : 700, 1100, 140);
-            Fx.Confetti(_stage, impact, _full ? 70 : 46, _full ? 1.5 : 1.1, 1800);
-        });
-
-        var title = new TextBlock
-        {
-            Text = headline, FontFamily = Charte.Display, FontSize = _full ? 58 : 40, Foreground = ink, Opacity = 0, TextAlignment = TextAlignment.Center, Width = w - 80,
-            RenderTransform = new TranslateTransform(0, 24)
-        };
-        Canvas.SetLeft(title, 40);
-        Canvas.SetTop(title, center.Y + (_full ? 30 : 20));
-        _stage.Children.Add(title);
-        title.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(360)) { BeginTime = TimeSpan.FromMilliseconds(760) });
-        ((TranslateTransform)title.RenderTransform).BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(24, 0, TimeSpan.FromMilliseconds(520)) { BeginTime = TimeSpan.FromMilliseconds(760), EasingFunction = Motion.SpringEase });
-
-        if (!string.IsNullOrWhiteSpace(detail))
-        {
-            var chip = new Border
-            {
-                Background = Charte.B(Charte.Jaune), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2.5), CornerRadius = new CornerRadius(999),
-                Padding = new Thickness(18, 6, 18, 8), Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(0.6, 0.6),
-                Child = new TextBlock { Text = detail, FontFamily = Charte.Body, FontWeight = FontWeights.ExtraBold, FontSize = _full ? 22 : 18, Foreground = Charte.FixedInkBrush }
-            };
-            chip.Measure(new Size(w, h));
-            Canvas.SetLeft(chip, center.X - chip.DesiredSize.Width / 2);
-            Canvas.SetTop(chip, center.Y + (_full ? 120 : 90));
-            _stage.Children.Add(chip);
-            chip.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { BeginTime = TimeSpan.FromMilliseconds(1050) });
-            var pop = new DoubleAnimation(0.6, 1, TimeSpan.FromMilliseconds(620)) { BeginTime = TimeSpan.FromMilliseconds(1050), EasingFunction = Motion.ElasticEase };
-            ((ScaleTransform)chip.RenderTransform).BeginAnimation(ScaleTransform.ScaleXProperty, pop);
-            ((ScaleTransform)chip.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, pop);
-        }
-
-        Schedule(2350, () =>
-        {
-            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(380));
-            fade.Completed += (_, _) => Close();
-            BeginAnimation(OpacityProperty, fade);
-        });
-    }
-
-    private static void Schedule(int ms, Action action)
-    {
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
-        timer.Tick += (_, _) => { timer.Stop(); action(); };
-        timer.Start();
     }
 }
 

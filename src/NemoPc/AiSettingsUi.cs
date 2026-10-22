@@ -131,6 +131,7 @@ internal static class AiSettingsUi
                 var account = AiAccount.New(info.Id, label.Text);
                 AiRuntime.Vault.Set(account.SecretName, value);
                 AiRuntime.Update(p => p.WithAccount(account));
+                _ = AiRuntime.RefreshModelsAsync(info.Id);
                 refresh();
             };
             var row = new DockPanel();
@@ -155,9 +156,9 @@ internal static class AiSettingsUi
 
         // Modèle par défaut et effort du fournisseur (champ libre : un nouveau modèle se tape sans attendre une mise à jour de Nemo).
         box.Children.Add(Ui.Divider(12, 10));
-        var choice = AiRuntime.Prefs.ChoiceFor(info.Id);
-        var model = new ComboBox { IsEditable = true, FontFamily = Charte.Body, FontSize = 14, MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 12, 0) };
-        foreach (var m in info.Models) model.Items.Add(m.Id);
+        var choice = AiRuntime.ChoiceFor(info.Id);
+        var model = new ComboBox { IsEditable = true, FontFamily = Charte.Body, FontSize = 14, MinWidth = 260, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 12, 0) };
+        foreach (var m in AiRuntime.ModelsFor(info.Id)) model.Items.Add(m.Id);
         model.Text = choice.Model;
         var allowed = Efforts.Where(e => info.HasEffort(e.Value)).ToList();
         string currentEffort = choice.Effort;
@@ -181,6 +182,29 @@ internal static class AiSettingsUi
         line.Children.Add(modelBox);
         line.Children.Add(effortBox);
         box.Children.Add(line);
+
+        // La liste vient du fournisseur lui-même (celle d'un compte Plus n'est pas celle d'un compte Pro, et des modèles disparaissent) : on dit d'où elle vient et on la relit à la demande.
+        var refreshRow = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+        var age = Ui.Hint(accounts.Any(AiRuntime.AccountReady) ? $"Modèles proposés par {Short(info.Id)} : {AiRuntime.CatalogAge(info.Id)}." : "Liste de secours : connecte un compte pour voir les modèles qui existent vraiment.", 0);
+        age.VerticalAlignment = VerticalAlignment.Center;
+        age.Margin = new Thickness(0, 0, 12, 0);
+        if (accounts.Any(AiRuntime.AccountReady))
+        {
+            var reload = Ui.Small("Actualiser les modèles");
+            reload.Margin = new Thickness(0, 0, 12, 0);
+            reload.Click += async (_, _) =>
+            {
+                reload.IsEnabled = false;
+                age.Text = "Lecture de la liste…";
+                var ok = await AiRuntime.RefreshModelsAsync(info.Id);
+                if (!ok) age.Text = "Impossible de lire la liste maintenant : la précédente est gardée.";
+                else refresh();
+                reload.IsEnabled = true;
+            };
+            refreshRow.Children.Add(reload);
+        }
+        refreshRow.Children.Add(age);
+        box.Children.Add(refreshRow);
 
         var card = Ui.Panel(info.Label, null, box);
         // Une barre de couleur à la place du fond : les champs restent lisibles.
@@ -333,8 +357,8 @@ internal static class AiSettingsUi
         void FillModels(ProviderInfo current, string? chosen)
         {
             model.Items.Clear();
-            foreach (var m in current.Models) model.Items.Add(m.Id);
-            model.Text = chosen is { Length: > 0 } ? chosen : current.DefaultModel;
+            foreach (var m in AiRuntime.ModelsFor(current.Id)) model.Items.Add(m.Id);
+            model.Text = chosen is { Length: > 0 } ? chosen : AiRuntime.ChoiceFor(current.Id).Model;
         }
         void SaveDefaults() => AiRuntime.Update(p => p with { Phiby = p.Phiby with { Provider = currentProvider, Model = model.Text.Trim(), Effort = currentEffort } });
         void BuildEffort(ProviderInfo current)
@@ -390,6 +414,7 @@ internal static class AiSettingsUi
         permissionsBox.Children.Add(Permission("Voir mon écran (capture quand Phiby en a besoin)", prefs.Permissions.Screen, (p, v) => p with { Screen = v }));
         permissionsBox.Children.Add(Permission("Lire mon dossier de cours", prefs.Permissions.Folder, (p, v) => p with { Folder = v }));
         permissionsBox.Children.Add(Permission("Lire mon presse-papiers", prefs.Permissions.Clipboard, (p, v) => p with { Clipboard = v }));
+        permissionsBox.Children.Add(Permission("Lire le fichier ouvert (Word, Excel, PowerPoint, PDF) dans la fenêtre que j'utilise", prefs.Permissions.OpenFile, (p, v) => p with { OpenFile = v }));
         permissionsBox.Children.Add(Permission("Consulter mes cours, notes, devoirs et agenda Nemo", prefs.Permissions.Courses, (p, v) => p with { Courses = v }));
 
         var folder = new TextBox { Text = prefs.CoursesFolder, IsReadOnly = true, MinWidth = 300, Margin = new Thickness(0, 4, 8, 0) };

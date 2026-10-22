@@ -97,6 +97,7 @@ internal sealed class DeviceCodeWindow : Window
             Account = account;
             Log.Info($"OpenAI : compte « {account.Label} » connecté.");
             AiRuntime.Update(p => p.WithAccount(account)); // prévient les écrans ouverts
+            _ = AiRuntime.RefreshModelsAsync(AiProviders.OpenAi);
             DialogResult = true;
         }
         catch (OperationCanceledException)

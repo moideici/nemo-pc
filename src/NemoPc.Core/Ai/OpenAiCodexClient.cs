@@ -12,7 +12,7 @@ namespace NemoPc.Core.Ai;
 /// Le jeton est renouvelé tout seul avant son expiration. À défaut d'accès à un compte pour l'essayer ici, le format suit celui du CLI Codex ;
 /// les erreurs sont remontées telles quelles pour qu'un changement côté OpenAI se voie tout de suite dans le journal.
 /// </summary>
-public sealed class OpenAiCodexClient : ILlmClient
+public sealed class OpenAiCodexClient : ILlmClient, IModelLister
 {
     public const string BaseUrl = "https://chatgpt.com/backend-api/codex";
 
@@ -54,6 +54,24 @@ public sealed class OpenAiCodexClient : ILlmClient
         return tokens;
     }
 
+    /// <summary>La version du client annoncée au catalogue (le serveur masque les modèles qui exigent un client plus récent) : volontairement élevée.</summary>
+    public const string CatalogClientVersion = "0.200.0";
+
+    /// <summary>
+    /// Les modèles que l'abonnement ChatGPT donne vraiment accès MAINTENANT (<c>GET /backend-api/codex/models</c>, comme le CLI Codex) : ceux d'un compte Plus
+    /// ne sont pas ceux d'un compte Pro, et certains disparaissent — la liste de Nemo ne peut donc pas être écrite en dur.
+    /// </summary>
+    public async Task<IReadOnlyList<CatalogModel>> ListModelsAsync(CancellationToken ct = default)
+    {
+        var tokens = await TokensAsync(ct).ConfigureAwait(false);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/models?client_version={CatalogClientVersion}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+        if (tokens.AccountId is { Length: > 0 } account) request.Headers.Add("chatgpt-account-id", account);
+        request.Headers.Add("originator", "nemo-pc");
+        using var response = await LlmHttp.SendStreamAsync(_http, request, "OpenAI", ct).ConfigureAwait(false);
+        return ModelCatalogParser.OpenAi(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+    }
+
     public async IAsyncEnumerable<LlmEvent> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken ct = default)
     {
         var tokens = await TokensAsync(ct).ConfigureAwait(false);
@@ -69,6 +87,7 @@ public sealed class OpenAiCodexClient : ILlmClient
 
         using var response = await LlmHttp.SendStreamAsync(_http, message, "OpenAI", ct).ConfigureAwait(false);
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var names = new Dictionary<string, string>();
         await foreach (var evt in Sse.ReadAsync(stream, ct).ConfigureAwait(false))
         {
             if (evt.Data == "[DONE]") break;
@@ -80,6 +99,14 @@ public sealed class OpenAiCodexClient : ILlmClient
             {
                 case "response.output_text.delta":
                     if (node?["delta"]?.GetValue<string>() is { Length: > 0 } delta) yield return new TextDelta(delta);
+                    break;
+                case "response.output_item.added":
+                    if (node?["item"] is { } added && added["type"]?.GetValue<string>() == "function_call" && added["id"]?.GetValue<string>() is { Length: > 0 } addedId)
+                        names[addedId] = added["name"]?.GetValue<string>() ?? "";
+                    break;
+                case "response.function_call_arguments.delta":
+                    if (node?["delta"]?.GetValue<string>() is { Length: > 0 } argsDelta)
+                        yield return new ToolArgsDelta(node["item_id"]?.GetValue<string>() is { } itemId && names.TryGetValue(itemId, out var toolName) ? toolName : "", argsDelta);
                     break;
                 case "response.output_item.done":
                     if (node?["item"] is { } item && item["type"]?.GetValue<string>() == "function_call")

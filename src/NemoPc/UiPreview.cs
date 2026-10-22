@@ -21,6 +21,11 @@ internal static class UiPreview
             await ShowTrayMenuAsync(shotPath);
             return;
         }
+        if (name == "phibyplace")
+        {
+            await RunPhibyPlacementAsync();
+            return;
+        }
         if (name == "phiby")
         {
             await RunPhibyAsync(shotPath);
@@ -94,7 +99,7 @@ internal static class UiPreview
             ],
             5, new NemoPc.Core.Api.NextSession(DateTimeOffset.Now.AddMinutes(95), DateTimeOffset.Now.AddMinutes(120), "17:00", "17:25", 25, "Maths", false),
             new NemoPc.Core.Api.NextExam("SVT", "2026-10-22", 7, "dans 7 jours", true), []);
-        var dashboard = new HomeDashboard(demo, new HomeActions((_, _, _) => { }, () => { }, () => { }, () => { }, () => { }, _ => { }, () => { }, _ => { }), new HomeState(), () => "Prochaine session", () => false,
+        var dashboard = new HomeDashboard(demo, new HomeActions((_, _, _) => { }, () => { }, () => { }, () => { }, () => { }, _ => { }, () => { }, _ => { }, _ => { }), new HomeState(), () => "Prochaine session", () => false,
             [new NemoPc.Core.Api.TaughtItem("Maths", DateTime.Today.ToString("yyyy-MM-dd"), true, "Le discriminant : exercices 12 à 15 p.84"), new NemoPc.Core.Api.TaughtItem("SVT", DateTime.Today.ToString("yyyy-MM-dd"), true, "Les enzymes digestives")]);
         var w = new Window { Title = "Aperçu — accueil", Width = 1000, Height = 1500, WindowStartupLocation = WindowStartupLocation.CenterScreen };
         Charte.StyleWindow(w);
@@ -104,6 +109,25 @@ internal static class UiPreview
         if (double.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_SCROLL"), out var offset)) w.Loaded += (_, _) => scroll.ScrollToVerticalOffset(offset);
         w.Content = scroll;
         return w;
+    }
+
+    /// <summary>Ouvre le panneau sur CHAQUE écran et vérifie qu'il y tient (position, largeur, hauteur) : un rapport dans le journal, aucun effet de bord.</summary>
+    private static async Task RunPhibyPlacementAsync()
+    {
+        var w = new PhibyWindow { ShowActivated = false };
+        w.Show();
+        await w.InitializeAsync();
+        await w.Ready;
+        foreach (var screen in Forms.Screen.AllScreens)
+        {
+            await w.PlaceOnAsync(screen);
+            await Task.Delay(700);
+            var r = w.ActualRect();
+            var work = screen.WorkingArea;
+            var inside = r.Left >= work.Left && r.Right <= work.Right && r.Top >= work.Top && r.Bottom <= work.Bottom;
+            Log.Info($"PLACEMENT écran {screen.DeviceName} zone utile {work.Left},{work.Top} {work.Width}x{work.Height} → fenêtre {r.Left},{r.Top} {r.Right - r.Left}x{r.Bottom - r.Top} ({(double)(r.Right - r.Left) / work.Width:P0} de la largeur) : {(inside ? "DANS l'écran" : "DÉPASSE")}");
+        }
+        Application.Current.Shutdown();
     }
 
     /// <summary>Le panneau Phiby avec une conversation d'exemple (aucun fournisseur appelé) : la page est capturée par WebView2, pas par WPF.</summary>
@@ -147,7 +171,54 @@ internal static class UiPreview
             w.AppendAssistant("Exactement. Comme $\\Delta > 0$, il y a **deux solutions**. Quelle formule te donne la première ?");
             w.SetActivity("Phiby regarde ton écran…");
         }
-        if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_COLLAPSED") == "1") await w.RunScriptAsync("document.getElementById('fold').click()");
+        var subject = Environment.GetEnvironmentVariable("NEMO_PREVIEW_SUBJECT");
+        if (!string.IsNullOrEmpty(subject)) await w.RunScriptAsync("window.__phibyDebug.setSubject(" + System.Text.Json.JsonSerializer.Serialize(subject) + ")");
+        w.PushOpenDocument(new NemoPc.Core.Ai.OpenDocument("Devoir-suites.docx", "", "Word"));
+        w.PushExtraFolder(Environment.GetEnvironmentVariable("NEMO_PREVIEW_EXTRA"));
+        var testMode = Environment.GetEnvironmentVariable("NEMO_PREVIEW_TEST");
+        if (!string.IsNullOrEmpty(testMode))
+        {
+            if (testMode != "config") w.Width = 760;
+            await Task.Delay(300);
+            await w.RunScriptAsync("window.__phibyDebug.runCommand('teste-moi')");
+            if (testMode != "config")
+            {
+                await w.RunScriptAsync("window.__phibyDebug.click('t-go')");
+                await w.RunScriptAsync("""
+                    window.__phibyDebug.handle({ type: "testQuestions", title: "Énergie cinétique", questions: [
+                      { kind: "qcm", prompt: "Quelle est l'expression de l'énergie cinétique ?", data: [], choices: ["½ m v²", "m v", "m g h", "m / v"], unit: "", unitChoices: [] },
+                      { kind: "numeric", prompt: "Un chariot roule sans frottements. Calcule son énergie cinétique.", data: ["m = 1,2 kg", "v = 3 m/s"], choices: [], unit: "", unitChoices: ["J", "kJ", "W", "N"] },
+                      { kind: "open", prompt: "Énonce le théorème de l'énergie cinétique.", data: [], choices: [], unit: "", unitChoices: [] },
+                      { kind: "qcm", prompt: "Si la vitesse double, l'énergie cinétique…", data: [], choices: ["double", "est multipliée par 4", "ne change pas"], unit: "", unitChoices: [] }] });
+                    """);
+                await Task.Delay(300);
+                await w.RunScriptAsync("document.querySelectorAll('.opt-q')[0].click(); document.querySelector('.tvalid').click();");
+                await w.RunScriptAsync("window.__phibyDebug.handle({ type: 'testResult', index: 0, ok: true, correct: '½ m v²', comment: 'Définition du cours.' })");
+                await w.RunScriptAsync("document.querySelector('#t-answer .tvalid').click()");
+                await Task.Delay(300);
+                await w.RunScriptAsync("document.querySelector('.tfield input').value = '5,4'; document.querySelector('.tfield input').dispatchEvent(new Event('input')); var u=document.querySelector('.tfield select'); u.value='kJ'; u.dispatchEvent(new Event('change')); document.querySelector('.tvalid').click();");
+                await w.RunScriptAsync("window.__phibyDebug.handle({ type: 'testResult', index: 1, ok: false, correct: '5,4 J', comment: 'Bonne valeur, mais pas la bonne unité.' })");
+                if (testMode == "report")
+                {
+                    await w.RunScriptAsync("document.getElementById('t-quit').click()");
+                }
+                else
+                {
+                    await w.RunScriptAsync("window.__phibyDebug.addUser('/indice'); document.getElementById('t-streak')");
+                    w.BeginAssistant();
+                    w.AppendAssistant("Pense à ce que tu as converti : l'énergie s'exprime en **joules** quand m est en kg et v en m/s.");
+                    w.EndAssistant();
+                }
+            }
+        }
+        await Task.Delay(300); // les messages vers la page arrivent après le script qui suit : on leur laisse le temps
+        switch (Environment.GetEnvironmentVariable("NEMO_PREVIEW_MENU"))
+        {
+            case "plus": await w.RunScriptAsync("document.getElementById('btn-plus').click()"); break;
+            case "slash": await w.RunScriptAsync("(function(){var i=document.getElementById('input');i.value='/';i.dispatchEvent(new Event('input'));})()"); break;
+            case "subject": await w.RunScriptAsync("document.getElementById('subject-btn').click()"); break;
+            case "model": await w.RunScriptAsync("document.getElementById('sel-model').click()"); break;
+        }
         await Task.Delay(900);
         if (shotPath is null) return;
         await w.CaptureAsync(shotPath);

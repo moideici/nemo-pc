@@ -10,7 +10,7 @@ public static class PhibyPrompt
 {
     /// <summary>Les profs : le modèle prend la posture de la matière concernée par la question (ou celle que l'élève a choisie).</summary>
     public static readonly string[] Subjects =
-        ["Mathématiques", "Physique-Chimie", "SVT", "Français", "Histoire-Géographie", "Anglais", "Philosophie", "NSI / Informatique", "Économie"];
+        ["Mathématiques", "Physique-Chimie", "SVT", "SI", "Français", "Histoire-Géographie", "Anglais", "Espagnol / LV2", "Philosophie", "NSI / Informatique", "Économie / SES"];
 
     private const string Base =
         "Tu es Phiby, le compagnon de révision d'un lycéen, dans un petit panneau sur le côté de son écran. Il te sollicite quand il a une question en travaillant : " +
@@ -20,7 +20,7 @@ public static class PhibyPrompt
 
     private const string Tools =
         "Tu disposes d'outils pour avoir le contexte sans faire taper l'élève : utilise-les dès que ça aide (regarder son écran pour voir l'exercice, chercher le cours dans son dossier, " +
-        "lire ses cours et ses notes Nemo) plutôt que de lui demander de recopier. Si un outil est refusé, dis-lui en une phrase quelle case cocher en haut du panneau, puis aide quand même avec ce que tu as. " +
+        "lire ses cours et ses notes Nemo) plutôt que de lui demander de recopier. Si un outil est refusé, dis-lui en une phrase quelle autorisation activer dans le menu « + » du panneau, puis aide quand même avec ce que tu as. " +
         "N'invente jamais le contenu d'un cours : cite ce que tu as lu, ou dis que tu ne l'as pas trouvé.";
 
     public static string StyleRules(TeachingStyle style) => style switch
@@ -45,6 +45,7 @@ public static class PhibyPrompt
         if (permissions.Screen) allowed.Add("voir son écran (capture_ecran, fenetre_active)");
         if (permissions.Clipboard) allowed.Add("lire son presse-papiers (presse_papiers)");
         if (permissions.Folder) allowed.Add(hasFolder ? "lire son dossier de cours (lister_dossier, chercher_dans_dossier, lire_fichier)" : "lire un dossier de cours (mais aucun n'est choisi)");
+        if (permissions.OpenFile) allowed.Add("lire le fichier qu'il a ouvert dans Word, Excel, PowerPoint ou un lecteur de PDF (lire_fichier_ouvert)");
         if (permissions.Courses) allowed.Add("consulter ses cours, notes, devoirs et agenda Nemo");
         text.Append("\nAUTORISATIONS À CET INSTANT : ").Append(allowed.Count == 0 ? "aucune — réponds avec ce qu'il écrit." : string.Join(" ; ", allowed) + ".");
         return text.ToString();
