@@ -39,6 +39,7 @@ internal static class UiPreview
             "lockbar" => BuildLockBar(),
             "home" => BuildHome(),
             "splash" => new SplashWindow(),
+            "overlay" => BuildOverlay(),
             "intro" => SessionIntroWindow.ForPreview(full: false),
             "introfull" => SessionIntroWindow.ForPreview(full: true),
             "toast" => FocusToast.ForPreview(school: true, ending: false),
@@ -218,6 +219,9 @@ internal static class UiPreview
             case "slash": await w.RunScriptAsync("(function(){var i=document.getElementById('input');i.value='/';i.dispatchEvent(new Event('input'));})()"); break;
             case "subject": await w.RunScriptAsync("document.getElementById('subject-btn').click()"); break;
             case "model": await w.RunScriptAsync("document.getElementById('sel-model').click()"); break;
+            case "steps":
+                await w.RunScriptAsync("(function(){var h=window.__phibyDebug.handle;h({type:'step',id:1,label:'Lit le fichier',detail:'maths/suites.md',kind:'read'});h({type:'stepDone',id:1,ok:true});h({type:'step',id:2,label:'Regarde ecran',detail:'',kind:'screen'});h({type:'stepDone',id:2,ok:true});h({type:'step',id:3,label:'Édite le fichier',detail:'maths/suites.md',kind:'edit'});h({type:'stepDone',id:3,ok:true});h({type:'step',id:4,label:'Contrôle le PC',detail:'3/7 · Ctrl+S',kind:'control'});h({type:'working',kind:'control'});document.getElementById('chat').scrollTop=1e6;})()");
+                break;
             case "approve": Log.Info("APPROVE " + await w.RunScriptAsync("(function(){try{window.__phibyDebug.handle({ type: 'approve', id: 'x1', path: 'maths/suites.md', kind: 'Remplacer un passage', preview: 'Avant : 3. Apres : 2.' });return document.querySelectorAll('.approval').length}catch(e){return String(e)}})()")); break;
         }
         await Task.Delay(900);
@@ -225,6 +229,28 @@ internal static class UiPreview
         await w.CaptureAsync(shotPath);
         Log.Info("Capture d'aperçu écrite : " + shotPath);
         Application.Current.Shutdown();
+    }
+
+    /// <summary>La bande « Phiby contrôle ton PC » en direct : un clic, un raccourci, du texte (aperçu seulement).</summary>
+    private static Window BuildOverlay()
+    {
+        var bounds = Forms.Screen.PrimaryScreen!.Bounds;
+        var overlay = new ControlOverlay(new NemoPc.Core.Ai.CaptureGeometry(bounds.Left, bounds.Top, bounds.Width, bounds.Height, 1.0));
+        overlay.Loaded += async (_, _) =>
+        {
+            try { await Task.Delay(1); } catch { }
+            Log.Info("OVERLAY chargé");
+            overlay.Open();
+            var r = new NemoPc.Core.Ai.CaptureGeometry(0, 0, 1, 1, 1);
+            Log.Info("OVERLAY ouvert " + overlay.IsVisible + " " + overlay.ActualWidth + "x" + overlay.ActualHeight + " opacité " + overlay.Opacity);
+            await Task.Delay(300);
+            overlay.Show(new NemoPc.Core.Ai.ControlAction("click", bounds.Width / 2, bounds.Height / 2), 1, 3);
+            await Task.Delay(900);
+            overlay.Show(new NemoPc.Core.Ai.ControlAction("type", Text: "Bonjour Phiby"), 2, 3);
+            await Task.Delay(900);
+            overlay.Show(new NemoPc.Core.Ai.ControlAction("key", Keys: "ctrl+shift+s"), 3, 3);
+        };
+        return overlay;
     }
 
     /// <summary>Une page de réglages dans une fenêtre ordinaire (aperçu seulement).</summary>

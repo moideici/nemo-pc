@@ -11,8 +11,15 @@ namespace NemoPc;
 internal sealed class WindowsInputControl : IPhibyControl
 {
     private const int PauseMs = 140;
+    /// <summary>Après une touche ou un texte, une pause plus longue : le temps de LIRE ce que Phiby vient de taper (voir ControlOverlay).</summary>
+    private const int KeyShownMs = 520;
     private const int UserMovedPixels = 12;
     private static readonly SemaphoreSlim OneAtATime = new(1, 1);
+
+    /// <summary>Juste avant chaque action (l'action, son numéro à partir de 1, le total) : l'interface montre en direct ce que Phiby fait (touches, clics).</summary>
+    public event Action<ControlAction, int, int>? ActionStarting;
+    /// <summary>L'enchaînement est fini (terminé, arrêté ou refusé).</summary>
+    public event Action? Finished;
 
     [DllImport("user32.dll")] private static extern uint SendInput(uint count, [In] Input[] inputs, int size);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
@@ -51,17 +58,19 @@ internal sealed class WindowsInputControl : IPhibyControl
                     return new ControlOutcome(false, $"Arrêté : l'élève a appuyé sur Échap après {done} action(s). Ne continue pas : demande-lui ce qu'il veut.", done);
                 if (expected is { } e && GetCursorPos(out var now) && (Math.Abs(now.X - e.X) > UserMovedPixels || Math.Abs(now.Y - e.Y) > UserMovedPixels))
                     return new ControlOutcome(false, $"Arrêté : l'élève a bougé la souris après {done} action(s) — il reprend la main. Ne continue pas.", done);
+                ActionStarting?.Invoke(action, done + 1, actions.Count);
                 Perform(action);
                 done++;
                 if (action.Type is "move" or "click" or "double_click" or "right_click") expected = new Point { X = action.X, Y = action.Y };
                 else if (action.Type == "drag") expected = new Point { X = action.ToX, Y = action.ToY };
-                await Task.Delay(action.Type == "wait" ? Math.Max(50, action.Ms) : PauseMs, ct).ConfigureAwait(false);
+                await Task.Delay(action.Type == "wait" ? Math.Max(50, action.Ms) : action.Type is "key" or "type" ? KeyShownMs : PauseMs, ct).ConfigureAwait(false);
             }
             return new ControlOutcome(true, $"{done} action(s) exécutée(s). Regarde la capture jointe pour vérifier le résultat.", done);
         }
         finally
         {
             OneAtATime.Release();
+            Finished?.Invoke();
         }
     }
 

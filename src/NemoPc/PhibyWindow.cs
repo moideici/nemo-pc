@@ -285,6 +285,14 @@ internal sealed class PhibyWindow : Window
     /// <summary>Met du texte dans la saisie (et l'envoie si <paramref name="send"/>) : la question tapée sur l'accueil.</summary>
     public void PushPrefill(string text, bool send) => Send(new { type = "prefill", text, send });
 
+    /// <summary>Une ligne de l'historique d'actions (« Lit le fichier… », « Édite… », « Contrôle le PC… ») : en cours, puis terminée.</summary>
+    public void PushStep(int id, string label, string detail, string kind) => Send(new { type = "step", id, label, detail, kind });
+    public void PushStepDetail(int id, string detail) => Send(new { type = "stepDetail", id, detail });
+    public void PushStepDone(int id, bool ok, string note) => Send(new { type = "stepDone", id, ok, note });
+
+    /// <summary>La bulle travaille (anneau qui tourne) : « edit », « control » ou « think » ; null = au repos.</summary>
+    public void SetWorking(string? kind) => Send(new { type = "working", kind });
+
     public void BeginAssistant() => Send(new { type = "assistantStart" });
     public void AppendAssistant(string delta) => Send(new { type = "delta", text = delta });
     public void EndAssistant() => Send(new { type = "assistantEnd" });
@@ -342,15 +350,48 @@ internal sealed class PhibyWindow : Window
     /// descendre sous 400 pixels LOGIQUES (la page web a toujours de quoi s'afficher), et la fenêtre passe d'abord sur le bon écran (Windows en ajuste alors
     /// l'échelle) avant de recevoir sa taille finale.
     /// </summary>
+    private int PanelWidth(System.Drawing.Rectangle work, double scale) => _wide
+        ? (int)Math.Min(work.Width * 0.6, Math.Max(work.Width * 0.34, 720 * scale))
+        : (int)Math.Min(work.Width * 0.5, Math.Max(work.Width / 6.0, 400 * scale));
+
+    /// <summary>
+    /// Le panneau apparaît en glissant du bord droit vers la gauche : la fenêtre grandit depuis le bord, et la page garde sa largeur FINALE (elle se découvre au lieu de se
+    /// serrer : voir « slide » dans phiby.js). Sans mouvement (réglage Windows), il se place directement.
+    /// </summary>
+    public async Task SlideInAsync(Forms.Screen screen)
+    {
+        if (!Motion.Enabled) { await PlaceOnAsync(screen); return; }
+        _screen = screen;
+        var work = screen.WorkingArea;
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        var scale = ScaleOf(screen);
+        var width = PanelWidth(work, scale);
+        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
+        const int start = 24;
+        Send(new { type = "slide", width = width / scale });
+        NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, work.Right - start, work.Top, start, work.Height, flags);   // arrive sur le bon écran, collé au bord
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        const double duration = 300;
+        while (clock.Elapsed.TotalMilliseconds < duration)
+        {
+            var t = clock.Elapsed.TotalMilliseconds / duration;
+            var eased = 1 - Math.Pow(1 - t, 3);
+            var w = (int)(start + (width - start) * eased);
+            NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, work.Right - w, work.Top, w, work.Height, flags);
+            await Task.Delay(8);
+        }
+        NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, work.Right - width, work.Top, width, work.Height, flags);
+        Send(new { type = "slideDone" });
+    }
+
     public async Task PlaceOnAsync(Forms.Screen screen)
     {
         var work = screen.WorkingArea;
         var handle = new WindowInteropHelper(this).EnsureHandle();
         var scale = ScaleOf(screen);
         _screen = screen;
-        var width = _wide
-            ? (int)Math.Min(work.Width * 0.6, Math.Max(work.Width * 0.34, 720 * scale))
-            : (int)Math.Min(work.Width * 0.5, Math.Max(work.Width / 6.0, 400 * scale));
+        var width = PanelWidth(work, scale);
         var x = work.Right - width;
         const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
         NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, x, work.Top, 260, 260, flags);   // arrive sur le bon écran
