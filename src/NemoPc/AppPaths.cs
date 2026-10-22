@@ -18,6 +18,10 @@ internal static class AppPaths
     /// état applicatif au sens de StateStore.</summary>
     public static string HostsDomains => Path.Combine(DataDir, "hosts-domains.json");
     public static string PlanCache => Path.Combine(DataDir, "plan-cache.json");
+    /// <summary>Clés d'API et jetons de connexion de l'IA, chaque valeur chiffrée avec DPAPI (voir SecretVault).</summary>
+    public static string Secrets => Path.Combine(DataDir, "secrets.json");
     public static string LogFile => Path.Combine(DataDir, "nemo-pc.log");
     public static string WebViewData => Path.Combine(DataDir, "webview");
+    /// <summary>Profil WebView2 de Phiby, à part de celui des assistants : sa page locale n'a aucune raison de partager des cookies avec claude.ai ou chatgpt.com.</summary>
+    public static string PhibyWebViewData => Path.Combine(DataDir, "webview-phiby");
 }

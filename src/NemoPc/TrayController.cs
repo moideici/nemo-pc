@@ -31,6 +31,12 @@ internal sealed class TrayController : IDisposable
     public Action<BuildReason>? OnStartFree { get; set; }
     public Action? OnOpenPlanning { get; set; }
     public Action? OnOpenHome { get; set; }
+    /// <summary>Ouvre Phiby, le compagnon de révision (même chose que son raccourci clavier).</summary>
+    public Action? OnOpenPhiby { get; set; }
+    /// <summary>Ouvre la fenêtre principale sur une section (« Réglages:ia », « Phiby »…).</summary>
+    public Action<string>? OnOpenSection { get; set; }
+    /// <summary>Le raccourci de Phiby en clair, pour le menu (« Ctrl+Alt+Space »).</summary>
+    public Func<string> PhibyHotkeyText { get; set; } = () => "";
     /// <summary>Ouvre une page du site Nemo dans le navigateur (« /controles », « /bilan »…), déjà connectée au profil.</summary>
     public Action<string>? OnOpenSite { get; set; }
     public Action? OnOpenAssistant { get; set; }
@@ -52,17 +58,18 @@ internal sealed class TrayController : IDisposable
         var menu = new Forms.ContextMenuStrip { Font = TrayTheme.MenuFont(), Renderer = TrayTheme.Renderer(), ShowImageMargin = false, ShowCheckMargin = true };
         var home = new Forms.ToolStripMenuItem("Ouvrir Nemo");
         home.Click += (_, _) => OnOpenHome?.Invoke();
+        var phiby = new Forms.ToolStripMenuItem("Ouvrir Phiby");
+        phiby.Click += (_, _) => OnOpenPhiby?.Invoke();
         var openAssistant = new Forms.ToolStripMenuItem();
         openAssistant.Click += (_, _) => OnOpenAssistant?.Invoke();
-        var free = new Forms.ToolStripMenuItem("Réviser maintenant (sans verrou)");
+        var free = new Forms.ToolStripMenuItem("Réviser");
         var freeNormal = new Forms.ToolStripMenuItem("Session complète");
         var freeReview = new Forms.ToolStripMenuItem("Revoir aujourd'hui");
         var freeDeepDive = new Forms.ToolStripMenuItem("Approfondir");
         freeNormal.Click += (_, _) => OnStartFree?.Invoke(BuildReason.FreeNormal);
         freeReview.Click += (_, _) => OnStartFree?.Invoke(BuildReason.ReviewToday);
         freeDeepDive.Click += (_, _) => OnStartFree?.Invoke(BuildReason.DeepDive);
-        free.DropDownItems.AddRange(new Forms.ToolStripItem[] { freeNormal, freeReview, freeDeepDive });
-        var planning = new Forms.ToolStripMenuItem("Ouvrir mon planning");
+        var planning = new Forms.ToolStripMenuItem("Ouvrir le planning");
         planning.Click += (_, _) => OnOpenPlanning?.Invoke();
         var refresh = new Forms.ToolStripMenuItem("Actualiser le planning");
         refresh.Click += (_, _) => OnRefresh?.Invoke();
@@ -83,10 +90,16 @@ internal sealed class TrayController : IDisposable
         connectClaude.Click += (_, _) => OnConnectClaude?.Invoke();
         var addToChatGpt = new Forms.ToolStripMenuItem("Ajouter Nemo à ChatGPT…");
         addToChatGpt.Click += (_, _) => OnAddToChatGpt?.Invoke();
-        var lastExercise = new Forms.ToolStripMenuItem("Dernier exercice");
+        var lastExercise = new Forms.ToolStripMenuItem("Reprendre le dernier exercice");
         lastExercise.Click += (_, _) => OnLastExercise?.Invoke();
-        var settings = new Forms.ToolStripMenuItem("Paramètres…");
+        free.DropDownItems.AddRange(new Forms.ToolStripItem[] { freeNormal, freeReview, freeDeepDive, new Forms.ToolStripSeparator(), lastExercise });
+        var planningMenu = new Forms.ToolStripMenuItem("Planning");
+        planningMenu.DropDownItems.AddRange(new Forms.ToolStripItem[] { planning, refresh });
+        var settings = new Forms.ToolStripMenuItem("Profil et connexion…");
         settings.Click += (_, _) => OnSettings?.Invoke();
+        var accounts = new Forms.ToolStripMenuItem("Comptes d'IA…");
+        accounts.Click += (_, _) => OnOpenSection?.Invoke("Réglages:ia");
+        var settingsMenu = new Forms.ToolStripMenuItem("Réglages");
         _autostart.Click += (_, _) =>
         {
             try
@@ -104,19 +117,25 @@ internal sealed class TrayController : IDisposable
         _longPrompts.Click += (_, _) => OnLongPrompts?.Invoke(_longPrompts.Checked);
         _bypass.Click += (_, _) => OnBypass?.Invoke();
 
+        // Rangé par usage : ouvrir, l'état, puis Réviser / Planning / Assistant, puis les Réglages, puis Quitter.
+        assistantMenu.DropDownItems.AddRange(new Forms.ToolStripItem[] { new Forms.ToolStripSeparator(), openAssistant, connectClaude, addToChatGpt });
+        settingsMenu.DropDownItems.AddRange(new Forms.ToolStripItem[] { settings, accounts, new Forms.ToolStripSeparator(), _autostart, _longPrompts });
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            home, _next, _status, _focusStatus, _limitsStatus, _bypass,
+            home, phiby,
             new Forms.ToolStripSeparator(),
-            free, lastExercise, planning, refresh,
-            assistantMenu, openAssistant, connectClaude, addToChatGpt,
+            _next, _status, _focusStatus, _limitsStatus, _bypass,
             new Forms.ToolStripSeparator(),
-            settings, _autostart, _longPrompts, _quit
+            free, planningMenu, assistantMenu,
+            new Forms.ToolStripSeparator(),
+            settingsMenu, _quit
         });
         menu.Opening += (_, _) =>
         {
             RefreshAssistant();
+            phiby.Text = PhibyHotkeyText() is { Length: > 0 } hotkey ? $"Ouvrir Phiby   ({hotkey})" : "Ouvrir Phiby";
             openAssistant.Text = $"Ouvrir {AssistantSite.Current.Label} sans modèle";
+            accounts.Text = AiRuntimeStatusText().Length > 0 ? $"Comptes d'IA… ({AiRuntimeStatusText()})" : "Comptes d'IA…";
             openAssistant.Enabled = free.Enabled = !IsLocked();
             connectClaude.Text = $"Se connecter à {AssistantSite.Current.Label}…";
             _next.Text = NextSessionText();
@@ -149,6 +168,10 @@ internal sealed class TrayController : IDisposable
             handler?.Invoke();
         };
     }
+
+    /// <summary>Qui construit les sessions, en quelques mots pour le menu (« OpenAI », « site Claude »).</summary>
+    public Func<string> AiStatus { get; set; } = () => "";
+    private string AiRuntimeStatusText() => AiStatus();
 
     private Action? _onNextBalloonClicked;
 

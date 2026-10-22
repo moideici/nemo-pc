@@ -42,6 +42,7 @@ internal sealed class FocusRunner
 
     private FocusConfig _config = new();
     private string? _activeMode;
+    private static readonly DateTimeOffset Started = DateTimeOffset.Now;
     private DateTimeOffset? _bypassUntil;
     /// <summary>Clé (domaines triés) de ce que le fichier hosts contient CONFIRMÉ ; "" = rien de bloqué, null =
     /// état REEL inconnu (juste démarré, ou dernière tentative pas confirmée réussie) — force un nouvel essai au
@@ -153,6 +154,13 @@ internal sealed class FocusRunner
         {
             var previous = _activeMode;
             _activeMode = mode;
+            // Petit signe animé au début et à la fin d'un mode (école = inclusion, maison = exclusion) ; jamais pendant les heures calmes.
+            // Pas dans les 20 premières secondes de l'app (l'animation de démarrage est encore là), et un changement de mode n'en montre qu'un : le nouveau.
+            if (!PrefsState.QuietNow() && DateTimeOffset.Now - Started > TimeSpan.FromSeconds(20))
+            {
+                if (mode is not null) FocusToast.Show(school: mode == "inclusion", ending: false);
+                else if (previous is not null) FocusToast.Show(school: previous == "inclusion", ending: true);
+            }
             if (mode == "inclusion" && previous != "inclusion")
             {
                 Log.Info("Mode inclusion démarré.");

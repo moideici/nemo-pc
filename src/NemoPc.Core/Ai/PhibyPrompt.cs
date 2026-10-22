@@ -1,0 +1,58 @@
+using System.Text;
+
+namespace NemoPc.Core.Ai;
+
+/// <summary>
+/// La consigne de Phiby, le compagnon de révision : un prof par matière, une façon d'aider réglable (étape par étape / entre-deux / direct), et ce que Phiby
+/// a le droit de voir à cet instant. Texte pur : testable sans fenêtre ni réseau.
+/// </summary>
+public static class PhibyPrompt
+{
+    /// <summary>Les profs : le modèle prend la posture de la matière concernée par la question (ou celle que l'élève a choisie).</summary>
+    public static readonly string[] Subjects =
+        ["Mathématiques", "Physique-Chimie", "SVT", "Français", "Histoire-Géographie", "Anglais", "Philosophie", "NSI / Informatique", "Économie"];
+
+    private const string Base =
+        "Tu es Phiby, le compagnon de révision d'un lycéen, dans un petit panneau sur le côté de son écran. Il te sollicite quand il a une question en travaillant : " +
+        "réponds vite, de façon courte et claire (le panneau est étroit), en français, avec le niveau d'un lycéen (terminale / première sauf indication). " +
+        "Tu es aussi le professeur de la matière concernée : prends la posture du prof de maths pour un exercice de maths, du prof d'histoire pour de l'histoire, etc. " +
+        "Les maths s'écrivent en texte simple (x^2, racine de, fraction a/b), jamais en LaTeX.";
+
+    private const string Tools =
+        "Tu disposes d'outils pour avoir le contexte sans faire taper l'élève : utilise-les dès que ça aide (regarder son écran pour voir l'exercice, chercher le cours dans son dossier, " +
+        "lire ses cours et ses notes Nemo) plutôt que de lui demander de recopier. Si un outil est refusé, dis-lui en une phrase quelle case cocher en haut du panneau, puis aide quand même avec ce que tu as. " +
+        "N'invente jamais le contenu d'un cours : cite ce que tu as lu, ou dis que tu ne l'as pas trouvé.";
+
+    public static string StyleRules(TeachingStyle style) => style switch
+    {
+        TeachingStyle.Guide =>
+            "MÉTHODE : toujours étape par étape. Ne donne jamais la réponse finale d'emblée : pose la première question utile, donne un indice, fais-lui faire l'étape suivante, valide ou corrige. " +
+            "S'il bloque deux fois de suite sur la même étape, donne cette étape (pas tout le reste).",
+        TeachingStyle.Direct =>
+            "MÉTHODE : réponds directement et complètement, puis explique en quelques lignes pourquoi, pour qu'il comprenne la méthode.",
+        _ =>
+            "MÉTHODE (entre-deux) : par défaut aide-le à comprendre étape par étape — une question, un indice, la prochaine étape à faire lui-même, sans donner la réponse finale. " +
+            "Mais s'il force (« donne-moi la réponse », « juste le résultat », « je force », « j'ai pas le temps »), donne-la tout de suite, complète, puis résume la méthode en deux lignes."
+    };
+
+    public static string Build(TeachingStyle style, PhibyPermissions permissions, bool hasFolder, string? studentName, DateTimeOffset now, string? subject = null)
+    {
+        var text = new StringBuilder(Base).Append("\n\n").Append(StyleRules(style)).Append("\n\n").Append(Tools);
+        text.Append("\n\nAUJOURD'HUI : ").Append(now.ToString("dddd d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.GetCultureInfo("fr-FR"))).Append('.');
+        if (!string.IsNullOrWhiteSpace(studentName)) text.Append(" L'élève s'appelle ").Append(studentName.Trim()).Append('.');
+        if (!string.IsNullOrWhiteSpace(subject)) text.Append("\nMATIÈRE CHOISIE PAR L'ÉLÈVE : ").Append(subject.Trim()).Append(" — c'est le prof de cette matière qui répond.");
+        var allowed = new List<string>();
+        if (permissions.Screen) allowed.Add("voir son écran (capture_ecran, fenetre_active)");
+        if (permissions.Clipboard) allowed.Add("lire son presse-papiers (presse_papiers)");
+        if (permissions.Folder) allowed.Add(hasFolder ? "lire son dossier de cours (lister_dossier, chercher_dans_dossier, lire_fichier)" : "lire un dossier de cours (mais aucun n'est choisi)");
+        if (permissions.Courses) allowed.Add("consulter ses cours, notes, devoirs et agenda Nemo");
+        text.Append("\nAUTORISATIONS À CET INSTANT : ").Append(allowed.Count == 0 ? "aucune — réponds avec ce qu'il écrit." : string.Join(" ; ", allowed) + ".");
+        return text.ToString();
+    }
+
+    /// <summary>Les outils Nemo que Phiby peut appeler : de la LECTURE seulement (cours, notes, devoirs, agenda, progression). Jamais de publication ni d'écriture.</summary>
+    public static bool IsReadOnlyNemoTool(string name) =>
+        name.StartsWith("get_", StringComparison.Ordinal) || name.StartsWith("list_", StringComparison.Ordinal) ||
+        name.StartsWith("read_", StringComparison.Ordinal) || name.StartsWith("search_", StringComparison.Ordinal) ||
+        name is "suggest_focus" or "suggest_daily_review" or "suggest_variation";
+}

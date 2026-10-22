@@ -22,6 +22,30 @@ internal sealed class BackgroundBuilder
         CancellationToken ct,
         string? subject = null)
     {
+        // Fournisseur natif choisi et prêt : aucune fenêtre, même cachée. En cas d'échec, on retombe sur le site de l'assistant ci-dessous.
+        var written = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject);
+        using (var native = NativeBuildRun.TryStart(written, background: true))
+        {
+            if (native is not null)
+            {
+                using var linked = native.LinkTo(ct);
+                try
+                {
+                    var found = await waitForBuiltExerciseAsync(DateTimeOffset.Now, _ => { }, linked.Token);
+                    if (found is not null) return found;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                }
+                catch (OperationCanceledException)
+                {
+                    return null;
+                }
+                if (ct.IsCancellationRequested) return null;
+                Log.Warn("Construction native en arrière-plan sans résultat : repli sur le site de l'assistant.");
+            }
+        }
+
         var window = new LockWindow(locked: false, "Nemo — préparation")
         {
             AllowClose = true,

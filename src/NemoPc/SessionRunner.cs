@@ -117,6 +117,9 @@ internal sealed class SessionRunner
         ClaudeBuildPrompt.LongPrompts = _state.LongPrompts;
         ModelSettings.Load(_state.ModelPrefs);
         ModelSettings.Persist = prefs => _state.SetModelPrefs(prefs);
+        AiRuntime.Config = config;
+        AiRuntime.Load(_state.AiPrefs);
+        AiRuntime.Persist = prefs => _state.SetAiPrefs(prefs);
         _tray.LongPromptsState = () => ClaudeBuildPrompt.LongPrompts;
         _tray.OnLongPrompts = value =>
         {
@@ -1323,6 +1326,53 @@ internal sealed class SessionRunner
             hasExercise = false;
             onRestart = () => _ = EnterBuildAsync(r); // "ça n'avance pas, relancer" pendant CETTE construction
             window.SetAllowedHost(assistant.Host);
+            var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject, seen);
+            if (r is BuildReason.ReviewToday or BuildReason.DeepDive) prompt += $"\n\nDurée visée pour cette séance : environ {minutes} minutes.";
+
+            // Fournisseur natif choisi et prêt : le modèle construit la session sans ouvrir le site de l'assistant. En cas d'échec, repli sur le site.
+            using var native = fillComposer ? NativeBuildRun.TryStart(prompt, background: false) : null;
+            string? nativeUrl = null;
+            if (native is not null)
+            {
+                window.RestrictNavigation = true;
+                window.ShowGenerationWaiting();
+                using var nativeProgress = new BuildProgressNotice(text => window.ShowNotice(text, "Relancer", false), label: native.ProviderLabel);
+                using var linked = native.LinkTo(buildCts.Token);
+                try
+                {
+                    nativeUrl = await window.WaitForExerciseAsync(_config.ServerUrl, since, nativeProgress.ReportStatus, WaitForBuiltExerciseAsync, linked.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    if (buildCts.IsCancellationRequested) return;
+                }
+                finally
+                {
+                    if (ReferenceEquals(currentBuild, buildCts) && nativeUrl is not null) currentBuild = null;
+                }
+                if (buildCts.IsCancellationRequested) return;
+                if (nativeUrl is null)
+                {
+                    Log.Warn("Construction native sans résultat : repli sur le site de l'assistant.");
+                    window.HideGenerationWaiting();
+                }
+                else
+                {
+                    nativeProgress.Dispose();
+                    OpenExercise(nativeUrl);
+                    Log.Info($"Session libre ({r}) prête — publiée par {native.ProviderLabel}.");
+                    _tray.NotifyActionable("Ta session Nemo est prête", $"{native.ProviderLabel} a préparé ta session. Clique pour la retrouver.", () =>
+                    {
+                        if (cts.IsCancellationRequested) { _ = RunFreeWindowAsync(r, nativeUrl, assistantOverride: assistant, initialConversationUrl: claudeConversationUrl); return; }
+                        if (window.WindowState == System.Windows.WindowState.Minimized) window.WindowState = System.Windows.WindowState.Normal;
+                        window.Activate();
+                        NativeMethods.ForceForeground(window.Handle);
+                    });
+                    return;
+                }
+                since = DateTimeOffset.Now;
+            }
+
             if (fillComposer)
             {
                 window.RestrictNavigation = true;
@@ -1336,8 +1386,6 @@ internal sealed class SessionRunner
                 window.ShowNotice("Décris ta séance à l'assistant. Nemo ouvrira le test dès sa publication.", null, false);
             }
 
-            var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject, seen);
-            if (r is BuildReason.ReviewToday or BuildReason.DeepDive) prompt += $"\n\nDurée visée pour cette séance : environ {minutes} minutes.";
             if (fillComposer)
             {
                 var pick = ModelSettings.PickFor(assistant, background: false);
@@ -1415,6 +1463,9 @@ internal sealed class SessionRunner
                 NativeMethods.ForceForeground(window.Handle);
             }
             await window.InitializeAsync(resumeUrl is not null ? new Uri(resumeUrl).Host : assistant.Host);
+            // Une vraie session qui démarre (pas une simple conversation ouverte, pas une reprise) : petit signe de départ.
+            if (!openAssistantOnly && resumeUrl is null)
+                SessionIntroWindow.Play(locked: false, "C'est parti !", string.IsNullOrWhiteSpace(subject) ? $"{minutes} min de révision" : $"{subject.Trim()} · {minutes} min");
             onShown?.Invoke();
             if (resumeUrl is not null)
             {

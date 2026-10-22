@@ -27,6 +27,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- La page de Phiby (HTML/CSS/JS + markdown-it et KaTeX embarqués, hors ligne) est servie depuis le dossier de l'app par WebView2. -->
+    <Content Include="Assets\Phiby\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Resource Include="Assets\Fonts\*.ttf" />
     <Resource Include="app.ico" />
   </ItemGroup>

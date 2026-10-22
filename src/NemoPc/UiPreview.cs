@@ -1,3 +1,4 @@
+using NemoPc.Core.Ai;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -20,6 +21,11 @@ internal static class UiPreview
             await ShowTrayMenuAsync(shotPath);
             return;
         }
+        if (name == "phiby")
+        {
+            await RunPhibyAsync(shotPath);
+            return;
+        }
         Window window = name switch
         {
             "settings" => new SettingsWindow(new NemoPc.Core.Storage.AppConfig("https://nemo.moidei.ci", "nm_demo_token")),
@@ -27,6 +33,14 @@ internal static class UiPreview
             "cover" => new CoverWindow(Forms.Screen.PrimaryScreen!),
             "lockbar" => BuildLockBar(),
             "home" => BuildHome(),
+            "splash" => new SplashWindow(),
+            "intro" => SessionIntroWindow.ForPreview(full: false),
+            "introfull" => SessionIntroWindow.ForPreview(full: true),
+            "toast" => FocusToast.ForPreview(school: true, ending: false),
+            "toastend" => FocusToast.ForPreview(school: false, ending: true),
+            "phibypage" => BuildPage("Aperçu — page Phiby", AiSettingsUi.PhibyPage(() => { }, () => { })),
+            "ia" => BuildPage("Aperçu — réglages IA", BuildIaSettings()),
+            "migration" => new MigrationWindow(),
             _ => BuildConfirm()
         };
         if (window is CoverWindow)
@@ -46,7 +60,8 @@ internal static class UiPreview
         if (shotPath is null) return;
 
         await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
-        await Task.Delay(500);
+        // NEMO_PREVIEW_DELAY=1400 : capture une animation à mi-course (démarrage, départ de session, mode concentration).
+        await Task.Delay(int.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_DELAY"), out var delay) ? delay : 500);
         var root = (FrameworkElement)VisualTreeHelper.GetChild(window, 0);
         var w = (int)Math.Ceiling(root.ActualWidth);
         var h = (int)Math.Ceiling(root.ActualHeight);
@@ -79,7 +94,7 @@ internal static class UiPreview
             ],
             5, new NemoPc.Core.Api.NextSession(DateTimeOffset.Now.AddMinutes(95), DateTimeOffset.Now.AddMinutes(120), "17:00", "17:25", 25, "Maths", false),
             new NemoPc.Core.Api.NextExam("SVT", "2026-10-22", 7, "dans 7 jours", true), []);
-        var dashboard = new HomeDashboard(demo, new HomeActions((_, _, _) => { }, () => { }, () => { }, () => { }, () => { }, _ => { }), new HomeState(), () => "Prochaine session", () => false,
+        var dashboard = new HomeDashboard(demo, new HomeActions((_, _, _) => { }, () => { }, () => { }, () => { }, () => { }, _ => { }, () => { }, _ => { }), new HomeState(), () => "Prochaine session", () => false,
             [new NemoPc.Core.Api.TaughtItem("Maths", DateTime.Today.ToString("yyyy-MM-dd"), true, "Le discriminant : exercices 12 à 15 p.84"), new NemoPc.Core.Api.TaughtItem("SVT", DateTime.Today.ToString("yyyy-MM-dd"), true, "Les enzymes digestives")]);
         var w = new Window { Title = "Aperçu — accueil", Width = 1000, Height = 1500, WindowStartupLocation = WindowStartupLocation.CenterScreen };
         Charte.StyleWindow(w);
@@ -89,6 +104,84 @@ internal static class UiPreview
         if (double.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_SCROLL"), out var offset)) w.Loaded += (_, _) => scroll.ScrollToVerticalOffset(offset);
         w.Content = scroll;
         return w;
+    }
+
+    /// <summary>Le panneau Phiby avec une conversation d'exemple (aucun fournisseur appelé) : la page est capturée par WebView2, pas par WPF.</summary>
+    private static async Task RunPhibyAsync(string? shotPath)
+    {
+        var w = new PhibyWindow { Width = 420, Height = 940, WindowStartupLocation = WindowStartupLocation.CenterScreen, ShowActivated = false };
+        w.Show();
+        await w.InitializeAsync();
+        await w.Ready;
+        w.PushInit(new NemoPc.Core.Ai.PhibyPrefs { Permissions = new NemoPc.Core.Ai.PhibyPermissions(true, true, false, true) }.Normalized(), "Ctrl+Alt+P");
+        await Task.Delay(500);
+        if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_EMPTY") != "1")
+        {
+            await w.RunScriptAsync("window.__phibyDebug.addUser(" + System.Text.Json.JsonSerializer.Serialize("Je n'arrive pas à résoudre x² - 5x + 6 = 0, tu peux m'aider ?") + ")");
+            w.BeginAssistant();
+            w.AppendAssistant("""
+                Bien sûr ! C'est une équation du **second degré**. On repère $a$, $b$ et $c$ :
+
+                - $a = 1$
+                - $b = -5$
+                - $c = 6$
+
+                Le discriminant vaut :
+
+                $$\Delta = b^2 - 4ac = (-5)^2 - 4 \times 1 \times 6$$
+
+                | Cas | Solutions |
+                |---|---|
+                | $\Delta > 0$ | deux solutions |
+                | $\Delta = 0$ | une solution |
+
+                > À toi : calcule $\Delta$ et dis-moi ce que tu trouves.
+
+                ```python
+                d = b**2 - 4*a*c
+                ```
+                """);
+            w.EndAssistant();
+            await w.RunScriptAsync("window.__phibyDebug.addUser(" + System.Text.Json.JsonSerializer.Serialize("Δ = 25 - 24 = 1") + ")");
+            w.BeginAssistant();
+            w.AppendAssistant("Exactement. Comme $\\Delta > 0$, il y a **deux solutions**. Quelle formule te donne la première ?");
+            w.SetActivity("Phiby regarde ton écran…");
+        }
+        if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_COLLAPSED") == "1") await w.RunScriptAsync("document.getElementById('fold').click()");
+        await Task.Delay(900);
+        if (shotPath is null) return;
+        await w.CaptureAsync(shotPath);
+        Log.Info("Capture d'aperçu écrite : " + shotPath);
+        Application.Current.Shutdown();
+    }
+
+    /// <summary>Une page de réglages dans une fenêtre ordinaire (aperçu seulement).</summary>
+    private static Window BuildPage(string title, UIElement content)
+    {
+        var w = new Window { Title = title, Width = 900, Height = 1700, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        Charte.StyleWindow(w);
+        w.Background = Charte.BgBrush;
+        var page = new StackPanel { Margin = new Thickness(28, 24, 28, 24) };
+        page.Children.Add(content);
+        w.Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        return w;
+    }
+
+    private static UIElement BuildIaSettings()
+    {
+        // Des comptes d'exemple (le coffre de l'aperçu est un dossier jetable) : deux ChatGPT dont un épuisé, une clé Gemini à reconnecter.
+        var perso = new NemoPc.Core.Ai.AiAccount("p1", NemoPc.Core.Ai.AiProviders.OpenAi, "Perso");
+        var famille = new NemoPc.Core.Ai.AiAccount("p2", NemoPc.Core.Ai.AiProviders.OpenAi, "Famille");
+        var gemini = new NemoPc.Core.Ai.AiAccount("g1", NemoPc.Core.Ai.AiProviders.Gemini, "Clé école");
+        AiRuntime.Vault.Set(perso.SecretName, "x");
+        AiRuntime.Vault.Set(famille.SecretName, "x");
+        AiRuntime.Load(NemoPc.Core.Ai.AiPrefs.Default.WithAccount(perso).WithAccount(famille).WithAccount(gemini) with { SessionProvider = NemoPc.Core.Ai.AiProviders.OpenAi });
+        AiRuntime.Cooldowns.Cool("p1", TimeSpan.FromMinutes(25));
+        var all = new StackPanel();
+        if (AiSettingsUi.MigrationCard(new Window(), () => { }) is { } card) all.Children.Add(card);
+        all.Children.Add(AiSettingsUi.SessionProviderCard());
+        all.Children.Add(AiSettingsUi.ProvidersSection(new Window(), () => { }));
+        return all;
     }
 
     private static Window BuildConfirm()

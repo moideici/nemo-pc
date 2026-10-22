@@ -18,6 +18,31 @@ internal sealed class ExamScanner
 
     public async Task<ExamScanOutcome> ScanAsync(NemoApiClient api, CancellationToken ct)
     {
+        // Fournisseur natif choisi et prêt : aucune fenêtre. Sans témoin du serveur ou en cas d'échec, on retombe sur le site de l'assistant.
+        using (var native = NativeBuildRun.TryStart(ClaudeBuildPrompt.BuildScanPromptText(), background: true, scan: true))
+        {
+            if (native is not null)
+            {
+                var since = DateTimeOffset.Now;
+                var until = since + Timeout;
+                while (DateTimeOffset.Now < until && !native.Failed.IsCompleted)
+                {
+                    try { await Task.Delay(Poll, ct); }
+                    catch (OperationCanceledException) { return new ExamScanOutcome(false, 0); }
+                    try
+                    {
+                        var status = await api.GetExamScanAsync(ct);
+                        if (status.At is { } at && at >= since.AddSeconds(-5)) return new ExamScanOutcome(true, status.Found);
+                    }
+                    catch (NemoApiException)
+                    {
+                        // le serveur ne répond pas pour l'instant : on réessaie jusqu'à l'échéance
+                    }
+                }
+                Log.Warn("Détection des contrôles par le fournisseur natif sans résultat : repli sur le site de l'assistant.");
+            }
+        }
+
         var window = new LockWindow(locked: false, "Nemo — détection des contrôles")
         {
             AllowClose = true,

@@ -1,0 +1,439 @@
+using System.Windows;
+using System.Windows.Controls;
+using NemoPc.Core.Ai;
+using Forms = System.Windows.Forms;
+
+namespace NemoPc;
+
+/// <summary>
+/// Les écrans de réglages de l'IA native, à la charte : comptes de chaque fournisseur (plusieurs par fournisseur, test, compte par défaut), modèle et effort,
+/// fournisseur qui construit les sessions, migration depuis l'ancien système, et page de Phiby. Les valeurs vivent dans <see cref="AiRuntime"/> (réglages) et
+/// son coffre (clés, jetons) ; ici, seulement l'affichage.
+/// </summary>
+internal static class AiSettingsUi
+{
+    private static readonly (string Value, string Label)[] Efforts = [("auto", "Auto"), ("low", "Faible"), ("medium", "Moyen"), ("high", "Élevé")];
+
+    private static string Short(string providerId) => providerId switch { AiProviders.OpenAi => "OpenAI", AiProviders.Gemini => "Gemini", _ => "Claude API" };
+
+    // ------------------------------------------------------------------ migration depuis l'ancien système
+
+    /// <summary>La carte « Passer au nouveau système » : proposée tant que les sessions passent par ChatGPT dans son site ; une fois faite, elle dit où l'on en est.</summary>
+    public static UIElement? MigrationCard(Window owner, Action refresh)
+    {
+        var migrated = AiRuntime.Prefs.SessionProvider == AiProviders.OpenAi;
+        if (!migrated && !ChatGptMigration.ShouldOffer(AiRuntime.Prefs, Core.Assistants.AssistantSite.Current.Id)) return null;
+        var content = new StackPanel();
+        var button = Charte.MakeButton(migrated ? "Revoir ou annuler la migration" : "Passer au nouveau système", migrated ? ButtonKind.Secondary : ButtonKind.Primary);
+        button.Margin = new Thickness(0, 14, 0, 0);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        button.Click += (_, _) =>
+        {
+            new MigrationWindow { Owner = owner.IsVisible ? owner : null }.ShowDialog();
+            refresh();
+        };
+        content.Children.Add(button);
+        return Ui.Panel(
+            migrated ? "Nouveau système actif" : "Passe au nouveau système",
+            migrated
+                ? "Tes sessions et Phiby passent par OpenAI, sans page à l'écran. Si OpenAI échoue, Nemo retombe tout seul sur ton assistant du site."
+                : "ChatGPT est encore piloté dans une page web. Un seul bouton connecte ton compte, teste vraiment le modèle avec les outils Nemo, puis bascule tout. Rien n'est changé si le test échoue.",
+            content, migrated ? Charte.Vert : Charte.Rose);
+    }
+
+    // ------------------------------------------------------------------ « Qui construit mes sessions ? »
+
+    public static UIElement SessionProviderCard()
+    {
+        var readyProviders = AiProviders.Natives.Where(p => AiRuntime.IsReady(p.Id)).ToList();
+        var labels = new List<string> { "Site de l'assistant" };
+        labels.AddRange(readyProviders.Select(p => Short(p.Id)));
+        var selectedId = AiRuntime.Prefs.SessionProvider;
+        var selected = Math.Max(0, readyProviders.FindIndex(p => p.Id == selectedId) + 1);
+
+        var box = new StackPanel();
+        box.Children.Add(Ui.Segmented(labels, selected, index =>
+        {
+            var id = index == 0 ? "" : readyProviders[index - 1].Id;
+            AiRuntime.Update(p => p with { SessionProvider = id });
+        }, Charte.Jaune));
+        box.Children.Add(Ui.Hint(readyProviders.Count == 0
+            ? "Connecte un fournisseur ci-dessous pour construire tes sessions sans page web."
+            : "Avec un fournisseur, la session se construit en arrière-plan : tu ne vois plus aucune page. S'il échoue, Nemo retombe tout seul sur l'assistant du site.", 0));
+        return Ui.Panel("Qui construit mes sessions ?", null, box);
+    }
+
+    // ------------------------------------------------------------------ comptes
+
+    public static UIElement ProvidersSection(Window owner, Action refresh)
+    {
+        var all = new StackPanel();
+        all.Children.Add(Ui.GroupTitle("Fournisseurs et comptes", Charte.Vert));
+        all.Children.Add(Ui.Hint("Connecte un ou plusieurs comptes par fournisseur : quand l'un atteint sa limite, le suivant prend le relais tout seul. Claude Pro/Max ne peut pas servir ici (interdit hors des outils d'Anthropic) : pour Claude, une clé d'API, ou le site.", 0));
+        ((TextBlock)all.Children[1]).Margin = new Thickness(0, 0, 0, 14);
+        var colors = new[] { Charte.Vert, Charte.Ciel, Charte.Rose };
+        for (var i = 0; i < AiProviders.Natives.Count; i++)
+            all.Children.Add(ProviderCard(owner, AiProviders.Natives[i], colors[i % colors.Length], refresh));
+        return all;
+    }
+
+    private static UIElement ProviderCard(Window owner, ProviderInfo info, System.Windows.Media.Color color, Action refresh)
+    {
+        var box = new StackPanel();
+        var accounts = AiRuntime.Prefs.Ordered(info.Id);
+
+        // En-tête : l'état et le bouton d'ajout.
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var addPanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 8) };
+        var add = Ui.Small(accounts.Count == 0 ? "Connecter un compte" : "Ajouter un compte", accounts.Count == 0 ? ButtonKind.Primary : ButtonKind.Secondary);
+        add.Click += (_, _) =>
+        {
+            addPanel.Visibility = addPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            if (addPanel.Visibility == Visibility.Visible) Motion.Reveal(addPanel, 0, 8, 240);
+        };
+        DockPanel.SetDock(add, Dock.Right);
+        head.Children.Add(add);
+        var ready = accounts.Count(AiRuntime.AccountReady);
+        var summary = Charte.Body14(accounts.Count == 0 ? "Aucun compte" : ready == accounts.Count ? $"{ready} compte{(ready > 1 ? "s" : "")} connecté{(ready > 1 ? "s" : "")}" : $"{ready} sur {accounts.Count} connecté{(ready > 1 ? "s" : "")}", muted: true);
+        summary.VerticalAlignment = VerticalAlignment.Center;
+        head.Children.Add(summary);
+        box.Children.Add(head);
+
+        // Ajout d'un compte : un nom, puis la connexion (code d'appareil) ou la clé.
+        var label = new TextBox { Text = $"Compte {accounts.Count + 1}", MinWidth = 220, MaxLength = 40 };
+        Charte.StyleField(label);
+        addPanel.Children.Add(Charte.Caption("Nom du compte (pour t'y retrouver)"));
+        label.Margin = new Thickness(0, 4, 0, 8);
+        addPanel.Children.Add(label);
+        if (info.Auth == AuthKind.DeviceCode)
+        {
+            var connect = Ui.Small("Connecter ce compte ChatGPT", ButtonKind.Primary);
+            connect.HorizontalAlignment = HorizontalAlignment.Left;
+            connect.Click += (_, _) =>
+            {
+                new DeviceCodeWindow(null, label.Text) { Owner = owner.IsVisible ? owner : null }.ShowDialog();
+                refresh();
+            };
+            addPanel.Children.Add(connect);
+            addPanel.Children.Add(Ui.Hint("Tu te connectes sur le site d'OpenAI avec un code. À activer d'abord dans ChatGPT : Réglages → Sécurité → authentification par code d'appareil pour Codex.", 8));
+        }
+        else
+        {
+            var key = new PasswordBox { MinWidth = 280 };
+            Charte.StyleField(key);
+            var save = Ui.Small("Enregistrer la clé", ButtonKind.Primary);
+            var status = new Border { Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+            save.Margin = new Thickness(8, 0, 0, 0);
+            save.Click += (_, _) =>
+            {
+                var value = key.Password.Trim();
+                if (value.Length < 10) { Charte.SetStatus(status, StatusKind.Error, "Cette clé semble trop courte."); return; }
+                var account = AiAccount.New(info.Id, label.Text);
+                AiRuntime.Vault.Set(account.SecretName, value);
+                AiRuntime.Update(p => p.WithAccount(account));
+                refresh();
+            };
+            var row = new DockPanel();
+            DockPanel.SetDock(save, Dock.Right);
+            row.Children.Add(save);
+            row.Children.Add(key);
+            addPanel.Children.Add(Charte.Caption("Clé d'API"));
+            row.Margin = new Thickness(0, 4, 0, 0);
+            addPanel.Children.Add(row);
+            addPanel.Children.Add(status);
+            addPanel.Children.Add(Ui.Hint((info.Id == AiProviders.Gemini
+                ? "Gratuite sur aistudio.google.com/apikey (palier gratuit limité)."
+                : "À créer sur console.anthropic.com (facturée au token, séparée de ton abonnement Claude).") + " Elle est chiffrée sur ce PC et n'est jamais envoyée ailleurs que chez le fournisseur.", 8));
+        }
+        box.Children.Add(addPanel);
+
+        foreach (var account in accounts)
+        {
+            if (box.Children.Count > 0) box.Children.Add(Ui.Divider(4, 4));
+            box.Children.Add(AccountRow(owner, info, account, accounts.Count > 1, refresh));
+        }
+
+        // Modèle par défaut et effort du fournisseur (champ libre : un nouveau modèle se tape sans attendre une mise à jour de Nemo).
+        box.Children.Add(Ui.Divider(12, 10));
+        var choice = AiRuntime.Prefs.ChoiceFor(info.Id);
+        var model = new ComboBox { IsEditable = true, FontFamily = Charte.Body, FontSize = 14, MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 12, 0) };
+        foreach (var m in info.Models) model.Items.Add(m.Id);
+        model.Text = choice.Model;
+        var allowed = Efforts.Where(e => info.HasEffort(e.Value)).ToList();
+        string currentEffort = choice.Effort;
+        void Save()
+        {
+            var text = model.Text.Trim();
+            if (text.Length == 0) return;
+            AiRuntime.Update(p => p.WithChoice(info.Id, new ModelEffort(text, currentEffort)));
+        }
+        model.LostFocus += (_, _) => Save();
+        model.SelectionChanged += (_, _) => { if (model.SelectedItem is string chosen) { model.Text = chosen; Save(); } };
+        var effort = Ui.Segmented(allowed.Select(e => e.Label).ToList(), Math.Max(0, allowed.FindIndex(e => e.Value == choice.Effort)), i => { currentEffort = allowed[i].Value; Save(); }, color, 13);
+        ((FrameworkElement)effort).Margin = new Thickness(0, 2, 0, 0);
+        var line = new WrapPanel();
+        var modelBox = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
+        modelBox.Children.Add(Charte.Caption("Modèle par défaut"));
+        modelBox.Children.Add(model);
+        var effortBox = new StackPanel();
+        effortBox.Children.Add(Charte.Caption("Effort"));
+        effortBox.Children.Add(effort);
+        line.Children.Add(modelBox);
+        line.Children.Add(effortBox);
+        box.Children.Add(line);
+
+        var card = Ui.Panel(info.Label, null, box);
+        // Une barre de couleur à la place du fond : les champs restent lisibles.
+        if (card.Children.OfType<Border>().LastOrDefault()?.Child is StackPanel inner)
+        {
+            var accent = Charte.AccentBar(color, 48);
+            accent.Margin = new Thickness(0, 0, 0, 10);
+            inner.Children.Insert(0, accent);
+        }
+        return card;
+    }
+
+    private static UIElement AccountRow(Window owner, ProviderInfo info, AiAccount account, bool several, Action refresh)
+    {
+        var ready = AiRuntime.AccountReady(account);
+        var isDefault = AiRuntime.Prefs.DefaultAccount.TryGetValue(info.Id, out var def) && def == account.Id;
+        var rows = new StackPanel { Margin = new Thickness(0, 4, 0, 4) };
+
+        var top = new WrapPanel();
+        top.Children.Add(Ui.Dot(ready));
+        var name = new TextBox { Text = account.Label, MinWidth = 150, MaxLength = 40, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        Charte.StyleField(name);
+        name.FontSize = 14;
+        name.LostFocus += (_, _) =>
+        {
+            if (name.Text.Trim().Length > 0 && name.Text.Trim() != account.Label) AiRuntime.Update(p => p.Renamed(account.Id, name.Text));
+        };
+        top.Children.Add(name);
+        if (isDefault && several) top.Children.Add(Ui.Tag("répond en premier", Charte.Jaune));
+        if (!ready) top.Children.Add(Ui.Tag("à reconnecter", Charte.Rose));
+        else if (AiRuntime.Cooldowns.CoolingUntil(account.Id) is { } until) top.Children.Add(Ui.Tag($"en pause jusqu'à {until:HH:mm}", Charte.Corail));
+        rows.Children.Add(top);
+
+        var result = new StackPanel { Margin = new Thickness(20, 4, 0, 0) };
+        var test = Ui.Small("Tester");
+        test.Click += async (_, _) =>
+        {
+            test.IsEnabled = false;
+            result.Children.Clear();
+            result.Children.Add(Ui.Hint("Test en cours…", 0));
+            try
+            {
+                var mcp = AiRuntime.CreateNemoMcp();
+                var steps = await AiHealthCheck.RunAsync(AiRuntime.CreateSingleClient(account), AiRuntime.Prefs.ChoiceFor(info.Id), async ct =>
+                {
+                    await mcp.ConnectAsync(ct);
+                    return mcp.Tools.Select(t => t.Name).ToList();
+                }, null, CancellationToken.None);
+                result.Children.Clear();
+                foreach (var step in steps)
+                {
+                    var line = new Border { Margin = new Thickness(0, 0, 0, 4), HorizontalAlignment = HorizontalAlignment.Left };
+                    Charte.SetStatus(line, step.Ok ? StatusKind.Ok : StatusKind.Error, $"{step.Name} — {step.Detail}");
+                    result.Children.Add(line);
+                }
+                if (steps.Count > 0 && steps[0].Ok) { AiRuntime.Cooldowns.Clear(account.Id); }
+            }
+            catch (Exception ex)
+            {
+                result.Children.Clear();
+                var line = new Border { HorizontalAlignment = HorizontalAlignment.Left };
+                Charte.SetStatus(line, StatusKind.Error, ex.Message);
+                result.Children.Add(line);
+            }
+            finally
+            {
+                test.IsEnabled = true;
+            }
+        };
+        var buttons = new List<Button> { test };
+        if (several && !isDefault)
+        {
+            var first = Ui.Small("Répondre en premier");
+            first.Click += (_, _) => { AiRuntime.Update(p => p.WithDefaultAccount(account.Id)); refresh(); };
+            buttons.Add(first);
+        }
+        if (info.Auth == AuthKind.DeviceCode)
+        {
+            var reconnect = Ui.Small(ready ? "Reconnecter" : "Reconnecter ce compte", ready ? ButtonKind.Secondary : ButtonKind.Primary);
+            reconnect.Click += (_, _) => { new DeviceCodeWindow(account.Id, account.Label) { Owner = owner.IsVisible ? owner : null }.ShowDialog(); refresh(); };
+            buttons.Add(reconnect);
+        }
+        var remove = Ui.Small("Supprimer");
+        remove.Click += (_, _) =>
+        {
+            if (!ConfirmDialog.Ask(owner, "Supprimer ce compte ?", $"« {account.Label} » sera déconnecté de Nemo (ses jetons ou sa clé sont effacés de ce PC). Ton compte chez {Short(info.Id)} n'est pas touché.", "Supprimer", "Garder")) return;
+            AiRuntime.Vault.Remove(account.SecretName);
+            AiRuntime.Cooldowns.Clear(account.Id);
+            AiRuntime.Update(p => p.WithoutAccount(account.Id));
+            refresh();
+        };
+        buttons.Add(remove);
+        var buttonRow = Ui.Buttons([.. buttons]);
+        buttonRow.Margin = new Thickness(20, 4, 0, 0);
+        rows.Children.Add(buttonRow);
+        rows.Children.Add(result);
+        return rows;
+    }
+
+    // ------------------------------------------------------------------ page de Phiby
+
+    public static UIElement PhibyPage(Action openPhiby, Action manageConnections)
+    {
+        var prefs = AiRuntime.Prefs.Phiby;
+        var page = new StackPanel();
+
+        var intro = new StackPanel();
+        var text = Charte.Body14("Un raccourci clavier, et un petit panneau s'ouvre sur le côté de l'écran, par-dessus ce que tu fais. Pose ta question : Phiby regarde ton écran, ton dossier de cours ou ce que tu as copié " +
+                                 "(seulement ce que tu autorises) et te répond avec la posture du prof de la matière. Il ne fait que lire : il ne clique, ne tape et ne modifie rien.", muted: false);
+        text.Foreground = Charte.FixedInkBrush;
+        intro.Children.Add(text);
+        var open = Charte.MakeButton("Ouvrir Phiby maintenant", ButtonKind.Primary);
+        open.Margin = new Thickness(0, 14, 0, 0);
+        open.HorizontalAlignment = HorizontalAlignment.Left;
+        open.Click += (_, _) => openPhiby();
+        intro.Children.Add(open);
+        page.Children.Add(Ui.Panel("Phiby, ton compagnon", null, intro, Charte.Rose));
+
+        // Raccourci
+        var shortcut = new TextBox { Text = prefs.Shortcut, MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
+        Charte.StyleField(shortcut);
+        var shortcutStatus = new Border { Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+        shortcut.LostFocus += (_, _) =>
+        {
+            if (!Hotkey.TryParse(shortcut.Text, out var hotkey))
+            {
+                Charte.SetStatus(shortcutStatus, StatusKind.Error, "Raccourci invalide. Exemple : Ctrl+Alt+P (au moins Ctrl, Alt, Maj ou Win + une touche).");
+                return;
+            }
+            shortcut.Text = hotkey.Display();
+            AiRuntime.Update(p => p with { Phiby = p.Phiby with { Shortcut = hotkey.Display() } });
+            Charte.SetStatus(shortcutStatus, StatusKind.Ok, $"Raccourci enregistré : {hotkey.Display()}");
+        };
+        var enabled = new CheckBox { Content = "Activer Phiby (raccourci global)", IsChecked = prefs.Enabled, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 0, 0, 10) };
+        enabled.Click += (_, _) => AiRuntime.Update(p => p with { Phiby = p.Phiby with { Enabled = enabled.IsChecked == true } });
+        var hotkeyBox = new StackPanel();
+        hotkeyBox.Children.Add(enabled);
+        hotkeyBox.Children.Add(Charte.Caption("Raccourci clavier"));
+        hotkeyBox.Children.Add(shortcut);
+        hotkeyBox.Children.Add(shortcutStatus);
+        page.Children.Add(Ui.Panel("Raccourci", null, hotkeyBox));
+
+        // Fournisseur, modèle et effort par défaut
+        var natives = AiProviders.Natives.ToList();
+        var info = AiProviders.Find(prefs.Provider) ?? AiProviders.OpenAiInfo;
+        var model = new ComboBox { IsEditable = true, FontFamily = Charte.Body, FontSize = 14, MinWidth = 260, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 0, 0) };
+        var currentProvider = info.Id;
+        var currentEffort = prefs.Effort;
+        var effortHost = new ContentControl();
+        void FillModels(ProviderInfo current, string? chosen)
+        {
+            model.Items.Clear();
+            foreach (var m in current.Models) model.Items.Add(m.Id);
+            model.Text = chosen is { Length: > 0 } ? chosen : current.DefaultModel;
+        }
+        void SaveDefaults() => AiRuntime.Update(p => p with { Phiby = p.Phiby with { Provider = currentProvider, Model = model.Text.Trim(), Effort = currentEffort } });
+        void BuildEffort(ProviderInfo current)
+        {
+            var allowed = Efforts.Where(e => current.HasEffort(e.Value)).ToList();
+            if (!allowed.Any(e => e.Value == currentEffort)) currentEffort = current.DefaultEffort;
+            effortHost.Content = Ui.Segmented(allowed.Select(e => e.Label).ToList(), Math.Max(0, allowed.FindIndex(e => e.Value == currentEffort)), i => { currentEffort = allowed[i].Value; SaveDefaults(); }, Charte.Ciel, 13);
+        }
+        FillModels(info, prefs.Model);
+        BuildEffort(info);
+        model.LostFocus += (_, _) => SaveDefaults();
+        model.SelectionChanged += (_, _) => { if (model.SelectedItem is string chosen) { model.Text = chosen; SaveDefaults(); } };
+        var providerPick = Ui.Segmented(natives.Select(p => Short(p.Id) + (AiRuntime.IsReady(p.Id) ? "" : " ✕")).ToList(), Math.Max(0, natives.FindIndex(p => p.Id == info.Id)), i =>
+        {
+            var picked = natives[i];
+            currentProvider = picked.Id;
+            currentEffort = picked.DefaultEffort;
+            FillModels(picked, null);
+            BuildEffort(picked);
+            SaveDefaults();
+        }, Charte.Rose);
+        var defaults = new StackPanel();
+        defaults.Children.Add(Ui.Hint("Ce que Phiby utilise à chaque ouverture. Tu peux le changer à la volée dans le panneau, pendant que tu tapes ta question. ✕ = pas de compte connecté.", 0));
+        ((TextBlock)defaults.Children[0]).Margin = new Thickness(0, 0, 0, 10);
+        defaults.Children.Add(Charte.Caption("Fournisseur"));
+        ((FrameworkElement)providerPick).Margin = new Thickness(0, 4, 0, 14);
+        defaults.Children.Add(providerPick);
+        defaults.Children.Add(Charte.Caption("Modèle"));
+        defaults.Children.Add(model);
+        var effortLabel = Charte.Caption("Effort");
+        effortLabel.Margin = new Thickness(0, 14, 0, 4);
+        defaults.Children.Add(effortLabel);
+        defaults.Children.Add(effortHost);
+        page.Children.Add(Ui.Panel("Fournisseur, modèle et effort par défaut", null, defaults));
+
+        // Méthode du prof
+        var styleBox = new StackPanel();
+        var styles = new[] { TeachingStyle.Balanced, TeachingStyle.Guide, TeachingStyle.Direct };
+        styleBox.Children.Add(Ui.Segmented(["Entre-deux", "Étape par étape", "Direct"], Math.Max(0, Array.IndexOf(styles, prefs.Style)),
+            i => AiRuntime.Update(p => p with { Phiby = p.Phiby with { Style = styles[i] } }), Charte.Rose));
+        styleBox.Children.Add(Ui.Hint("Entre-deux : étape par étape, sauf si tu forces. « Je force » : le bouton « Donne la réponse » du panneau, ou tes mots (« donne-moi la réponse »).", 0));
+        page.Children.Add(Ui.Panel("Comment le prof t'aide", null, styleBox));
+
+        // Autorisations par défaut + dossier
+        var permissionsBox = new StackPanel();
+        permissionsBox.Children.Add(Ui.Hint("Cochées par défaut à chaque ouverture ; tu les changes d'un clic en haut du panneau. Phiby ne voit rien de plus que ce qui est coché.", 0));
+        CheckBox Permission(string label, bool on, Func<PhibyPermissions, bool, PhibyPermissions> set)
+        {
+            var box = new CheckBox { Content = label, IsChecked = on, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 8, 0, 0) };
+            box.Click += (_, _) => AiRuntime.Update(p => p with { Phiby = p.Phiby with { Permissions = set(p.Phiby.Permissions, box.IsChecked == true) } });
+            return box;
+        }
+        permissionsBox.Children.Add(Permission("Voir mon écran (capture quand Phiby en a besoin)", prefs.Permissions.Screen, (p, v) => p with { Screen = v }));
+        permissionsBox.Children.Add(Permission("Lire mon dossier de cours", prefs.Permissions.Folder, (p, v) => p with { Folder = v }));
+        permissionsBox.Children.Add(Permission("Lire mon presse-papiers", prefs.Permissions.Clipboard, (p, v) => p with { Clipboard = v }));
+        permissionsBox.Children.Add(Permission("Consulter mes cours, notes, devoirs et agenda Nemo", prefs.Permissions.Courses, (p, v) => p with { Courses = v }));
+
+        var folder = new TextBox { Text = prefs.CoursesFolder, IsReadOnly = true, MinWidth = 300, Margin = new Thickness(0, 4, 8, 0) };
+        Charte.StyleField(folder);
+        var pick = Ui.Small("Choisir…");
+        pick.Margin = new Thickness(0, 4, 8, 0);
+        pick.Click += (_, _) =>
+        {
+            using var dialog = new Forms.FolderBrowserDialog { Description = "Le dossier où se trouvent tes cours. Phiby ne verra que ce dossier.", UseDescriptionForTitle = true, SelectedPath = folder.Text };
+            if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
+            folder.Text = dialog.SelectedPath;
+            AiRuntime.Update(p => p with { Phiby = p.Phiby with { CoursesFolder = dialog.SelectedPath } });
+        };
+        var clear = Ui.Small("Retirer");
+        clear.Margin = new Thickness(0, 4, 0, 0);
+        clear.Click += (_, _) => { folder.Text = ""; AiRuntime.Update(p => p with { Phiby = p.Phiby with { CoursesFolder = "" } }); };
+        var folderRow = new DockPanel();
+        DockPanel.SetDock(clear, Dock.Right);
+        DockPanel.SetDock(pick, Dock.Right);
+        folderRow.Children.Add(clear);
+        folderRow.Children.Add(pick);
+        folderRow.Children.Add(folder);
+        var folderLabel = Charte.Caption("Dossier de cours (Phiby ne voit que celui-là, rien au-dessus)");
+        folderLabel.Margin = new Thickness(0, 16, 0, 0);
+        permissionsBox.Children.Add(folderLabel);
+        permissionsBox.Children.Add(folderRow);
+        permissionsBox.Children.Add(Ui.Hint("Texte (.txt, .md, .html, .csv, .json…), images (.png, .jpg) et PDF. Les cours mal rangés ne posent pas de problème : Phiby cherche dans les noms ET dans le contenu des fichiers texte."));
+        page.Children.Add(Ui.Panel("Ce que Phiby a le droit de faire", null, permissionsBox));
+
+        // Connexions : résumé, la gestion est dans Réglages
+        var connections = new StackPanel();
+        foreach (var p in AiProviders.Natives)
+        {
+            var line = new Border { Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
+            var count = AiRuntime.Prefs.Ordered(p.Id).Count(AiRuntime.AccountReady);
+            Charte.SetStatus(line, count > 0 ? StatusKind.Ok : StatusKind.Info, count > 0 ? $"{Short(p.Id)} — {count} compte{(count > 1 ? "s" : "")}" : $"{Short(p.Id)} — pas connecté");
+            connections.Children.Add(line);
+        }
+        var manage = Charte.MakeButton("Gérer les comptes");
+        manage.Margin = new Thickness(0, 8, 0, 0);
+        manage.HorizontalAlignment = HorizontalAlignment.Left;
+        manage.Click += (_, _) => manageConnections();
+        connections.Children.Add(manage);
+        page.Children.Add(Ui.Panel("Comptes connectés", null, connections));
+        return page;
+    }
+}
