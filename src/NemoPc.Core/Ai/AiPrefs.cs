@@ -53,6 +53,10 @@ public sealed record AiPrefs
     public string SessionProvider { get; init; } = "";
     public Dictionary<string, ModelEffort> Choices { get; init; } = new();
     public PhibyPrefs Phiby { get; init; } = new();
+    /// <summary>Les comptes connectés (plusieurs par fournisseur possible, voir <see cref="AiAccount"/>). Jamais de secret ici : il est dans le coffre.</summary>
+    public List<AiAccount> Accounts { get; init; } = [];
+    /// <summary>Le compte qui répond en premier, par fournisseur (les autres prennent le relais quand il est épuisé).</summary>
+    public Dictionary<string, string> DefaultAccount { get; init; } = new();
 
     public static AiPrefs Default { get; } = new();
 
@@ -60,7 +64,9 @@ public sealed record AiPrefs
     {
         Choices = (Choices ?? new()).Where(kv => AiProviders.Find(kv.Key) is { IsNative: true }).ToDictionary(kv => kv.Key, kv => kv.Value),
         SessionProvider = AiProviders.Find(SessionProvider)?.Id ?? "",
-        Phiby = (Phiby ?? new PhibyPrefs()).Normalized()
+        Phiby = (Phiby ?? new PhibyPrefs()).Normalized(),
+        Accounts = (Accounts ?? []).Where(a => a is not null && !string.IsNullOrWhiteSpace(a.Id) && AiProviders.Find(a.Provider) is { IsNative: true }).DistinctBy(a => a.Id).ToList(),
+        DefaultAccount = (DefaultAccount ?? new()).Where(kv => (Accounts ?? []).Any(a => a is not null && a.Id == kv.Value && a.Provider == kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value)
     };
 
     /// <summary>Le modèle et l'effort pour ce fournisseur natif : le choix enregistré s'il est complet, sinon les valeurs par défaut du fournisseur.</summary>

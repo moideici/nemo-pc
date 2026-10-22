@@ -21,9 +21,12 @@ public sealed class OpenAiCodexClient : ILlmClient
     private readonly SecretVault _vault;
     private readonly Func<DateTimeOffset> _clock;
     private readonly string _baseUrl;
+    private readonly string _secretName;
 
-    public OpenAiCodexClient(HttpClient http, OpenAiDeviceAuth auth, SecretVault vault, Func<DateTimeOffset>? clock = null, string baseUrl = BaseUrl)
+    /// <param name="secretName">Où sont les jetons de CE compte dans le coffre (voir <see cref="AiAccount.SecretName"/>) ; par défaut l'ancien emplacement unique.</param>
+    public OpenAiCodexClient(HttpClient http, OpenAiDeviceAuth auth, SecretVault vault, Func<DateTimeOffset>? clock = null, string baseUrl = BaseUrl, string? secretName = null)
     {
+        _secretName = secretName ?? SecretVault.OpenAiTokens;
         _http = http;
         _auth = auth;
         _vault = vault;
@@ -31,12 +34,12 @@ public sealed class OpenAiCodexClient : ILlmClient
         _baseUrl = baseUrl.TrimEnd('/');
     }
 
-    public bool IsSignedIn => OpenAiTokens.Parse(_vault.Get(SecretVault.OpenAiTokens)) is not null;
+    public bool IsSignedIn => OpenAiTokens.Parse(_vault.Get(_secretName)) is not null;
 
     /// <summary>Les jetons valides (renouvelés si besoin et enregistrés), ou une erreur de connexion lisible.</summary>
     private async Task<OpenAiTokens> TokensAsync(CancellationToken ct)
     {
-        var tokens = OpenAiTokens.Parse(_vault.Get(SecretVault.OpenAiTokens))
+        var tokens = OpenAiTokens.Parse(_vault.Get(_secretName))
             ?? throw new LlmException("Pas connecté à OpenAI : connecte ton compte ChatGPT dans les réglages.", authProblem: true);
         if (!tokens.NeedsRefresh(_clock())) return tokens;
         try
@@ -47,7 +50,7 @@ public sealed class OpenAiCodexClient : ILlmClient
         {
             throw new LlmException(ex.Message, authProblem: true);
         }
-        _vault.Set(SecretVault.OpenAiTokens, tokens.Serialize());
+        _vault.Set(_secretName, tokens.Serialize());
         return tokens;
     }
 

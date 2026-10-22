@@ -139,6 +139,28 @@ historique reste le défaut, et sert de repli.
   avec le connecteur Nemo) n'est pas fait : les connecteurs MCP personnalisés de l'app Gemini grand public semblent réservés à certains forfaits.
 - Aperçus : `NemoPc.exe --preview phiby|phibypage|ia --theme dark|light --shot fichier.png`.
 
+### Comptes multiples, migration, interface et animations (22/10/2026)
+
+- **Plusieurs comptes par fournisseur** (`AiAccount`, `FailoverClient`) : Réglages → IA et comptes. Plusieurs abonnements ChatGPT, plusieurs clés Gemini ou Claude ; chaque compte a un nom, un bouton
+  *Tester* (vrai appel du modèle + outils Nemo), *Reconnecter* (ChatGPT), *Supprimer*, et *Répondre en premier*. Un compte qui atteint sa limite (429, quota, 402, 5xx, jeton refusé) **cède la main au suivant sans rien
+  demander** et passe en pause 10 min (1 h si la connexion est refusée) ; une erreur en plein milieu d'une réponse n'est jamais rejouée ailleurs (réponse coupée ou doublée). Les anciens secrets uniques
+  (un seul compte ChatGPT, une clé par fournisseur) deviennent « Compte principal » au premier lancement. Pour un 2e compte ChatGPT, se déconnecter de ChatGPT dans le navigateur avant d'ouvrir la page du code.
+- **Migrer de l'ancien système ChatGPT** (`MigrationWindow`, `ChatGptMigration`, `AiHealthCheck`) : UN bouton (Réglages → IA et comptes, proposé tant que ChatGPT passe par son site). Il connecte le compte (code
+  d'appareil), pose une vraie question au modèle, joint les vrais outils Nemo (`prepare_full_session` et `publish_session` doivent exister), puis bascule sessions et Phiby sur OpenAI avec le modèle équivalent
+  (réglage « plus petit » → gpt-5-mini effort faible, « réflexion » → gpt-5.1 effort élevé, sinon gpt-5.1 moyen). **Rien n'est basculé si le test échoue**, l'ancien système reste le repli, et la migration s'annule d'un clic.
+- **Phiby, page web locale** (`Assets/Phiby`, WebView2) : même rendu que les questions et réponses du site — Markdown complet (titres, listes, tableaux, citations, code avec bouton *Copier*) et maths KaTeX
+  (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`) avec les mêmes bibliothèques (markdown-it, KaTeX, embarquées hors ligne, licences dans `Assets/Phiby/vendor/LICENSES.txt`). Choix personnalisés (pastilles de fournisseur, jauge d'effort à 4 crans,
+  menus de modèle et de prof, tuiles d'autorisations), roses déclinés, thème clair/sombre, réponse qui s'écrit en direct, un compte au choix quand il y en a plusieurs. La page se précharge hors écran 4 s après
+  le démarrage : le raccourci ouvre le panneau instantanément. Les choix se replient en une ligne dès la première question.
+- **Interface principale** : barre latérale par groupes (Réviser · Organiser · Réglages) avec l'état de l'IA et de la connexion toujours visibles ; réglages en onglets (Profil · IA et comptes · Assistant du site · Système) ;
+  accueil refait (bandeau de bienvenue avec pastilles « sessions » et « Phiby », session en grand, chiffres de la semaine en un bloc, côté « aujourd'hui » plus sobre, Phiby en rose) ; composants communs dans `Ui.cs`
+  (sélecteur à segments, pastilles, panneaux). Menu de la barre des tâches rangé : Ouvrir Nemo / Phiby · état · Réviser / Planning / Assistant · Réglages · Quitter.
+- **Animations** (`Intro.cs`, `Motion.cs`) : démarrage de l'app (carte de la marque, « nem● » qui rebondit, ondes et confettis aux couleurs de la charte, ~2,4 s, clic ou Échap pour passer) — pas au démarrage de
+  Windows (`--tray`) ; départ d'une session (verrouillée ou libre : voile, bulle qui tombe en s'écrasant, « C'est parti ! », durée et matière) ; petit signe animé au début et à la fin d'un mode concentration
+  (école = inclusion, maison = exclusion), pas dans les 20 premières secondes ni pendant les heures calmes. Tout est coupé quand Windows désactive les animations ou que le mode confort du profil demande « mouvement réduit ».
+  Aperçus : `NEMO_PREVIEW_DELAY=1500 NemoPc.exe --preview splash|intro|introfull|toast|toastend|migration --shot f.png`.
+- Captures de la vraie fenêtre principale (développement) : `NEMO_SHOT_HOME=f.png NEMO_SHOT_SECTION="Réglages:ia" NemoPc.exe`.
+
 ## Garde-fous (pour ne jamais t'enfermer)
 
 Ils sont dans le cœur testé (`NemoPc.Core`) :

@@ -80,4 +80,7 @@ public sealed class SecretVault
     // Noms des secrets : un seul endroit pour ne pas se tromper de clé.
     public const string OpenAiTokens = "openai-tokens";
     public static string ApiKey(string providerId) => "apikey-" + providerId;
+
+    /// <summary>Le secret d'un compte (jetons ChatGPT en JSON, ou clé d'API) : voir <see cref="AiAccount"/>. Les deux noms ci-dessus sont ceux d'AVANT les comptes multiples.</summary>
+    public static string AccountSecret(string accountId) => "account-" + accountId;
 }

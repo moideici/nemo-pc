@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using NemoPc.Core.Ai;
 using NemoPc.Core.Api;
 using NemoPc.Core.Assistants;
 
@@ -19,13 +20,14 @@ internal sealed class HomeState
 }
 
 internal sealed record HomeActions(
-    Action<int, string?, string?> StartSession, Action ReviewToday, Action DeepDive, Action OpenAssistant, Action LastExercise, Action<string> OpenSite);
+    Action<int, string?, string?> StartSession, Action ReviewToday, Action DeepDive, Action OpenAssistant, Action LastExercise, Action<string> OpenSite,
+    Action OpenPhiby, Action<string> OpenSettings);
 
 /// <summary>
-/// L'accueil « Mon espace » de l'app PC : la session de l'assistant en grand, les chiffres de la semaine, l'activité sur 14 jours, une carte par
-/// matière (Réviser prépare la session sur elle) et, sur le côté, aujourd'hui (prochaine séance avec compte à rebours, prochain contrôle,
-/// notions à revoir). Mêmes chiffres que le site et le téléphone (GET /api/me/overview). Sans chiffres (serveur ancien ou injoignable), la
-/// session de l'assistant reste là : rien d'autre n'est bloqué. Construit sans fenêtre : <see cref="UiPreview"/> peut le montrer seul.
+/// L'accueil « Mon espace » : un bandeau de bienvenue (avec l'état de l'IA et le raccourci de Phiby), la session en grand, les chiffres de la semaine en une
+/// bande, l'activité sur 14 jours, une carte par matière et, sur le côté, aujourd'hui (prochaine séance, contrôle, notions à revoir, Phiby). Mêmes chiffres que
+/// le site et le téléphone (GET /api/me/overview). Sans chiffres (serveur ancien ou injoignable), la session reste là : rien d'autre n'est bloqué. Construit
+/// sans fenêtre : <see cref="UiPreview"/> peut le montrer seul. Les blocs apparaissent en cascade.
 /// </summary>
 internal sealed class HomeDashboard
 {
@@ -40,13 +42,13 @@ internal sealed class HomeDashboard
     private readonly HomeState _state;
     private readonly Func<string> _nextSessionText;
     private readonly Func<bool> _isLocked;
+    private readonly Func<string> _phibyHotkey;
     private readonly List<Button> _launch = [];
-    private readonly List<(Border Chip, TextBlock Label, int Minutes)> _chips = [];
     private readonly TextBox _subject = new();
     private readonly Button _start;
     private TextBlock? _countdown;
 
-    public HomeDashboard(Overview? data, HomeActions actions, HomeState state, Func<string> nextSessionText, Func<bool> isLocked, IReadOnlyList<TaughtItem>? taught = null)
+    public HomeDashboard(Overview? data, HomeActions actions, HomeState state, Func<string> nextSessionText, Func<bool> isLocked, IReadOnlyList<TaughtItem>? taught = null, Func<string>? phibyHotkey = null)
     {
         _data = data;
         _taught = taught ?? [];
@@ -54,6 +56,7 @@ internal sealed class HomeDashboard
         _state = state;
         _nextSessionText = nextSessionText;
         _isLocked = isLocked;
+        _phibyHotkey = phibyHotkey ?? (() => "");
         _start = Charte.MakeButton("", ButtonKind.Primary);
     }
 
@@ -63,39 +66,44 @@ internal sealed class HomeDashboard
     public UIElement Build()
     {
         var main = new StackPanel();
-        main.Children.Add(Header());
-        main.Children.Add(Hero());
+        var blocks = new List<UIElement> { Header(), Hero() };
         if (_data is not null)
         {
-            main.Children.Add(Kpis(_data));
-            main.Children.Add(Activity(_data));
-            if (_data.Subjects.Count > 0) main.Children.Add(Subjects(_data));
+            blocks.Add(Kpis(_data));
+            blocks.Add(Activity(_data));
+            if (_data.Subjects.Count > 0) blocks.Add(Subjects(_data));
         }
-        else main.Children.Add(Card("Chiffres indisponibles", "Le serveur ne répond pas (ou n'a pas encore la dernière version). Ta session reste disponible ci-dessus ; les chiffres reviendront tout seuls.", Charte.Ciel));
+        else blocks.Add(Note("Chiffres indisponibles", "Le serveur ne répond pas (ou n'a pas encore la dernière version). Ta session reste disponible ci-dessus ; les chiffres reviendront tout seuls.", Charte.Ciel));
+        foreach (var block in blocks) main.Children.Add(block);
 
         var side = new StackPanel();
-        foreach (var card in Today()) side.Children.Add(card);
+        var sideBlocks = Today().ToList();
+        foreach (var card in sideBlocks) side.Children.Add(card);
 
         var root = new Grid();
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 340 });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(316) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        main.Margin = new Thickness(0, 0, 18, 0);
+        main.Margin = new Thickness(0, 0, 22, 0);
         Grid.SetColumn(side, 1);
         root.Children.Add(main);
         root.Children.Add(side);
         // Fenêtre étroite : la colonne « aujourd'hui » passe sous la colonne principale.
         root.SizeChanged += (_, e) =>
         {
-            var narrow = e.NewSize.Width < 760;
-            root.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(300);
+            var narrow = e.NewSize.Width < 780;
+            root.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(316);
             Grid.SetRow(side, narrow ? 1 : 0);
             Grid.SetColumn(side, narrow ? 0 : 1);
             Grid.SetColumnSpan(main, narrow ? 2 : 1);
             Grid.SetColumnSpan(side, narrow ? 2 : 1);
-            main.Margin = narrow ? new Thickness(0) : new Thickness(0, 0, 18, 0);
+            main.Margin = narrow ? new Thickness(0) : new Thickness(0, 0, 22, 0);
         };
+        // Les blocs montent l'un après l'autre : la colonne principale d'abord, puis le côté (un décalage léger les distingue).
+        Motion.Cascade(blocks, 70);
+        Motion.Cascade(sideBlocks, 70, 160);
+        Motion.Breathe(_start, 0.018, 2600);
         Tick();
         return root;
     }
@@ -121,50 +129,69 @@ internal sealed class HomeDashboard
             { Week.Exercises: > 0 } d => $"{d.Week.Exercises} exercice{(d.Week.Exercises > 1 ? "s" : "")} cette semaine.",
             _ => "Une petite session suffit pour démarrer."
         };
-        var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
+        var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
         panel.Children.Add(Charte.Caption(DateTime.Now.ToString("dddd d MMMM", Fr)));
-        var hello = Charte.Title(Overview.Greeting(DateTime.Now.Hour) + name, 32);
+        var hello = Charte.Title(Overview.Greeting(DateTime.Now.Hour) + name, 36);
         hello.Margin = new Thickness(0, 2, 0, 0);
         panel.Children.Add(hello);
-        panel.Children.Add(Charte.Body14(line, muted: true));
+        var sub = Charte.Body14(line, muted: true);
+        sub.FontSize = 16;
+        sub.Margin = new Thickness(0, 2, 0, 12);
+        panel.Children.Add(sub);
+
+        // Deux pastilles cliquables : qui construit mes sessions, et le raccourci de Phiby.
+        var chips = new WrapPanel();
+        var provider = AiRuntime.SessionProviderIfNative();
+        chips.Children.Add(Chip(provider is null ? $"Sessions : site {AssistantSite.Current.Label}" : $"Sessions : {provider.Label.Split(' ')[0]}", provider is null ? Charte.Ciel : Charte.Vert, () => _actions.OpenSettings("ia")));
+        var hotkey = _phibyHotkey();
+        chips.Children.Add(Chip(hotkey.Length > 0 ? $"Phiby · {hotkey}" : "Phiby", Charte.Rose, _actions.OpenPhiby));
+        panel.Children.Add(chips);
         return panel;
+    }
+
+    private static Border Chip(string text, Color fill, Action onClick)
+    {
+        var chip = Ui.Tag(text, fill, 13);
+        chip.Padding = new Thickness(12, 3, 12, 4);
+        chip.Margin = new Thickness(0, 0, 8, 6);
+        chip.Cursor = Cursors.Hand;
+        Motion.HoverLift(chip, 2);
+        chip.MouseLeftButtonUp += (_, _) => onClick();
+        return chip;
     }
 
     // ---- la session de l'assistant ------------------------------------------------------------------------------------
 
     private UIElement Hero()
     {
-        var box = new StackPanel();
-        box.Children.Add(Ink(Charte.Title("Ma session", 26)));
-        var by = Ink(Charte.Body14($"Faite par {AssistantSite.Current.Label} : tes devoirs, tes erreurs passées, ton plan de révision."));
-        by.Margin = new Thickness(0, 6, 0, 12);
-        box.Children.Add(by);
+        var by = AiRuntime.SessionProviderIfNative()?.Label.Split(' ')[0] ?? AssistantSite.Current.Label;
 
-        var chips = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        foreach (var minutes in new[] { 15, 25, 40, 60, 90 })
+        // Bandeau jaune : le titre et ce qui va la construire.
+        var band = new StackPanel { Margin = new Thickness(0) };
+        band.Children.Add(Ink(Charte.Title("Ma session", 28)));
+        var line = Ink(Charte.Body14($"Faite par {by} : tes devoirs, tes erreurs passées, ton plan de révision."));
+        line.Margin = new Thickness(0, 4, 0, 0);
+        band.Children.Add(line);
+        var top = new Border
         {
-            var label = new TextBlock { Text = $"{minutes} min", FontFamily = Charte.Body, FontSize = 14, FontWeight = FontWeights.Bold, Foreground = Charte.FixedInkBrush, VerticalAlignment = VerticalAlignment.Center };
-            var chip = new Border
-            {
-                Child = label, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(Charte.Stroke), CornerRadius = new CornerRadius(999),
-                Padding = new Thickness(14, 5, 14, 6), Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand
-            };
-            var m = minutes;
-            chip.MouseLeftButtonUp += (_, _) => { _state.Minutes = m; RefreshHero(); };
-            _chips.Add((chip, label, minutes));
-            chips.Children.Add(chip);
-        }
-        box.Children.Add(chips);
+            Background = Charte.B(Charte.Jaune), Padding = new Thickness(22, 18, 22, 16), Child = band,
+            CornerRadius = new CornerRadius(Charte.Radius - 2, Charte.Radius - 2, 0, 0), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(0, 0, 0, Charte.Stroke)
+        };
+
+        var body = new StackPanel { Margin = new Thickness(22, 16, 22, 18) };
+        body.Children.Add(Charte.Caption("Durée"));
+        var durations = new[] { 15, 25, 40, 60, 90 };
+        var segmented = Ui.Segmented(durations.Select(m => $"{m} min").ToList(), Math.Max(0, Array.IndexOf(durations, _state.Minutes)), i => { _state.Minutes = durations[i]; RefreshStart(); }, Charte.Ciel);
+        ((FrameworkElement)segmented).Margin = new Thickness(0, 6, 0, 14);
+        body.Children.Add(segmented);
 
         Charte.StyleField(_subject);
         _subject.Text = _state.Subject;
         _subject.MaxLength = 80;
         _subject.TextChanged += (_, _) => _state.Subject = _subject.Text;
-        var subjectRow = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
-        subjectRow.Children.Add(Ink(Charte.Caption("Matière ou thème (facultatif)")));
-        _subject.Margin = new Thickness(0, 4, 0, 0);
-        subjectRow.Children.Add(_subject);
-        box.Children.Add(subjectRow);
+        body.Children.Add(Charte.Caption("Matière ou thème (facultatif)"));
+        _subject.Margin = new Thickness(0, 4, 0, 12);
+        body.Children.Add(_subject);
 
         // « Ce qu'on a vu aujourd'hui » : pré-rempli avec le cahier de texte de tes profs (GET /api/me/taught), corrigeable ; l'assistant en tire les bons passages du cours.
         Charte.StyleField(_seen);
@@ -172,30 +199,34 @@ internal sealed class HomeDashboard
         if (string.IsNullOrEmpty(_state.Seen) && !_state.SeenEdited && _taught.Count > 0) _state.Seen = TaughtItem.Prefill(_taught);
         _seen.Text = _state.Seen;
         _seen.TextChanged += (_, _) => { _state.Seen = _seen.Text; if (_seen.IsKeyboardFocusWithin) _state.SeenEdited = true; };
-        var seenRow = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
-        seenRow.Children.Add(Ink(Charte.Caption("Ce qu'on a vu aujourd'hui (facultatif)")));
+        body.Children.Add(Charte.Caption("Ce qu'on a vu aujourd'hui (facultatif)"));
         _seen.Margin = new Thickness(0, 4, 0, 0);
-        seenRow.Children.Add(_seen);
-        var seenHint = Ink(Charte.Body14(_taught.Count > 0 && !_state.SeenEdited ? "Pré-rempli avec le cahier de texte de tes profs : corrige si besoin. L'assistant en tire les bons passages de ton cours, pas le début d'année." : "Ex. « Maths : le discriminant ; SVT : les enzymes ». L'assistant en tire les bons passages de ton cours, pas le début d'année."));
-        seenHint.FontSize = 12;
-        seenHint.Margin = new Thickness(0, 4, 0, 0);
-        seenRow.Children.Add(seenHint);
-        box.Children.Add(seenRow);
+        body.Children.Add(_seen);
+        body.Children.Add(Ui.Hint(_taught.Count > 0 && !_state.SeenEdited
+            ? "Pré-rempli avec le cahier de texte de tes profs : corrige si besoin. Il en tire les bons passages de ton cours, pas le début d'année."
+            : "Ex. « Maths : le discriminant ; SVT : les enzymes ». Il en tire les bons passages de ton cours, pas le début d'année.", 5));
+        ((TextBlock)body.Children[^1]).FontSize = 12;
 
+        _start.FontSize = 17;
+        _start.Padding = new Thickness(26, 10, 26, 11);
         _start.Click += (_, _) => { if (!_isLocked()) _actions.StartSession(_state.Minutes, string.IsNullOrWhiteSpace(_subject.Text) ? null : _subject.Text.Trim(), string.IsNullOrWhiteSpace(_seen.Text) ? null : _seen.Text.Trim()); };
         _launch.Add(_start);
-        var row = new WrapPanel();
-        _start.Margin = new Thickness(0, 0, 10, 8);
+        var row = new WrapPanel { Margin = new Thickness(0, 18, 0, 0) };
+        _start.Margin = new Thickness(0, 0, 12, 8);
         row.Children.Add(_start);
         var due = _data?.Due ?? 0;
         row.Children.Add(Secondary(due > 0 ? $"Revoir aujourd'hui ({due})" : "Revoir aujourd'hui", _actions.ReviewToday));
         row.Children.Add(Secondary("Approfondir", _actions.DeepDive));
         row.Children.Add(Secondary("Mon assistant, en libre", _actions.OpenAssistant));
-        box.Children.Add(row);
-        RefreshHero();
-        var card = Charte.Card3(box, padding: 22, fill: Charte.Jaune);
-        card.Margin = new Thickness(0, 0, 0, 18);
-        return card;
+        body.Children.Add(row);
+        RefreshStart();
+
+        var card = new StackPanel();
+        card.Children.Add(top);
+        card.Children.Add(body);
+        var wrapper = Charte.Card3(card, padding: 0);
+        wrapper.Margin = new Thickness(0, 0, 0, 20);
+        return wrapper;
     }
 
     private Button Secondary(string text, Action onClick)
@@ -207,16 +238,7 @@ internal sealed class HomeDashboard
         return button;
     }
 
-    private void RefreshHero()
-    {
-        _start.Content = $"Lancer ma session · {_state.Minutes} min";
-        foreach (var (chip, label, minutes) in _chips)
-        {
-            var on = minutes == _state.Minutes;
-            chip.Background = on ? Charte.B(Charte.Ciel) : Charte.B(Color.FromArgb(180, 255, 255, 255));
-            label.FontWeight = on ? FontWeights.ExtraBold : FontWeights.Bold;
-        }
-    }
+    private void RefreshStart() => _start.Content = $"Lancer ma session · {_state.Minutes} min";
 
     // ---- chiffres de la semaine ------------------------------------------------------------------------------------
 
@@ -232,41 +254,58 @@ internal sealed class HomeDashboard
         foreach (var day in o.Activity.TakeLast(7))
             dots.Children.Add(new System.Windows.Shapes.Ellipse
             {
-                Width = 12, Height = 12, Margin = new Thickness(0, 0, 5, 0), Stroke = Charte.FixedInkBrush, StrokeThickness = 2,
-                Fill = day.Count > 0 ? Charte.FixedInkBrush : Brushes.Transparent
+                Width = 11, Height = 11, Margin = new Thickness(0, 0, 5, 0), Stroke = Charte.InkBrush, StrokeThickness = 2,
+                Fill = day.Count > 0 ? Charte.B(Charte.Corail) : Brushes.Transparent
             });
 
-        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 6) };
-        grid.Children.Add(Tile(Charte.Ciel, new RingMark(has ? w.Rate : null, 64, 8, has ? grade : "–", onFluo: true), "Note de la semaine", has ? $"≈ {grade} / 20" : "Pas encore de note", deltaText, () => _actions.OpenSite("bilan")));
-        grid.Children.Add(Tile(Charte.Corail, Big(o.StreakDays), "Série", o.StreakDays == 1 ? "1 jour" : $"{o.StreakDays} jours", null, null, dots));
-        grid.Children.Add(Tile(Charte.Vert, Big(w.Exercises), "Exercices", "cette semaine", $"{w.ActiveDays} jour{(w.ActiveDays > 1 ? "s" : "")} actif{(w.ActiveDays > 1 ? "s" : "")} sur 7"));
-        grid.Children.Add(Tile(Charte.Jaune, Big(w.Answered), "Questions", "répondues", has && w.Rate is { } rate ? $"{Math.Round(rate * 100)} % de réussite" : "—"));
-        return grid;
+        // Un seul bloc : quatre repères en 2 x 2 séparés par un trait fin, une pastille de couleur chacun (au lieu de quatre gros blocs saturés).
+        var strip = new Grid();
+        strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        strip.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        strip.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        UIElement Stat(int column, Color color, string caption, UIElement value, string main, string? small, UIElement? extra = null, Action? onClick = null)
+        {
+            var box = new StackPanel { Margin = new Thickness(column % 2 == 0 ? 0 : 18, column < 2 ? 0 : 14, 8, column < 2 ? 14 : 0) };
+            var head = new StackPanel { Orientation = Orientation.Horizontal };
+            head.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Charte.B(color), Stroke = Charte.InkBrush, StrokeThickness = 2, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
+            head.Children.Add(Charte.Caption(caption));
+            box.Children.Add(head);
+            // Une grille (valeur | texte) : le texte passe à la ligne dans la place qui reste au lieu d'être rogné.
+            var line = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.Children.Add(value);
+            var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            Grid.SetColumn(texts, 1);
+            texts.Children.Add(new TextBlock { Text = main, FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, Foreground = Charte.InkBrush, TextWrapping = TextWrapping.Wrap });
+            if (small is not null) texts.Children.Add(Ui.Hint(small, 0));
+            line.Children.Add(texts);
+            ((TextBlock)texts.Children[0]).FontSize = 16;
+            box.Children.Add(line);
+            if (extra is not null) box.Children.Add(extra);
+            if (onClick is not null) { box.Cursor = Cursors.Hand; box.MouseLeftButtonUp += (_, _) => onClick(); }
+            Grid.SetColumn(box, column % 2);
+            Grid.SetRow(box, column / 2);
+            if (column % 2 == 1) strip.Children.Add(new Border { Width = 1, Background = new SolidColorBrush(Color.FromArgb(70, 128, 128, 128)), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 4) }.WithCell(column % 2, column / 2));
+            if (column == 2) strip.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(70, 128, 128, 128)), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 0, 0) }.WithCell(0, 1, 2));
+            return box;
+        }
+
+        strip.Children.Add(Stat(0, Charte.Ciel, "Note", new RingMark(has ? w.Rate : null, 58, 8, has ? grade : "–"), has ? $"≈ {grade} / 20" : "Pas encore de note", deltaText, onClick: () => _actions.OpenSite("bilan")));
+        strip.Children.Add(Stat(1, Charte.Corail, "Série", Big(o.StreakDays), o.StreakDays == 1 ? "1 jour" : $"{o.StreakDays} jours", null, dots));
+        strip.Children.Add(Stat(2, Charte.Vert, "Exercices", Big(w.Exercises), "cette semaine", $"{w.ActiveDays} jour{(w.ActiveDays > 1 ? "s" : "")} sur 7"));
+        strip.Children.Add(Stat(3, Charte.Jaune, "Questions", Big(w.Answered), "répondues", has && w.Rate is { } rate ? $"{Math.Round(rate * 100)} % de réussite" : "—"));
+        var card = Charte.Card3(strip, padding: 18);
+        card.Margin = new Thickness(0, 0, 0, 20);
+        return card;
     }
 
     private static TextBlock Big(int value) => new()
     {
-        Text = value.ToString(CultureInfo.InvariantCulture), FontFamily = Charte.Display, FontSize = 40, Foreground = Charte.FixedInkBrush,
-        VerticalAlignment = VerticalAlignment.Center, MinWidth = 52, TextAlignment = TextAlignment.Center
+        Text = value.ToString(CultureInfo.InvariantCulture), FontFamily = Charte.Display, FontSize = 42, Foreground = Charte.InkBrush,
+        VerticalAlignment = VerticalAlignment.Center, MinWidth = 44, TextAlignment = TextAlignment.Center
     };
-
-    private UIElement Tile(Color fill, UIElement visual, string title, string main, string? small, Action? onClick = null, UIElement? extra = null)
-    {
-        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-        var caption = Charte.Caption(title);
-        caption.Foreground = Charte.FixedInkBrush;
-        text.Children.Add(caption);
-        text.Children.Add(Ink(new TextBlock { Text = main, FontFamily = Charte.Body, FontSize = 18, FontWeight = FontWeights.ExtraBold, TextWrapping = TextWrapping.Wrap }));
-        if (small is not null) text.Children.Add(Ink(Charte.Body14(small)));
-        if (extra is not null) text.Children.Add(extra);
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(visual);
-        row.Children.Add(text);
-        var card = Charte.Card3(row, padding: 14, fill: fill);
-        card.Margin = new Thickness(0, 0, 8, 10);
-        if (onClick is not null) Clickable(card, onClick);
-        return card;
-    }
 
     // ---- activité des 14 derniers jours -----------------------------------------------------------------------------
 
@@ -288,13 +327,21 @@ internal sealed class HomeDashboard
             {
                 Height = height, MaxWidth = 30, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(3, 0, 3, 0), Background = normal,
                 BorderBrush = on ? Charte.InkBrush : Brushes.Transparent, BorderThickness = new Thickness(on ? 2 : 0), CornerRadius = new CornerRadius(7, 7, 2, 2),
-                ToolTip = $"{parsed.ToString("d MMMM", Fr)} : {day.Count} exercice{(day.Count > 1 ? "s" : "")}", Cursor = on ? Cursors.Hand : Cursors.Arrow
+                ToolTip = $"{parsed.ToString("d MMMM", Fr)} : {day.Count} exercice{(day.Count > 1 ? "s" : "")}", Cursor = on ? Cursors.Hand : Cursors.Arrow,
+                RenderTransformOrigin = new Point(0.5, 1)
             };
             if (on)
             {
                 bar.MouseEnter += (_, _) => bar.Background = Charte.B(Charte.Rose);
                 bar.MouseLeave += (_, _) => bar.Background = normal;
                 bar.MouseLeftButtonUp += (_, _) => _actions.OpenSite("");
+                // Les barres poussent depuis le bas, l'une après l'autre.
+                if (Motion.Enabled)
+                {
+                    var grow = new ScaleTransform(1, 0);
+                    bar.RenderTransform = grow;
+                    grow.BeginAnimation(ScaleTransform.ScaleYProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(520)) { BeginTime = TimeSpan.FromMilliseconds(420 + i * 35), EasingFunction = Motion.SpringEase });
+                }
             }
             var stack = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
             stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -318,8 +365,8 @@ internal sealed class HomeDashboard
         head.Children.Add(Charte.Title("Activité", 20));
         box.Children.Add(head);
         box.Children.Add(bars);
-        var card = Charte.Card3(box, padding: 16);
-        card.Margin = new Thickness(0, 0, 8, 18);
+        var card = Charte.Card3(box, padding: 18);
+        card.Margin = new Thickness(0, 0, 0, 20);
         return card;
     }
 
@@ -377,16 +424,13 @@ internal sealed class HomeDashboard
         go.Foreground = Charte.FixedInkBrush;
         go.Margin = new Thickness(0, 10, 0, 0);
         go.HorizontalAlignment = HorizontalAlignment.Left;
-        go.Click += (_, _) => { _subject.Text = s.Subject; _state.Subject = s.Subject; _subject.Focus(); _subject.CaretIndex = _subject.Text.Length; BringHeroIntoView(); };
+        go.Click += (_, _) => { _subject.Text = s.Subject; _state.Subject = s.Subject; _subject.Focus(); _subject.CaretIndex = _subject.Text.Length; _start.BringIntoView(); };
         box.Children.Add(go);
         var card = Charte.Card3(box, padding: 14);
-        card.Margin = new Thickness(0, 0, 8, 10);
-        card.MouseEnter += (_, _) => card.RenderTransform = new TranslateTransform(-1.5, -1.5);
-        card.MouseLeave += (_, _) => card.RenderTransform = Transform.Identity;
+        card.Margin = new Thickness(0, 0, 10, 12);
+        Motion.HoverLift(card, 2);
         return card;
     }
-
-    private void BringHeroIntoView() => _start.BringIntoView();
 
     // ---- aujourd'hui (colonne de droite) ---------------------------------------------------------------------------------
 
@@ -394,11 +438,11 @@ internal sealed class HomeDashboard
     {
         var cards = new List<UIElement>();
         if (UpdateState.Status == UpdateStatus.Update)
-            cards.Add(Card("Nouvelle version disponible", "Une version plus récente de Nemo PC existe. Lance scripts\\install.ps1 : tes réglages restent.", Charte.Jaune));
+            cards.Add(Note("Nouvelle version disponible", "Une version plus récente de Nemo PC existe. Lance scripts\\install.ps1 : tes réglages restent.", Charte.Jaune));
         else if (UpdateState.Status == UpdateStatus.Required)
-            cards.Add(Card("Mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Lance scripts\\install.ps1.", Charte.Rose));
+            cards.Add(Note("Mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Lance scripts\\install.ps1.", Charte.Rose));
 
-        // Prochaine séance + compte à rebours
+        // Prochaine séance + compte à rebours : le point focal du côté.
         var session = new StackPanel();
         var head = new DockPanel();
         _countdown = new TextBlock { FontFamily = Charte.Body, FontSize = 12, FontWeight = FontWeights.Bold, Foreground = Charte.FixedInkBrush, HorizontalAlignment = HorizontalAlignment.Right };
@@ -411,96 +455,108 @@ internal sealed class HomeDashboard
         if (_data?.NextSession is { } next)
         {
             var when = next.InProgress ? "En cours" : next.StartsAt.ToLocalTime().ToString("dddd d MMM", Fr);
-            session.Children.Add(Ink(new TextBlock { Text = $"{when} · {next.Start} – {next.End}", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) }));
+            session.Children.Add(Ink(new TextBlock { Text = $"{when} · {next.Start} – {next.End}", FontFamily = Charte.Body, FontSize = 18, FontWeight = FontWeights.ExtraBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) }));
             session.Children.Add(Ink(Charte.Body14($"{next.Label} · {next.Minutes} min")));
         }
         else
         {
-            session.Children.Add(Ink(new TextBlock { Text = _data is null ? _nextSessionText() : "Aucune session prévue", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) }));
+            session.Children.Add(Ink(new TextBlock { Text = _data is null ? _nextSessionText() : "Aucune session prévue", FontFamily = Charte.Body, FontSize = 18, FontWeight = FontWeights.ExtraBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) }));
             if (_data is not null) session.Children.Add(Ink(Charte.Body14("Rien dans les prochains jours.")));
         }
-        cards.Add(Side(Charte.Ciel, session, () => _actions.OpenSite("planning")));
+        cards.Add(Side(session, Charte.Ciel, () => _actions.OpenSite("planning")));
 
         // Prochain contrôle
         var exam = new StackPanel();
-        var examCap = Charte.Caption("Prochain contrôle");
-        examCap.Foreground = Charte.FixedInkBrush;
-        exam.Children.Add(examCap);
+        exam.Children.Add(SideCaption("Prochain contrôle", Charte.Jaune));
         if (_data?.NextExam is { } e)
         {
-            exam.Children.Add(Ink(new TextBlock { Text = $"{e.Subject} — {e.Label}", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) }));
-            exam.Children.Add(Ink(Charte.Body14(e.TodaySession ? "Une séance du plan t'attend aujourd'hui." : "Ton plan est prêt.")));
+            exam.Children.Add(new TextBlock { Text = $"{e.Subject} — {e.Label}", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, Foreground = Charte.InkBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+            exam.Children.Add(Charte.Body14(e.TodaySession ? "Une séance du plan t'attend aujourd'hui." : "Ton plan est prêt.", muted: true));
             var progress = Math.Clamp(1 - e.DaysLeft / 14.0, 0.06, 1);
-            var fill = new Border { Background = Charte.FixedInkBrush, CornerRadius = new CornerRadius(5) };
-            var frame = new Border { BorderBrush = Charte.FixedInkBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(5), Child = new Grid { Children = { fill } } };
-            // la barre pleine est le cadre ; le remplissage va jusqu'à `progress`
+            var fill = new Border { Background = Charte.B(Charte.Jaune), CornerRadius = new CornerRadius(5) };
+            var frame = new Border { BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(5), Child = new Grid { Children = { fill } } };
             fill.HorizontalAlignment = HorizontalAlignment.Left;
             frame.SizeChanged += (_, args) => fill.Width = Math.Max(0, (args.NewSize.Width - 4) * progress);
             exam.Children.Add(new Border { Margin = new Thickness(0, 8, 0, 0), Height = 10, Child = frame });
         }
         else
         {
-            exam.Children.Add(Ink(new TextBlock { Text = "Déclarer un contrôle", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, Margin = new Thickness(0, 4, 0, 0) }));
-            exam.Children.Add(Ink(Charte.Body14("On te prépare un petit plan.")));
+            exam.Children.Add(new TextBlock { Text = "Déclarer un contrôle", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, Foreground = Charte.InkBrush, Margin = new Thickness(0, 4, 0, 0) });
+            exam.Children.Add(Charte.Body14("On te prépare un petit plan.", muted: true));
         }
-        cards.Add(Side(Charte.Jaune, exam, () => _actions.OpenSite("controles")));
+        cards.Add(Side(exam, null, () => _actions.OpenSite("controles")));
 
-        // Bilan de la semaine
         if (_data is { } d)
         {
+            // Bilan de la semaine
             var bilan = new StackPanel();
-            var bilanCap = Charte.Caption("Ma semaine");
-            bilanCap.Foreground = Charte.FixedInkBrush;
-            bilan.Children.Add(bilanCap);
+            bilan.Children.Add(SideCaption("Ma semaine", Charte.Corail));
             var headline = d.Week.Fragile is { } frag ? $"À consolider : {frag}" : d.Week.Best is { } best ? $"Point fort : {best}" : "Voir mon bilan";
-            bilan.Children.Add(Ink(new TextBlock { Text = headline, FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) }));
-            bilan.Children.Add(Ink(Charte.Body14(d.Week.Exercises > 0 ? $"{d.Week.Exercises} exercice{(d.Week.Exercises > 1 ? "s" : "")} · {d.Week.ActiveDays} jour{(d.Week.ActiveDays > 1 ? "s" : "")} actif{(d.Week.ActiveDays > 1 ? "s" : "")}" : "Ce qui a avancé, ce qu'il reste à consolider.")));
-            cards.Add(Side(Charte.Rose, bilan, () => _actions.OpenSite("bilan")));
+            bilan.Children.Add(new TextBlock { Text = headline, FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, Foreground = Charte.InkBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+            bilan.Children.Add(Charte.Body14(d.Week.Exercises > 0 ? $"{d.Week.Exercises} exercice{(d.Week.Exercises > 1 ? "s" : "")} · {d.Week.ActiveDays} jour{(d.Week.ActiveDays > 1 ? "s" : "")} actif{(d.Week.ActiveDays > 1 ? "s" : "")}" : "Ce qui a avancé, ce qu'il reste à consolider.", muted: true));
+            cards.Add(Side(bilan, null, () => _actions.OpenSite("bilan")));
 
             if (d.Due > 0)
             {
                 var due = new StackPanel();
-                var dueCap = Charte.Caption("Notions à revoir");
-                dueCap.Foreground = Charte.FixedInkBrush;
-                due.Children.Add(dueCap);
-                due.Children.Add(Ink(new TextBlock { Text = d.Due == 1 ? "1 notion aujourd'hui" : $"{d.Due} notions aujourd'hui", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, Margin = new Thickness(0, 4, 0, 0) }));
+                due.Children.Add(SideCaption("Notions à revoir", Charte.Vert));
+                due.Children.Add(new TextBlock { Text = d.Due == 1 ? "1 notion aujourd'hui" : $"{d.Due} notions aujourd'hui", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, Foreground = Charte.InkBrush, Margin = new Thickness(0, 4, 0, 0) });
                 var review = Charte.MakeButton("Revoir maintenant");
                 review.Margin = new Thickness(0, 10, 0, 0);
                 review.HorizontalAlignment = HorizontalAlignment.Left;
                 review.Click += (_, _) => { if (!_isLocked()) _actions.ReviewToday(); };
                 _launch.Add(review);
                 due.Children.Add(review);
-                cards.Add(Side(Charte.Vert, due, null));
+                cards.Add(Side(due, null, null));
             }
         }
 
-        // Raccourcis
+        // Phiby : une carte rose, le raccourci en grand.
+        var phiby = new StackPanel();
+        var phibyCaption = Charte.Caption("Phiby, ton compagnon");
+        phibyCaption.Foreground = Charte.FixedInkBrush;
+        phiby.Children.Add(phibyCaption);
+        var hotkey = _phibyHotkey();
+        phiby.Children.Add(Ink(new TextBlock { Text = hotkey.Length > 0 ? hotkey : "Ouvrir Phiby", FontFamily = Charte.Mono, FontSize = 20, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 4, 0, 0) }));
+        phiby.Children.Add(Ink(Charte.Body14("Une question en travaillant ? Phiby regarde ce que tu autorises et t'aide étape par étape.")));
+        cards.Add(Side(phiby, Charte.Rose, _actions.OpenPhiby));
+
+        // Raccourcis : une liste sobre, pas quatre gros boutons.
         var shortcuts = new StackPanel();
         shortcuts.Children.Add(Charte.Title("Raccourcis", 18));
-        var last = Charte.MakeButton("Reprendre le dernier exercice");
-        last.Margin = new Thickness(0, 10, 0, 0);
-        last.HorizontalAlignment = HorizontalAlignment.Stretch;
-        last.HorizontalContentAlignment = HorizontalAlignment.Left;
-        last.Click += (_, _) => { if (!_isLocked()) _actions.LastExercise(); };
-        _launch.Add(last);
-        shortcuts.Children.Add(last);
-        foreach (var (label, route) in new[] { ("Mes contrôles", "controles"), ("Mon bilan", "bilan"), ("Mes exercices (site)", "") })
+        void Link(string label, Action onClick, bool launch = false)
         {
-            var button = Charte.MakeButton(label);
-            button.Margin = new Thickness(0, 8, 0, 0);
-            button.HorizontalAlignment = HorizontalAlignment.Stretch;
-            button.HorizontalContentAlignment = HorizontalAlignment.Left;
-            var r = route;
-            button.Click += (_, _) => _actions.OpenSite(r);
-            shortcuts.Children.Add(button);
+            var row = new Border { Padding = new Thickness(2, 7, 2, 7), Cursor = Cursors.Hand, Background = Brushes.Transparent, BorderBrush = new SolidColorBrush(Color.FromArgb(50, 128, 128, 128)), BorderThickness = new Thickness(0, 0, 0, 1) };
+            var line = new DockPanel();
+            var arrow = new TextBlock { Text = "→", FontFamily = Charte.Body, FontSize = 15, FontWeight = FontWeights.Bold, Foreground = Charte.ActionBrush };
+            DockPanel.SetDock(arrow, Dock.Right);
+            line.Children.Add(arrow);
+            line.Children.Add(new TextBlock { Text = label, FontFamily = Charte.Body, FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = Charte.InkBrush });
+            row.Child = line;
+            row.MouseEnter += (_, _) => row.Background = new SolidColorBrush(Color.FromArgb(34, 128, 128, 128));
+            row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+            row.MouseLeftButtonUp += (_, _) => { if (!launch || !_isLocked()) onClick(); };
+            shortcuts.Children.Add(row);
         }
+        Link("Reprendre le dernier exercice", _actions.LastExercise, launch: true);
+        Link("Mes contrôles", () => _actions.OpenSite("controles"));
+        Link("Mon bilan", () => _actions.OpenSite("bilan"));
+        Link("Mes exercices (site)", () => _actions.OpenSite(""));
         var shortcutCard = Charte.Card3(shortcuts, padding: 16);
         shortcutCard.Margin = new Thickness(0, 0, 8, 18);
         cards.Add(shortcutCard);
         return cards;
     }
 
-    private UIElement Side(Color fill, UIElement content, Action? onClick)
+    private static UIElement SideCaption(string text, Color dot)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Charte.B(dot), Stroke = Charte.InkBrush, StrokeThickness = 2, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(Charte.Caption(text));
+        return row;
+    }
+
+    private UIElement Side(UIElement content, Color? fill, Action? onClick)
     {
         var card = Charte.Card3(content, padding: 16, fill: fill);
         card.Margin = new Thickness(0, 0, 8, 14);
@@ -510,7 +566,7 @@ internal sealed class HomeDashboard
 
     // ---- petits outils ---------------------------------------------------------------------------------------------
 
-    private UIElement Card(string title, string description, Color fill)
+    private UIElement Note(string title, string description, Color fill)
     {
         var box = new StackPanel();
         box.Children.Add(Ink(Charte.Title(title, 18)));
@@ -531,8 +587,26 @@ internal sealed class HomeDashboard
     private static void Clickable(FrameworkElement element, Action onClick)
     {
         element.Cursor = Cursors.Hand;
-        element.MouseEnter += (_, _) => element.RenderTransform = new TranslateTransform(-1.5, -1.5);
-        element.MouseLeave += (_, _) => element.RenderTransform = Transform.Identity;
+        Motion.HoverLift(element, 2);
         element.MouseLeftButtonUp += (_, _) => onClick();
+    }
+}
+
+internal static class UiExtensions
+{
+    /// <summary>Pose l'élément dans une colonne de grille (pour écrire une ligne de séparateurs sans variable intermédiaire).</summary>
+    public static T WithColumn<T>(this T element, int column) where T : UIElement
+    {
+        Grid.SetColumn(element, column);
+        return element;
+    }
+
+    /// <summary>Pose l'élément dans une cellule de grille (colonne, ligne, étendue en colonnes).</summary>
+    public static T WithCell<T>(this T element, int column, int row, int columnSpan = 1) where T : UIElement
+    {
+        Grid.SetColumn(element, column);
+        Grid.SetRow(element, row);
+        Grid.SetColumnSpan(element, columnSpan);
+        return element;
     }
 }

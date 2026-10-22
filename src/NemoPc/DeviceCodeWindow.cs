@@ -18,10 +18,19 @@ internal sealed class DeviceCodeWindow : Window
     private readonly Button _copy = Charte.MakeButton("Copier le code");
     private readonly Button _cancel = Charte.MakeButton("Annuler");
     private readonly CancellationTokenSource _cts = new();
+    private readonly string? _accountId;
+    private readonly string _label;
     private string _url = "";
 
-    public DeviceCodeWindow()
+    /// <summary>Le compte connecté (nouveau, ou celui qu'on vient de reconnecter) ; null tant que la connexion n'a pas abouti.</summary>
+    public AiAccount? Account { get; private set; }
+
+    /// <param name="accountId">Reconnecter CE compte (jetons expirés) ; null = ajouter un nouveau compte.</param>
+    /// <param name="label">Le nom du nouveau compte (« Perso », « Famille »…).</param>
+    public DeviceCodeWindow(string? accountId = null, string label = "Compte ChatGPT")
     {
+        _accountId = accountId;
+        _label = label;
         Title = "Nemo — connecter ChatGPT";
         Width = 520;
         SizeToContent = SizeToContent.Height;
@@ -33,7 +42,7 @@ internal sealed class DeviceCodeWindow : Window
 
         var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(Charte.Title("Connecter ton compte ChatGPT", 22));
-        var how = Charte.Body14("Nemo utilisera ton abonnement ChatGPT. Tu te connectes sur le site d'OpenAI avec un code : ton mot de passe ne passe jamais par Nemo.", muted: true);
+        var how = Charte.Body14("Nemo utilisera ton abonnement ChatGPT. Tu te connectes sur le site d'OpenAI avec un code : ton mot de passe ne passe jamais par Nemo. Pour un AUTRE compte que celui déjà ouvert dans ton navigateur, déconnecte-toi d'abord de ChatGPT (ou ouvre la page dans une fenêtre privée).", muted: true);
         how.Margin = new Thickness(0, 10, 0, 16);
         panel.Children.Add(how);
 
@@ -82,9 +91,12 @@ internal sealed class DeviceCodeWindow : Window
             OpenPage();
 
             var tokens = await auth.WaitForTokensAsync(code, () => DateTimeOffset.Now, ct: _cts.Token);
-            AiRuntime.Vault.Set(SecretVault.OpenAiTokens, tokens.Serialize());
-            Log.Info("OpenAI : compte ChatGPT connecté.");
-            AiRuntime.Update(p => p); // prévient les écrans ouverts
+            var account = _accountId is not null && AiRuntime.Prefs.Accounts.FirstOrDefault(a => a.Id == _accountId) is { } existing ? existing : AiAccount.New(AiProviders.OpenAi, _label);
+            AiRuntime.Vault.Set(account.SecretName, tokens.Serialize());
+            AiRuntime.Cooldowns.Clear(account.Id);
+            Account = account;
+            Log.Info($"OpenAI : compte « {account.Label} » connecté.");
+            AiRuntime.Update(p => p.WithAccount(account)); // prévient les écrans ouverts
             DialogResult = true;
         }
         catch (OperationCanceledException)

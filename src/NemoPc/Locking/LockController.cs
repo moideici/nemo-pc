@@ -524,6 +524,9 @@ internal sealed class LockController
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         main.Activate();
         NativeMethods.ForceForeground(main.Handle);
+        // Le départ de la session : une courte animation par-dessus le verrou (jamais de focus volé, un clic la ferme).
+        SessionIntroWindow.Play(locked: true, "C'est parti !",
+            string.IsNullOrWhiteSpace(subject) ? $"{Math.Max(1, (int)Math.Round((session.EndsAt - DateTimeOffset.Now).TotalMinutes))} min de révision" : $"{subject.Trim()} · {Math.Max(1, (int)Math.Round((session.EndsAt - DateTimeOffset.Now).TotalMinutes))} min");
 
         try
         {

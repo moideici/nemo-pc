@@ -1,0 +1,8 @@
+Bibliothèques tierces embarquées pour le rendu des réponses de Phiby (hors ligne) :
+
+- markdown-it 15.0.2 — licence MIT — Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin
+  https://github.com/markdown-it/markdown-it
+- KaTeX 0.18.7 (script et polices) — licence MIT — Copyright (c) 2013-2020 Khan Academy and other contributors
+  https://github.com/KaTeX/KaTeX
+
+Le fichier markdown-katex.js est un assemblage (esbuild) de ces deux bibliothèques, sans modification de leur code.

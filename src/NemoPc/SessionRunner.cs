@@ -1463,6 +1463,9 @@ internal sealed class SessionRunner
                 NativeMethods.ForceForeground(window.Handle);
             }
             await window.InitializeAsync(resumeUrl is not null ? new Uri(resumeUrl).Host : assistant.Host);
+            // Une vraie session qui démarre (pas une simple conversation ouverte, pas une reprise) : petit signe de départ.
+            if (!openAssistantOnly && resumeUrl is null)
+                SessionIntroWindow.Play(locked: false, "C'est parti !", string.IsNullOrWhiteSpace(subject) ? $"{minutes} min de révision" : $"{subject.Trim()} · {minutes} min");
             onShown?.Invoke();
             if (resumeUrl is not null)
             {

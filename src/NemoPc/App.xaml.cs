@@ -151,6 +151,12 @@ public partial class App : System.Windows.Application
                 _home.OpenSection(section);
             }));
         _tray.OnOpenPhiby = _phiby.Open;
+        _tray.OnOpenSection = section => Dispatcher.BeginInvoke(() =>
+        {
+            _home ??= new HomeWindow(_tray, _runner);
+            _home.OpenSection(section);
+        });
+        _tray.AiStatus = () => AiRuntime.SessionProviderIfNative() is { } provider ? provider.Label.Split(' ')[0] : "site " + AssistantSite.Current.Label;
         _tray.PhibyHotkeyText = () => _phiby.HotkeyText;
         _activation = new EventWaitHandle(false, EventResetMode.AutoReset, _activationName);
         _activationWait = ThreadPool.RegisterWaitForSingleObject(_activation,
@@ -204,7 +210,18 @@ public partial class App : System.Windows.Application
         _focus.Start();
         _phiby.Start();
         _ = CheckForUpdateAsync(config);
-        if (!options.Tray) _tray.OnOpenHome();
+        // Lancement normal : l'animation de démarrage, et l'accueil s'ouvre pendant qu'elle s'efface. Au démarrage de Windows (--tray) : rien, Nemo reste discret.
+        if (Environment.GetEnvironmentVariable("NEMO_SHOT_HOME") is { Length: > 0 } shotPath)
+        {
+            // Aperçu de développement : la VRAIE fenêtre principale (barre latérale comprise), sans animation de démarrage, écrite en PNG puis fermeture.
+            _ = Dispatcher.BeginInvoke(async () =>
+            {
+                _home ??= new HomeWindow(_tray, _runner);
+                await _home.ShotAsync(shotPath, Environment.GetEnvironmentVariable("NEMO_SHOT_SECTION") ?? "Accueil", int.TryParse(Environment.GetEnvironmentVariable("NEMO_SHOT_DELAY"), out var d) ? d : 2500);
+                Shutdown();
+            });
+        }
+        else if (!options.Tray) SplashWindow.Run(() => _tray.OnOpenHome?.Invoke());
         // Démarrage avec Windows : si ce n'est pas (ou plus) en place et que l'élève ne l'a pas refusé, on réessaie à CHAQUE
         // lancement — un premier essai raté (droits) ne doit pas laisser le PC non surveillé après chaque redémarrage.
         if (!firstRun && !options.Dev && !_runner.AutostartOptOut)

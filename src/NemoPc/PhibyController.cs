@@ -7,11 +7,13 @@ namespace NemoPc;
 
 /// <summary>
 /// Phiby, le compagnon de révision : le raccourci global ouvre (ou cache) le panneau, et chaque question lance l'agent (<see cref="PhibyChat"/>) avec le
-/// fournisseur, le modèle, l'effort et les autorisations choisis dans le panneau (valeurs par défaut = réglages). Phiby ne fait RIEN pendant un
+/// fournisseur, le compte, le modèle, l'effort et les autorisations choisis dans le panneau (valeurs par défaut = réglages). Phiby ne fait RIEN pendant un
 /// verrou de révision : l'élève est censé réviser, pas demander à un assistant.
 /// </summary>
 internal sealed class PhibyController : IDisposable
 {
+    private const string ForcePrompt = "Je force : donne-moi directement la réponse à ma dernière question, complète, puis la méthode en deux lignes.";
+
     private readonly TrayController _tray;
     private readonly Func<bool> _isLocked;
     private readonly Func<Task<string?>> _studentName;
@@ -23,6 +25,7 @@ internal sealed class PhibyController : IDisposable
     private GatedToolSource? _courses;
     private PhibyChat _chat;
     private PhibyWindow? _window;
+    private Task? _windowReady;
     private CancellationTokenSource? _running;
     private string? _name;
     private bool _registered;
@@ -39,16 +42,31 @@ internal sealed class PhibyController : IDisposable
         _chat = NewChat();
         _hotkey.Pressed += () => Application.Current.Dispatcher.BeginInvoke(Toggle);
         AiRuntime.Changed += OnPrefsChanged;
+        AiRuntime.AccountSwitched += OnAccountSwitched;
     }
 
-    /// <summary>Le raccourci en clair pour le menu (« Ctrl+Alt+Space »), avec la mention s'il n'a pas pu être pris.</summary>
+    /// <summary>Le raccourci en clair pour le menu (« Ctrl+Alt+P »).</summary>
     public string HotkeyText => Hotkey.TryParse(AiRuntime.Prefs.Phiby.Shortcut, out var hotkey) ? hotkey.Display() : AiRuntime.Prefs.Phiby.Shortcut;
 
     public bool HotkeyActive => _registered;
 
-    public void Start() => ApplyHotkey(notify: true);
+    public void Start()
+    {
+        ApplyHotkey(notify: true);
+        // Préchauffage : la page se charge hors de l'écran pendant que Nemo démarre, pour que le raccourci ouvre le panneau instantanément.
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        timer.Tick += (_, _) => { timer.Stop(); if (AiRuntime.Prefs.Phiby.Enabled) _ = EnsureWindowAsync(); };
+        timer.Start();
+    }
 
-    private void OnPrefsChanged() => Application.Current.Dispatcher.BeginInvoke(() => ApplyHotkey(notify: false));
+    private void OnPrefsChanged() => Application.Current.Dispatcher.BeginInvoke(() =>
+    {
+        ApplyHotkey(notify: false);
+        _window?.PushProviders(); // une connexion ou un compte ajouté dans les réglages se voit tout de suite dans le panneau
+    });
+
+    private void OnAccountSwitched(AiAccount account, string why) => Application.Current.Dispatcher.BeginInvoke(() =>
+        _window?.ShowNotice($"Le compte « {account.Label} » a atteint sa limite : Phiby continue avec ton autre compte.", error: false));
 
     /// <summary>(Re)branche le raccourci selon les réglages. Pris par une autre application : on le dit une fois, avec le moyen d'en changer.</summary>
     private void ApplyHotkey(bool notify)
@@ -67,11 +85,9 @@ internal sealed class PhibyController : IDisposable
         }
     }
 
-    private PhibyChat NewChat()
-    {
+    private PhibyChat NewChat() =>
         // Le MCP est créé à la demande (il faut le jeton) ; GatedToolSource le coupe à chaud quand « Cours Nemo » est décoché.
-        return new PhibyChat([_tools, new LateToolSource(() => _courses)]);
-    }
+        new([_tools, new LateToolSource(() => _courses)]);
 
     /// <summary>Raccourci pressé : cache le panneau s'il est devant, sinon l'ouvre sur l'écran de la fenêtre active.</summary>
     public void Toggle()
@@ -80,7 +96,48 @@ internal sealed class PhibyController : IDisposable
         Open();
     }
 
-    public void Open()
+    /// <summary>Crée la fenêtre et charge la page (une seule fois) : appelée par le préchauffage comme par la première ouverture.</summary>
+    private Task EnsureWindowAsync()
+    {
+        if (_windowReady is not null) return _windowReady;
+        var window = new PhibyWindow();
+        _window = window;
+        window.SendRequested += (text, choice) => _ = AskAsync(text, choice);
+        window.ForceRequested += choice => _ = AskAsync(ForcePrompt, choice);
+        window.StopRequested += () => _running?.Cancel();
+        window.NewConversationRequested += NewConversation;
+        window.ChoiceChanged += choice => _permissions = choice.Permissions;
+        window.ActionRequested += id => _openSection(id == "settings" ? "Réglages:ia" : "Phiby");
+        _windowReady = InitializeWindowAsync(window);
+        return _windowReady;
+    }
+
+    private async Task InitializeWindowAsync(PhibyWindow window)
+    {
+        try
+        {
+            window.PlaceOffscreen();
+            window.Show();            // WebView2 ne démarre pas dans une fenêtre jamais affichée
+            await window.InitializeAsync();
+            await window.Ready;
+            window.PushInit(AiRuntime.Prefs.Phiby, HotkeyText);
+            _permissions = AiRuntime.Prefs.Phiby.Permissions;
+            window.Hide();
+            Log.Info("Phiby : panneau prêt.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Phiby : panneau impossible à préparer", ex);
+            _windowReady = null;
+            _window = null;
+            try { window.AllowClose = true; window.Close(); } catch (InvalidOperationException) { }
+            throw;
+        }
+    }
+
+    public void Open() => _ = OpenAsync();
+
+    private async Task OpenAsync()
     {
         if (_isLocked())
         {
@@ -94,36 +151,24 @@ internal sealed class PhibyController : IDisposable
         var own = _window is null ? IntPtr.Zero : new System.Windows.Interop.WindowInteropHelper(_window).Handle;
         if (foreground != own) _env.Target = foreground;
 
-        if (_window is null)
+        try
         {
-            _window = new PhibyWindow();
-            _window.SendRequested += text => _ = AskAsync(text);
-            _window.ForceRequested += () => _ = AskAsync("Je force : donne-moi directement la réponse à ma dernière question, complète, puis la méthode en deux lignes.");
-            _window.StopRequested += () => _running?.Cancel();
-            _window.NewConversationRequested += NewConversation;
-            _window.ChoiceChanged += () => _permissions = _window.Choice.Permissions;
-            _window.Load(AiRuntime.Prefs.Phiby);
-            _permissions = _window.Choice.Permissions;
+            await EnsureWindowAsync();
         }
-        else
+        catch (Exception ex)
         {
-            RefreshProviderLabels();
+            _tray.Notify("Phiby", "Impossible d'ouvrir le panneau : " + ex.Message);
+            return;
         }
-
+        var window = _window!;
         var screen = _env.Target != IntPtr.Zero ? Forms.Screen.FromHandle(_env.Target) : Forms.Screen.FromPoint(Forms.Cursor.Position);
-        _window.Show();
-        _window.PlaceOn(screen);
-        _window.Activate();
-        NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(_window).Handle);
-        _window.FocusInput();
+        window.PushProviders();
+        window.PlaceOn(screen);
+        window.Show();
+        window.Activate();
+        NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(window).Handle);
+        window.FocusInput();
         _ = WarmUpAsync();
-    }
-
-    private void RefreshProviderLabels()
-    {
-        if (_window is null) return;
-        var choice = _window.Choice;
-        _window.Load(AiRuntime.Prefs.Phiby with { Provider = choice.Provider, Model = choice.Model, Effort = choice.Effort, Permissions = choice.Permissions });
     }
 
     private void NewConversation()
@@ -167,27 +212,27 @@ internal sealed class PhibyController : IDisposable
         }
     }
 
-    private async Task AskAsync(string text)
+    private async Task AskAsync(string text, PhibyChoice choice)
     {
         if (_window is null || _running is not null) return;
-        _window.HideNotice();
-        var choice = _window.Choice;
+        var window = _window;
+        window.HideNotice();
         var info = AiProviders.Find(choice.Provider);
         if (info is null || AiRuntime.NotReadyReason(choice.Provider) is { } reason)
         {
-            _window.ShowNotice($"{info?.Label ?? "Ce fournisseur"} : {AiRuntime.NotReadyReason(choice.Provider) ?? "indisponible"}. Connecte-le dans les réglages.", error: true, "Ouvrir les réglages", () => _openSection("Réglages"));
+            window.ShowNotice($"{info?.Label ?? "Ce fournisseur"} : {AiRuntime.NotReadyReason(choice.Provider) ?? "indisponible"}. Connecte-le dans les réglages.", error: true, "Ouvrir les réglages", "settings");
+            window.SetBusy(false);
             return;
         }
-        var client = AiRuntime.CreateClient(choice.Provider)!;
+        var client = AiRuntime.CreateClient(choice.Provider, choice.AccountId)!;
         var prefs = AiRuntime.Prefs.Phiby;
         var effort = info.HasEffort(choice.Effort) ? choice.Effort : info.DefaultEffort;
         var model = string.IsNullOrWhiteSpace(choice.Model) ? info.DefaultModel : choice.Model;
 
         _permissions = choice.Permissions;
-        _window.AddUser(text);
-        _window.SetBusy(true);
-        _window.SetActivity("Phiby réfléchit…");
-        _window.BeginAssistant();
+        window.SetBusy(true);
+        window.SetActivity("Phiby réfléchit…");
+        window.BeginAssistant();
         using var cts = new CancellationTokenSource();
         _running = cts;
         try
@@ -198,24 +243,23 @@ internal sealed class PhibyController : IDisposable
         }
         catch (OperationCanceledException)
         {
-            _window.SetActivity("Arrêté.");
+            window.SetActivity("Arrêté.");
         }
         catch (LlmException ex)
         {
             Log.Warn("Phiby : " + ex.Message);
-            _window.ShowNotice(ex.Message, error: true, ex.AuthProblem ? "Ouvrir les réglages" : null, ex.AuthProblem ? () => _openSection("Réglages") : null);
+            window.ShowNotice(ex.Message, error: true, ex.AuthProblem ? "Ouvrir les réglages" : null, ex.AuthProblem ? "settings" : null);
         }
         catch (Exception ex)
         {
             Log.Error("Phiby : échec", ex);
-            _window.ShowNotice("Phiby a rencontré un problème : " + ex.Message, error: true);
+            window.ShowNotice("Phiby a rencontré un problème : " + ex.Message, error: true);
         }
         finally
         {
             _running = null;
-            _window.EndAssistant();
-            _window.SetBusy(false);
-            if (_window.IsVisible) _window.SetActivity("");
+            window.EndAssistant();
+            window.SetBusy(false);
         }
     }
 
@@ -252,6 +296,7 @@ internal sealed class PhibyController : IDisposable
     public void Dispose()
     {
         AiRuntime.Changed -= OnPrefsChanged;
+        AiRuntime.AccountSwitched -= OnAccountSwitched;
         _running?.Cancel();
         _hotkey.Dispose();
         if (_window is not null)

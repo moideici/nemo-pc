@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phiby</title>
+  <link rel="stylesheet" href="vendor/katex.min.css">
+  <link rel="stylesheet" href="phiby.css">
+</head>
+<body>
+  <div id="app">
+    <header class="hdr">
+      <div class="mascot" id="mascot" aria-hidden="true"><i></i></div>
+      <div class="hdr-text">
+        <h1>Phiby</h1>
+        <p id="subtitle">Ton compagnon de révision</p>
+      </div>
+      <button class="icon-btn" id="btn-new" title="Nouvelle conversation" aria-label="Nouvelle conversation">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-hide" title="Cacher Phiby (Échap)" aria-label="Cacher Phiby">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+
+    <section class="pickers" id="pickers">
+      <button class="summary" id="summary" aria-expanded="false" title="Modifier le fournisseur, le modèle, l'effort et ce que Phiby peut voir"></button>
+      <div class="panel" id="panel">
+      <div class="row">
+        <label>Fournisseur</label>
+        <div class="pills" id="providers"></div>
+      </div>
+      <div class="row" id="row-accounts" hidden>
+        <label>Compte</label>
+        <div class="pills small" id="accounts"></div>
+      </div>
+      <div class="row two">
+        <div class="col">
+          <label>Modèle</label>
+          <button class="menu-btn" id="model-btn" aria-haspopup="listbox"><span id="model-label">—</span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+        </div>
+        <div class="col">
+          <label>Prof</label>
+          <button class="menu-btn" id="subject-btn" aria-haspopup="listbox"><span id="subject-label">Auto</span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+        </div>
+      </div>
+      <div class="row">
+        <label>Effort</label>
+        <div class="effort" id="effort" role="radiogroup" aria-label="Effort"></div>
+      </div>
+      <div class="row">
+        <label>Phiby peut voir</label>
+        <div class="perms" id="perms"></div>
+      </div>
+      <button class="fold" id="fold" type="button">Réduire ▲</button>
+      </div>
+    </section>
+
+    <main class="chat" id="chat" aria-live="polite">
+      <div class="empty" id="empty">
+        <div class="empty-mascot"><i></i></div>
+        <h2>Une question ?</h2>
+        <p>Pose-la comme tu veux. Si tu m'y autorises, je regarde ton écran, ton cours ou ce que tu as copié.</p>
+        <div class="suggestions" id="suggestions"></div>
+      </div>
+    </main>
+
+    <div class="notice" id="notice" hidden></div>
+    <div class="activity" id="activity" hidden><span class="dots"><i></i><i></i><i></i></span><span id="activity-text"></span></div>
+
+    <footer class="composer">
+      <div class="box">
+        <textarea id="input" rows="1" placeholder="Écris ta question…" spellcheck="true" autofocus></textarea>
+        <button class="send" id="btn-send" title="Envoyer (Entrée)" aria-label="Envoyer"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        <button class="stop" id="btn-stop" title="Arrêter" aria-label="Arrêter" hidden><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
+      </div>
+      <div class="actions">
+        <button class="ghost" id="btn-force" title="Je force : donne-moi directement la réponse">Donne la réponse</button>
+        <span class="hint" id="hint">Entrée : envoyer · Maj+Entrée : ligne</span>
+      </div>
+    </footer>
+  </div>
+
+  <div class="popover" id="popover" hidden></div>
+
+  <script src="vendor/markdown-katex.js"></script>
+  <script src="phiby.js"></script>
+</body>
+</html>

@@ -21,7 +21,18 @@ internal static class AiRuntime
 
     public static event Action? Changed;
 
-    public static void Load(AiPrefs prefs) => Prefs = prefs.Normalized();
+    public static void Load(AiPrefs prefs)
+    {
+        Prefs = prefs.Normalized();
+        // Les anciens secrets uniques (un compte ChatGPT, une clé par fournisseur) deviennent « Compte principal » : rien à refaire par l'élève.
+        var migrated = Prefs.MigrateLegacySecrets(Vault);
+        if (migrated.Accounts.Count != Prefs.Accounts.Count)
+        {
+            Prefs = migrated;
+            Persist?.Invoke(Prefs);
+            Log.Info("IA : anciens comptes repris comme « Compte principal ».");
+        }
+    }
 
     public static void Update(Func<AiPrefs, AiPrefs> change)
     {
@@ -38,26 +49,53 @@ internal static class AiRuntime
 
     public static OpenAiDeviceAuth NewDeviceAuth() => new(Http);
 
-    /// <summary>Le client de modèle d'un fournisseur NATIF, ou null pour un fournisseur « site ».</summary>
-    public static ILlmClient? CreateClient(string providerId) => providerId switch
+    /// <summary>Les comptes en pause (quota atteint) : partagés par tout ce qui appelle un modèle, pour ne pas réessayer un compte épuisé à chaque question.</summary>
+    public static CooldownBook Cooldowns { get; } = new(() => DateTimeOffset.Now);
+
+    /// <summary>Un compte vient de refuser (quota…) et un autre prend le relais : (compte épuisé, raison). L'interface peut le dire à l'élève.</summary>
+    public static event Action<AiAccount, string>? AccountSwitched;
+
+    private static ILlmClient CreateAccountClient(AiAccount account) => account.Provider switch
     {
-        AiProviders.OpenAi => new OpenAiCodexClient(Http, NewDeviceAuth(), Vault),
-        AiProviders.Gemini => new GeminiClient(Http, () => Vault.Get(SecretVault.ApiKey(AiProviders.Gemini))),
-        AiProviders.ClaudeApi => new AnthropicClient(Http, () => Vault.Get(SecretVault.ApiKey(AiProviders.ClaudeApi))),
-        _ => null
+        AiProviders.OpenAi => new OpenAiCodexClient(Http, NewDeviceAuth(), Vault, secretName: account.SecretName),
+        AiProviders.Gemini => new GeminiClient(Http, () => Vault.Get(account.SecretName)),
+        _ => new AnthropicClient(Http, () => Vault.Get(account.SecretName))
     };
 
-    /// <summary>Pourquoi ce fournisseur ne peut pas servir maintenant (pas connecté, pas de clé…), ou null s'il est prêt.</summary>
+    /// <summary>Un compte est utilisable quand son secret (jetons ou clé) est dans le coffre.</summary>
+    public static bool AccountReady(AiAccount account) => Vault.Has(account.SecretName);
+
+    /// <summary>
+    /// Le client de modèle d'un fournisseur NATIF (ou null pour un fournisseur « site ») : tous ses comptes prêts derrière un seul client qui passe au
+    /// suivant quand un compte est épuisé. <paramref name="preferredAccountId"/> : ce compte répond en premier (choix fait dans le panneau de Phiby).
+    /// </summary>
+    public static ILlmClient? CreateClient(string providerId, string? preferredAccountId = null)
+    {
+        if (AiProviders.Find(providerId) is not { IsNative: true }) return null;
+        var accounts = Prefs.Ordered(providerId).Where(AccountReady).ToList();
+        if (preferredAccountId is not null && accounts.FindIndex(a => a.Id == preferredAccountId) is var i and > 0)
+        {
+            var chosen = accounts[i];
+            accounts.RemoveAt(i);
+            accounts.Insert(0, chosen);
+        }
+        return new FailoverClient(accounts.Select(a => (a, CreateAccountClient(a))).ToList(), Cooldowns, (account, why) =>
+        {
+            Log.Warn($"IA : compte « {account.Label} » ({account.Provider}) indisponible ({why}) — relais sur le suivant.");
+            AccountSwitched?.Invoke(account, why);
+        });
+    }
+
+    /// <summary>Un client pour UN compte précis (le test d'un compte, la migration) : pas de relais sur un autre.</summary>
+    public static ILlmClient CreateSingleClient(AiAccount account) => CreateAccountClient(account);
+
+    /// <summary>Pourquoi ce fournisseur ne peut pas servir maintenant (aucun compte connecté…), ou null si au moins un compte est prêt.</summary>
     public static string? NotReadyReason(string providerId)
     {
         var info = AiProviders.Find(providerId);
         if (info is null || !info.IsNative) return "ce fournisseur passe par le site de l'assistant";
-        return info.Auth switch
-        {
-            AuthKind.DeviceCode => OpenAiTokens.Parse(Vault.Get(SecretVault.OpenAiTokens)) is null ? "compte ChatGPT pas connecté" : null,
-            AuthKind.ApiKey => Vault.Has(SecretVault.ApiKey(providerId)) ? null : "clé d'API pas enregistrée",
-            _ => null
-        };
+        if (Prefs.Ordered(providerId).Any(AccountReady)) return null;
+        return info.Auth == AuthKind.DeviceCode ? "compte ChatGPT pas connecté" : "clé d'API pas enregistrée";
     }
 
     public static bool IsReady(string providerId) => NotReadyReason(providerId) is null;
