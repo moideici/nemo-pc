@@ -552,6 +552,62 @@
     card.querySelector(".ap-no").focus();
   }
 
+  // ------------------------------------------------------------------ l'historique d'actions (comme « Lit le fichier… », « Édite… » d'un agent de code)
+
+  const STEP_ICONS = {
+    read: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
+    control: '<path d="M5 3l5 15 2-6 6-2zM13 13l5 5"/>',
+    screen: '<path d="M3 5h18v11H3zM8 20h8M12 16v4"/>',
+    think: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>'
+  };
+
+  /** Une action qui commence : la réponse en cours est coupée pour que l'ordre reste lisible (texte, actions, texte…), et la ligne s'ajoute au groupe d'actions. */
+  function addStep(m) {
+    hideEmpty();
+    clearQuick();
+    if (state.live) {
+      if (!state.live.text.trim()) { state.live.root.remove(); }
+      else { if (state.live.raf) cancelAnimationFrame(state.live.raf); paintLive(false); state.live.bubble.classList.remove("live"); }
+      state.live = null;
+    }
+    let group = chat.lastElementChild;
+    if (!group || !group.classList.contains("steps")) {
+      group = document.createElement("div");
+      group.className = "steps";
+      group.innerHTML = '<div class="steps-h">Ce que fait Phiby</div>';
+      chat.appendChild(group);
+    }
+    const row = document.createElement("div");
+    row.className = "step run " + (m.kind || "read");
+    row.id = "st-" + m.id;
+    row.innerHTML = '<svg viewBox="0 0 24 24" class="st-ic">' + (STEP_ICONS[m.kind] || STEP_ICONS.read) + '</svg><b>' + esc(m.label || "") + '</b><code>' + esc(m.detail || "") + '</code><span class="st-s" aria-hidden="true"></span>';
+    group.appendChild(row);
+    if (nearBottom()) toBottom();
+  }
+  function stepDetail(m) { const row = document.getElementById("st-" + m.id); if (row) row.querySelector("code").textContent = m.detail || ""; }
+  function stepDone(m) {
+    const row = document.getElementById("st-" + m.id);
+    if (!row) return;
+    row.classList.remove("run");
+    row.classList.add(m.ok ? "ok" : "ko");
+    row.querySelector(".st-s").textContent = m.ok ? "✓" : "✗";
+    if (!m.ok && m.note) { const code = row.querySelector("code"); code.textContent = m.note; }
+  }
+  /** La bulle travaille : un anneau tourne autour d'elle pendant une modification de fichier ou un contrôle du PC. */
+  function setWorking(kind) {
+    const el = $("mascot");
+    el.classList.remove("work", "w-edit", "w-control", "w-think");
+    if (kind) el.classList.add("work", "w-" + kind);
+  }
+  /** Le panneau glisse du bord droit : la page garde sa largeur finale pendant que la fenêtre grandit. */
+  function slideStart(width) {
+    const root = document.documentElement;
+    root.style.setProperty("--panel-w", width + "px");
+    root.classList.add("slide");
+  }
+  function slideEnd() { document.documentElement.classList.remove("slide"); }
+
   function setBusy(busy) {
     state.busy = busy;
     $("btn-send").hidden = busy;
@@ -966,6 +1022,12 @@
           else { input.value = m.text || ""; grow(); input.focus(); }
           break;
         }
+        case "step": addStep(m); break;
+        case "stepDetail": stepDetail(m); break;
+        case "stepDone": stepDone(m); break;
+        case "working": setWorking(m.kind); break;
+        case "slide": slideStart(m.width); break;
+        case "slideDone": slideEnd(); break;
         case "approve": showApproval(m); break;
         case "approveDone": { const card = document.getElementById("ap-" + m.id); if (card) card.remove(); break; }
         case "extraFolder": state.extraFolder = m.name || null; renderCtx(); break;

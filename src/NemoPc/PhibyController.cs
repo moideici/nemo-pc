@@ -36,6 +36,11 @@ internal sealed class PhibyController : IDisposable
     private IReadOnlyList<TestQuestion> _testQuestions = [];
     private CancellationTokenSource? _testRun;
     private int _testFocus = -1;
+    private readonly WindowsInputControl _hands = new();
+    private ControlOverlay? _overlay;
+    private int _stepSeq, _controlStep;
+    private readonly Dictionary<string, Queue<int>> _openSteps = new();
+    private bool _actedThisTurn;
 
     public PhibyController(TrayController tray, Func<bool> isLocked, Func<Task<string?>> studentName, Action<string> openSection)
     {
@@ -44,9 +49,11 @@ internal sealed class PhibyController : IDisposable
         _studentName = studentName;
         _openSection = openSection;
         _tools = new PhibyTools(() => _permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env, extraFolder: () => _extraFolder,
-            control: new WindowsInputControl(), isOwnWindow: (x, y) => Application.Current.Dispatcher.Invoke(() => _window?.Contains(x, y) ?? false),
+            control: _hands, isOwnWindow: (x, y) => Application.Current.Dispatcher.Invoke(() => _window?.Contains(x, y) ?? false),
             approver: new ChatApprover(() => _window), backupFolder: () => AppPaths.PhibyBackups);
         _chat = NewChat();
+        _hands.ActionStarting += (action, index, total) => Application.Current.Dispatcher.BeginInvoke(() => OnHands(action, index, total));
+        _hands.Finished += () => Application.Current.Dispatcher.BeginInvoke(() => { _overlay?.Done(); _overlay = null; });
         _hotkey.Pressed += () => Application.Current.Dispatcher.BeginInvoke(Toggle);
         AiRuntime.Changed += OnPrefsChanged;
         AiRuntime.AccountSwitched += OnAccountSwitched;
@@ -185,8 +192,10 @@ internal sealed class PhibyController : IDisposable
         AiRuntime.RefreshStaleModelsInBackground(); // la liste des modèles peut avoir changé depuis hier : relue pendant que l'élève tape
         window.PushProviders();
         window.PushOpenDocument(_env.OpenDocument()); // le fichier ouvert dans la fenêtre d'avant : proposé dans le menu « + »
+        var wasVisible = window.IsVisible;
         window.Show();
-        await window.PlaceOnAsync(screen);
+        if (wasVisible) await window.PlaceOnAsync(screen);
+        else await window.SlideInAsync(screen);          // il glisse depuis le bord droit
         window.Activate();
         NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(window).Handle);
         window.FocusInput();
@@ -276,6 +285,7 @@ internal sealed class PhibyController : IDisposable
         var model = string.IsNullOrWhiteSpace(choice.Model) ? info.DefaultModel : choice.Model;
 
         _permissions = choice.Permissions;
+        _actedThisTurn = false;
         window.SetBusy(true);
         window.SetActivity("Phiby réfléchit…");
         window.BeginAssistant();
@@ -305,8 +315,31 @@ internal sealed class PhibyController : IDisposable
         {
             _running = null;
             window.EndAssistant();
+            window.SetWorking(null);
             window.SetBusy(false);
+            // Après une modification de fichier ou un contrôle du PC, le focus revient au champ de saisie du panneau (Phiby a pu laisser une autre fenêtre devant).
+            if (_actedThisTurn)
+            {
+                _actedThisTurn = false;
+                window.Activate();
+                NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(window).Handle);
+                window.FocusInput();
+            }
         }
+    }
+
+    /// <summary>L'action en cours de Phiby sur le PC : la bande en direct (touches, texte, clic) et la ligne de l'historique.</summary>
+    private void OnHands(ControlAction action, int index, int total)
+    {
+        if (_overlay is null || !_overlay.IsLoaded)
+        {
+            if (_env.LastCapture is not { } geometry) return;
+            _overlay = new ControlOverlay(geometry);
+            _overlay.Open();
+        }
+        _overlay.Show(action, index, total);
+        var what = action.Type switch { "key" => ToolStepDescriber.KeyLabel(action.Keys ?? ""), "type" => "texte", "wait" => "pause", var other => other.Replace('_', ' ') };
+        if (_controlStep != 0) _window?.PushStepDetail(_controlStep, $"{index}/{total} · {what}");
     }
 
     // ------------------------------------------------------------------ « /teste-moi » : un test dans le panneau
@@ -455,8 +488,32 @@ internal sealed class PhibyController : IDisposable
             switch (evt)
             {
                 case AgentText text: _window.AppendAssistant(text.Text); _window.SetActivity(""); break;
-                case AgentToolStarted started: _window.SetActivity(Describe(started.Name)); break;
-                case AgentToolFinished { Ok: false } failed: _window.SetActivity("Refusé : " + failed.Summary); break;
+                case AgentToolStarted started:
+                {
+                    // L'historique d'actions : une ligne par outil, « en cours » puis « fait » — et la bulle travaille.
+                    var step = ToolStepDescriber.Describe(started.Name, started.ArgumentsJson);
+                    var id = ++_stepSeq;
+                    if (!_openSteps.TryGetValue(started.Name, out var queue)) _openSteps[started.Name] = queue = new Queue<int>();
+                    queue.Enqueue(id);
+                    if (started.Name == "controle_pc") _controlStep = id;
+                    if (step.Kind is "edit" or "control") _actedThisTurn = true;
+                    _window.PushStep(id, step.Label, step.Detail, step.Kind);
+                    _window.SetWorking(step.Kind is "edit" or "control" ? step.Kind : "think");
+                    _window.SetActivity(Describe(started.Name));
+                    break;
+                }
+                case AgentToolFinished finished:
+                {
+                    if (_openSteps.TryGetValue(finished.Name, out var open) && open.Count > 0)
+                    {
+                        var id = open.Dequeue();
+                        _window.PushStepDone(id, finished.Ok, finished.Ok ? "" : finished.Summary);
+                        if (id == _controlStep) _controlStep = 0;
+                    }
+                    _window.SetWorking(null);
+                    if (!finished.Ok) _window.SetActivity("Refusé : " + finished.Summary);
+                    break;
+                }
                 case AgentFinished { StepLimit: true }: _window.ShowNotice("Phiby s'est arrêté après trop d'étapes. Reformule ou précise ta question.", error: false); break;
                 case AgentFinished { Truncated: true }: _window.ShowNotice("La réponse a été coupée (trop longue). Demande-lui de continuer.", error: false); break;
             }
