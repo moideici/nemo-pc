@@ -171,8 +171,11 @@ internal sealed class MigrationWindow : Window
             }
             Paint(_steps[0], StepState.Done, $"« {account.Label} » est connecté.");
 
-            // 2. Le vrai test : une question au modèle, puis la liste des outils du serveur Nemo.
-            var choice = ChatGptMigration.MapModel(ModelSettings.Current.ChatGptModel);
+            // 2. La liste des modèles que CET abonnement propose maintenant, puis le vrai test : une question au modèle et les outils du serveur Nemo.
+            Paint(_steps[1], StepState.Running, "Je lis les modèles proposés par ton abonnement…");
+            await AiRuntime.RefreshModelsAsync(AiProviders.OpenAi, ct);
+            var catalog = AiRuntime.Catalog.Get(AiProviders.OpenAi);
+            var choice = ChatGptMigration.MapModel(ModelSettings.Current.ChatGptModel, catalog);
             Paint(_steps[1], StepState.Running, $"Question de test à {choice.Model}…");
             Paint(_steps[2], StepState.Waiting, "");
             var mcp = AiRuntime.CreateNemoMcp();
@@ -200,7 +203,7 @@ internal sealed class MigrationWindow : Window
             Paint(_steps[3], StepState.Running, "J'applique les réglages…");
             _before = AiRuntime.Prefs;
             var chatGptModel = ModelSettings.Current.ChatGptModel;
-            AiRuntime.Update(p => ChatGptMigration.Apply(p, chatGptModel, account));
+            AiRuntime.Update(p => ChatGptMigration.Apply(p, chatGptModel, account, catalog));
             Migrated = true;
             Log.Info($"Migration vers OpenAI natif : terminée (compte « {account.Label} », modèle {choice.Model}, effort {choice.Effort}).");
             Paint(_steps[3], StepState.Done, $"Sessions et Phiby passent par OpenAI ({choice.Model}, effort {choice.Effort}).");

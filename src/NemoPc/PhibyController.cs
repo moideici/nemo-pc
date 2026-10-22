@@ -43,7 +43,10 @@ internal sealed class PhibyController : IDisposable
         _hotkey.Pressed += () => Application.Current.Dispatcher.BeginInvoke(Toggle);
         AiRuntime.Changed += OnPrefsChanged;
         AiRuntime.AccountSwitched += OnAccountSwitched;
+        AiRuntime.ModelsChanged += OnModelsChanged;
     }
+
+    private void OnModelsChanged(string provider) => Application.Current.Dispatcher.BeginInvoke(() => _window?.PushProviders());
 
     /// <summary>Le raccourci en clair pour le menu (« Ctrl+Alt+P »).</summary>
     public string HotkeyText => Hotkey.TryParse(AiRuntime.Prefs.Phiby.Shortcut, out var hotkey) ? hotkey.Display() : AiRuntime.Prefs.Phiby.Shortcut;
@@ -162,9 +165,10 @@ internal sealed class PhibyController : IDisposable
         }
         var window = _window!;
         var screen = _env.Target != IntPtr.Zero ? Forms.Screen.FromHandle(_env.Target) : Forms.Screen.FromPoint(Forms.Cursor.Position);
+        AiRuntime.RefreshStaleModelsInBackground(); // la liste des modèles peut avoir changé depuis hier : relue pendant que l'élève tape
         window.PushProviders();
-        window.PlaceOn(screen);
         window.Show();
+        await window.PlaceOnAsync(screen);
         window.Activate();
         NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(window).Handle);
         window.FocusInput();
@@ -297,6 +301,7 @@ internal sealed class PhibyController : IDisposable
     {
         AiRuntime.Changed -= OnPrefsChanged;
         AiRuntime.AccountSwitched -= OnAccountSwitched;
+        AiRuntime.ModelsChanged -= OnModelsChanged;
         _running?.Cancel();
         _hotkey.Dispose();
         if (_window is not null)

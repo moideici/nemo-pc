@@ -129,9 +129,19 @@
     });
   }
 
+  /** Les niveaux d'effort que le modèle choisi accepte (la liste du fournisseur les donne) ; tous les niveaux du fournisseur si on ne sait pas. */
+  function allowedEfforts() {
+    const p = currentProvider();
+    const base = p ? p.efforts : ["auto"];
+    const model = p && p.models.find((m) => m.id === state.choice.model);
+    if (!model || !model.efforts || !model.efforts.length) return base;
+    return base.filter((e) => e === "auto" || model.efforts.includes(e));
+  }
+
   function renderEffort() {
     const p = currentProvider();
-    const allowed = p ? p.efforts : ["auto"];
+    const allowed = allowedEfforts();
+    if (!allowed.includes(state.choice.effort)) state.choice.effort = allowed.includes("medium") ? "medium" : allowed[0];
     const box = $("effort");
     box.textContent = "";
     const at = Math.max(0, EFFORTS.findIndex((e) => e[0] === state.choice.effort));
@@ -211,19 +221,19 @@
     if (!pop.hidden) { closePopover(); return; }
     const p = currentProvider();
     openPopover(e.currentTarget, (root) => {
-      root.insertAdjacentHTML("beforeend", "<h4>Modèle · " + esc(p.short) + "</h4>");
+      root.insertAdjacentHTML("beforeend", "<h4>Modèle · " + esc(p.short) + (p.fresh ? " · liste à jour" : " · liste de secours") + "</h4>");
       p.models.forEach((m) => {
         const b = document.createElement("button");
         b.className = "opt" + (m.id === state.choice.model ? " on" : "");
         b.innerHTML = "<span>" + esc(m.label) + '</span><span class="id">' + esc(m.id) + "</span>";
-        b.addEventListener("click", () => { state.choice.model = m.id; renderMenuLabels(); emitChoice(); closePopover(); });
+        b.addEventListener("click", () => { state.choice.model = m.id; renderMenuLabels(); renderEffort(); emitChoice(); closePopover(); });
         root.appendChild(b);
       });
       const free = document.createElement("div");
       free.className = "free";
       free.innerHTML = '<input placeholder="Autre modèle (identifiant)" spellcheck="false"><button class="go" type="button">OK</button>';
       const input = free.querySelector("input");
-      const apply = () => { const v = input.value.trim(); if (!v) return; state.choice.model = v; renderMenuLabels(); emitChoice(); closePopover(); };
+      const apply = () => { const v = input.value.trim(); if (!v) return; state.choice.model = v; renderMenuLabels(); renderEffort(); emitChoice(); closePopover(); };
       free.querySelector("button").addEventListener("click", apply);
       input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); apply(); } });
       root.appendChild(free);

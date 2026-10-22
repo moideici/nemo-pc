@@ -58,7 +58,8 @@ public static class AiProviders
         [new("default", "Habituel"), new("smallest", "Le plus petit"), new("thinking", "Réflexion")],
         ["default"], "default", "default");
 
-    // Les identifiants de modèle sont modifiables dans les réglages (champ libre) : ces listes ne sont que les choix proposés par défaut.
+    // Ces listes ne sont qu'une LISTE DE SECOURS (hors ligne, ou avant la première connexion) : dès qu'un compte est connecté, Nemo demande au fournisseur
+    // les modèles qu'il propose VRAIMENT (voir ModelCatalog) ; l'identifiant reste modifiable à la main dans les réglages.
     public static readonly ProviderInfo OpenAiInfo = new(
         OpenAi, "OpenAI (abonnement ChatGPT)", ProviderKind.Native, AuthKind.DeviceCode,
         [new("gpt-5.1-codex", "GPT-5.1 Codex"), new("gpt-5.1", "GPT-5.1"), new("gpt-5-mini", "GPT-5 mini")],
@@ -71,7 +72,7 @@ public static class AiProviders
 
     public static readonly ProviderInfo ClaudeApiInfo = new(
         ClaudeApi, "Claude (clé d'API)", ProviderKind.Native, AuthKind.ApiKey,
-        [new("claude-haiku-5-5", "Haiku 5.5"), new("claude-sonnet-5-5", "Sonnet 5.5"), new("claude-opus-5-5", "Opus 5.5")],
+        [new("claude-fable-5-1", "Fable 5.1"), new("claude-opus-5-5", "Opus 5.5"), new("claude-sonnet-5-5", "Sonnet 5.5"), new("claude-haiku-5-5", "Haiku 5.5")],
         Levels, "claude-sonnet-5-5", "auto");
 
     public static IReadOnlyList<ProviderInfo> All { get; } = [ClaudeWebInfo, ChatGptWebInfo, OpenAiInfo, GeminiInfo, ClaudeApiInfo];

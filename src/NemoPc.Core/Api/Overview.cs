@@ -51,7 +51,7 @@ public sealed record Overview(
                 Items(r, "subjects", s => new SubjectCard(
                     Str(s, "subject") ?? "", Math.Clamp(Int(s, "accent"), 0, 4), Dbl(s, "latest"), Str(s, "trend") ?? "none",
                     s.TryGetProperty("points", out var pts) && pts.ValueKind == JsonValueKind.Array ? pts.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.Number).Select(p => p.GetDouble()).ToList() : [],
-                    Int(s, "sessions"), Str(s, "lastAt"))).Where(s => s.Subject.Length > 0).ToList(),
+                    Int(s, "sessions"), Str(s, "lastAt"))).Where(s => s.Subject.Length > 0).ToList() is { } subjects ? SubjectCleaner.Clean(subjects) : [],
                 Int(r, "due"), ParseSession(r), ParseExam(r),
                 Items(r, "recent", e => new RecentItem(Str(e, "id") ?? "", Str(e, "title") ?? "", Str(e, "subject") ?? "", Str(e, "type") ?? "", Date(e, "createdAt"), IntN(e, "score"), IntN(e, "total"))));
         }

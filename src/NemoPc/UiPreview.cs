@@ -21,6 +21,11 @@ internal static class UiPreview
             await ShowTrayMenuAsync(shotPath);
             return;
         }
+        if (name == "phibyplace")
+        {
+            await RunPhibyPlacementAsync();
+            return;
+        }
         if (name == "phiby")
         {
             await RunPhibyAsync(shotPath);
@@ -104,6 +109,25 @@ internal static class UiPreview
         if (double.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_SCROLL"), out var offset)) w.Loaded += (_, _) => scroll.ScrollToVerticalOffset(offset);
         w.Content = scroll;
         return w;
+    }
+
+    /// <summary>Ouvre le panneau sur CHAQUE écran et vérifie qu'il y tient (position, largeur, hauteur) : un rapport dans le journal, aucun effet de bord.</summary>
+    private static async Task RunPhibyPlacementAsync()
+    {
+        var w = new PhibyWindow { ShowActivated = false };
+        w.Show();
+        await w.InitializeAsync();
+        await w.Ready;
+        foreach (var screen in Forms.Screen.AllScreens)
+        {
+            await w.PlaceOnAsync(screen);
+            await Task.Delay(700);
+            var r = w.ActualRect();
+            var work = screen.WorkingArea;
+            var inside = r.Left >= work.Left && r.Right <= work.Right && r.Top >= work.Top && r.Bottom <= work.Bottom;
+            Log.Info($"PLACEMENT écran {screen.DeviceName} zone utile {work.Left},{work.Top} {work.Width}x{work.Height} → fenêtre {r.Left},{r.Top} {r.Right - r.Left}x{r.Bottom - r.Top} ({(double)(r.Right - r.Left) / work.Width:P0} de la largeur) : {(inside ? "DANS l'écran" : "DÉPASSE")}");
+        }
+        Application.Current.Shutdown();
     }
 
     /// <summary>Le panneau Phiby avec une conversation d'exemple (aucun fournisseur appelé) : la page est capturée par WebView2, pas par WPF.</summary>

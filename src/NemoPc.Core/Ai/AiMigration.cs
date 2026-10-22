@@ -69,17 +69,22 @@ public static class AiHealthCheck
 public static class ChatGptMigration
 {
     /// <summary>L'équivalent natif du réglage « modèle ChatGPT » du site (default / smallest / thinking).</summary>
-    public static ModelEffort MapModel(string? chatGptModel) => chatGptModel switch
+    /// <param name="catalog">Les modèles que l'abonnement propose maintenant (voir <see cref="ModelCatalogParser"/>) : l'équivalent est CHOISI dedans, jamais un nom écrit en dur qui n'existe peut-être plus.</param>
+    public static ModelEffort MapModel(string? chatGptModel, IReadOnlyList<CatalogModel>? catalog = null)
     {
-        "smallest" => new ModelEffort("gpt-5-mini", "low"),
-        "thinking" => new ModelEffort("gpt-5.1", "high"),
-        _ => new ModelEffort(AiProviders.OpenAiInfo.DefaultModel, AiProviders.OpenAiInfo.DefaultEffort)
-    };
+        var first = catalog is { Count: > 0 } ? catalog[0].Id : AiProviders.OpenAiInfo.DefaultModel;
+        return chatGptModel switch
+        {
+            "smallest" => new ModelEffort(catalog is { Count: > 0 } ? ModelChoiceResolver.Smallest(catalog)?.Id ?? first : "gpt-5-mini", "low"),
+            "thinking" => new ModelEffort(first, "high"),
+            _ => new ModelEffort(first, AiProviders.OpenAiInfo.DefaultEffort)
+        };
+    }
 
     /// <summary>Bascule les réglages sur OpenAI : sessions construites en natif, modèle équivalent, et Phiby sur le même fournisseur.</summary>
-    public static AiPrefs Apply(AiPrefs prefs, string? chatGptModel, AiAccount account)
+    public static AiPrefs Apply(AiPrefs prefs, string? chatGptModel, AiAccount account, IReadOnlyList<CatalogModel>? catalog = null)
     {
-        var choice = MapModel(chatGptModel);
+        var choice = MapModel(chatGptModel, catalog);
         return prefs.WithAccount(account)
             .WithChoice(AiProviders.OpenAi, choice) with
         {

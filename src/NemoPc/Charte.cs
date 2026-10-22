@@ -125,16 +125,16 @@ internal static class Charte
     public static LogoMark Logo(double fontSize) => new(fontSize);
 
     /// <summary>Pastille : fond fluo + texte encre fixe (jamais la couleur du thème), trait 2 px.</summary>
-    public static Border Pill(string text, Color fill, bool mono = false) => new()
+    public static Border Pill(string text, Color fill, bool mono = false) => new Border
     {
-        Background = B(fill), BorderBrush = InkBrush, BorderThickness = new Thickness(Stroke), CornerRadius = new CornerRadius(999),
+        Background = B(fill), BorderBrush = InkBrush, BorderThickness = new Thickness(Stroke),
         Padding = new Thickness(12, 3, 12, 4),
         Child = new TextBlock
         {
             Text = text, Foreground = FixedInkBrush, FontFamily = mono ? Mono : Body, FontSize = 14,
             FontWeight = mono ? FontWeights.Normal : FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center
         }
-    };
+    }.Round();
 
     /// <summary>Carte : fond carte, trait 2 px, ombre pleine décalée de 3 px (réserve 3 px à droite/en bas).</summary>
     public static Grid Card3(UIElement content, Color? shadow = null, double padding = 16, Color? fill = null)

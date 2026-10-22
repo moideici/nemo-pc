@@ -368,10 +368,10 @@ internal sealed class SessionIntroWindow : Window
         {
             var chip = new Border
             {
-                Background = Charte.B(Charte.Jaune), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2.5), CornerRadius = new CornerRadius(999),
+                Background = Charte.B(Charte.Jaune), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2.5),
                 Padding = new Thickness(18, 6, 18, 8), Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(0.6, 0.6),
                 Child = new TextBlock { Text = detail, FontFamily = Charte.Body, FontWeight = FontWeights.ExtraBold, FontSize = _full ? 22 : 18, Foreground = Charte.FixedInkBrush }
-            };
+            }.Round();
             chip.Measure(new Size(w, h));
             Canvas.SetLeft(chip, center.X - chip.DesiredSize.Width / 2);
             Canvas.SetTop(chip, center.Y + (_full ? 120 : 90));
