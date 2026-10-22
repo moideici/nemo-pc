@@ -293,6 +293,9 @@ internal sealed class PhibyWindow : Window
     /// <summary>La bulle travaille (anneau qui tourne) : « edit », « control » ou « think » ; null = au repos.</summary>
     public void SetWorking(string? kind) => Send(new { type = "working", kind });
 
+    /// <summary>Affiche ou masque les boutons de suite sous les réponses (décidé par Phiby avec l'outil « suggestions »).</summary>
+    public void PushSuggestions(bool visible) => Send(new { type = "suggestions", visible });
+
     public void BeginAssistant() => Send(new { type = "assistantStart" });
     public void AppendAssistant(string delta) => Send(new { type = "delta", text = delta });
     public void EndAssistant() => Send(new { type = "assistantEnd" });
@@ -382,6 +385,32 @@ internal sealed class PhibyWindow : Window
             await Task.Delay(8);
         }
         NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, work.Right - width, work.Top, width, work.Height, flags);
+        Send(new { type = "slideDone" });
+    }
+
+    /// <summary>Le panneau repart vers le bord droit en rétrécissant (l'inverse de <see cref="SlideInAsync"/>), puis se cache. Sans mouvement : il se cache directement.</summary>
+    public async Task SlideOutAsync()
+    {
+        if (!IsVisible) return;
+        if (!Motion.Enabled || _screen is null) { Hide(); return; }
+        var work = _screen.WorkingArea;
+        var handle = new WindowInteropHelper(this).Handle;
+        var current = ActualRect();
+        var width = Math.Max(current.Right - current.Left, 60);
+        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
+        const int end = 24;
+        Send(new { type = "slide", width = width / ScaleOf(_screen) });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        const double duration = 220;
+        while (clock.Elapsed.TotalMilliseconds < duration)
+        {
+            var t = clock.Elapsed.TotalMilliseconds / duration;
+            var eased = t * t;
+            var w = (int)(width - (width - end) * eased);
+            NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, work.Right - w, work.Top, w, work.Height, flags);
+            await Task.Delay(8);
+        }
+        Hide();
         Send(new { type = "slideDone" });
     }
 

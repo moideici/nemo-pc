@@ -260,3 +260,47 @@ public class PhibyActionToolsTests : IDisposable
         Assert.Empty(approver.Asked);
     }
 }
+
+public class PhibySuggestionsToolTests
+{
+    private sealed class Env : IPhibyEnvironment
+    {
+        public Task<ImagePart?> CaptureScreenAsync(CancellationToken ct) => Task.FromResult<ImagePart?>(null);
+        public string? ActiveWindowTitle() => null;
+        public string? ClipboardText() => null;
+        public OpenDocument? OpenDocument() => null;
+    }
+
+    [Fact]
+    public async Task Phiby_masque_et_reaffiche_les_boutons_de_suite_sans_aucune_autorisation()
+    {
+        var seen = new List<bool>();
+        var tools = new PhibyTools(() => PhibyPermissions.None, () => "", new Env(), onSuggestions: seen.Add);
+        Assert.True(tools.Owns("suggestions"));
+        Assert.False((await tools.CallAsync("suggestions", """{"afficher":false}""", default)).IsError);
+        Assert.False((await tools.CallAsync("suggestions", """{"afficher":true}""", default)).IsError);
+        Assert.Equal([false, true], seen);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"afficher":"non"}""")]
+    [InlineData("""{"afficher":null}""")]
+    public async Task Argument_invalide_ne_change_rien(string args)
+    {
+        var seen = new List<bool>();
+        var tools = new PhibyTools(() => PhibyPermissions.None, () => "", new Env(), onSuggestions: seen.Add);
+        Assert.True((await tools.CallAsync("suggestions", args, default)).IsError);
+        Assert.Empty(seen);
+    }
+
+    [Fact]
+    public void La_consigne_dit_de_les_masquer_des_le_premier_message_hors_exercice_et_l_etape_se_lit()
+    {
+        var prompt = PhibyPrompt.Build(TeachingStyle.Balanced, PhibyPermissions.None, false, null, DateTimeOffset.Now);
+        Assert.Contains("suggestions", prompt);
+        Assert.Contains("DÈS ton premier message", prompt);
+        Assert.Equal("Masque les boutons de suite", ToolStepDescriber.Describe("suggestions", """{"afficher":false}""").Label);
+        Assert.Equal("Affiche les boutons de suite", ToolStepDescriber.Describe("suggestions", """{"afficher":true}""").Label);
+    }
+}

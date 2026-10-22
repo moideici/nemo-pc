@@ -66,10 +66,12 @@ public sealed class PhibyTools : IToolSource
     private readonly Func<int, int, bool>? _isOwnWindow;
     private readonly IPhibyApprover? _approver;
     private readonly Func<string>? _backupFolder;
+    private readonly Action<bool>? _onSuggestions;
 
     public PhibyTools(Func<PhibyPermissions> permissions, Func<string> coursesFolder, IPhibyEnvironment env,
         Func<IReadOnlyList<string>>? sensitiveTitles = null, Action<string>? onActivity = null, Func<string>? extraFolder = null,
-        IPhibyControl? control = null, Func<int, int, bool>? isOwnWindow = null, IPhibyApprover? approver = null, Func<string>? backupFolder = null)
+        IPhibyControl? control = null, Func<int, int, bool>? isOwnWindow = null, IPhibyApprover? approver = null, Func<string>? backupFolder = null,
+        Action<bool>? onSuggestions = null)
     {
         _permissions = permissions;
         _folder = coursesFolder;
@@ -77,6 +79,7 @@ public sealed class PhibyTools : IToolSource
         _isOwnWindow = isOwnWindow;
         _approver = approver;
         _backupFolder = backupFolder;
+        _onSuggestions = onSuggestions;
         _extraFolder = extraFolder ?? (() => "");
         _env = env;
         _sensitiveTitles = sensitiveTitles ?? (() => DefaultSensitiveTitles);
@@ -87,6 +90,8 @@ public sealed class PhibyTools : IToolSource
 
     public IReadOnlyList<LlmTool> Tools { get; } =
     [
+        new("suggestions", "Affiche ou masque les trois boutons de suite (« Un indice », « Étape par étape », « Donne-moi la solution ») sous tes réponses. Masque-les dès ton premier message si la conversation n'est pas un exercice (culture, discussion, conseil) ; réaffiche-les quand l'élève travaille un exercice. Tu peux changer à tout moment. Aucune autorisation nécessaire.",
+            """{"type":"object","properties":{"afficher":{"type":"boolean","description":"true = afficher les boutons, false = les masquer"}},"required":["afficher"]}"""),
         new("capture_ecran", "Capture l'écran de l'élève (ce qu'il regarde en ce moment : exercice, cours, code, page web). Nécessite l'autorisation « Écran ».", NoArgs),
         new("fenetre_active", "Donne le titre de la fenêtre que l'élève utilise en ce moment. Nécessite l'autorisation « Écran ».", NoArgs),
         new("presse_papiers", "Lit le texte que l'élève a copié (énoncé, extrait de cours…). Nécessite l'autorisation « Presse-papiers ».", NoArgs),
@@ -120,6 +125,12 @@ public sealed class PhibyTools : IToolSource
 
         switch (toolName)
         {
+            case "suggestions":
+                if (!args.RootElement.TryGetProperty("afficher", out var show) || show.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    return new ToolOutcome("« afficher » doit valoir true ou false.", IsError: true);
+                _onSuggestions?.Invoke(show.GetBoolean());
+                return new ToolOutcome(show.GetBoolean() ? "Boutons de suite affichés." : "Boutons de suite masqués.");
+
             case "capture_ecran":
                 if (!permissions.Screen) return Refused("l'accès à son écran", "Écran");
                 if (SensitiveWindow() is { } sensitive)
