@@ -26,7 +26,7 @@
   const state = {
     providers: [], subjects: [], hotkey: "",
     choice: { provider: "", account: "", model: "", effort: "auto", subject: "", permissions: { screen: false, folder: false, clipboard: false, courses: true, openFile: false, control: false, edit: false } },
-    openDoc: null, extraFolder: null,
+    openDoc: null, extraFolder: null, quickOn: true,
     busy: false, live: null, buffer: ""
   };
 
@@ -394,6 +394,7 @@
   function renderQuick() {
     clearQuick();
     if (!test.hidden && test.dataset.state === "run") return; // pendant un test, le prof n'offre pas la solution en un clic
+    if (!state.quickOn) return;                                 // Phiby les a masqués (conversation hors exercice)
     const box = document.createElement("div");
     box.className = "quick";
     QUICK.forEach(([label, cmd]) => {
@@ -643,6 +644,7 @@
     renderSuggestions();
     $("notice").hidden = true;
     state.extraFolder = null;
+    state.quickOn = true;
     renderCtx();
     setActivity("");
     if (!test.hidden) { stopTimer(); T.run = null; setTestState(null); }
@@ -1020,6 +1022,12 @@
         case "prefill": {
           if (m.send) { if (!state.busy) send(m.text); }
           else { input.value = m.text || ""; grow(); input.focus(); }
+          break;
+        }
+        case "suggestions": {
+          state.quickOn = !!m.visible;
+          if (!state.quickOn) clearQuick();
+          else if (!state.live && chat.lastElementChild && chat.lastElementChild.classList.contains("msg") && chat.lastElementChild.classList.contains("bot")) renderQuick();
           break;
         }
         case "step": addStep(m); break;

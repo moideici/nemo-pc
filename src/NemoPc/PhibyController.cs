@@ -50,7 +50,8 @@ internal sealed class PhibyController : IDisposable
         _openSection = openSection;
         _tools = new PhibyTools(() => _permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env, extraFolder: () => _extraFolder,
             control: _hands, isOwnWindow: (x, y) => Application.Current.Dispatcher.Invoke(() => _window?.Contains(x, y) ?? false),
-            approver: new ChatApprover(() => _window), backupFolder: () => AppPaths.PhibyBackups);
+            approver: new ChatApprover(() => _window), backupFolder: () => AppPaths.PhibyBackups,
+            onSuggestions: visible => Application.Current.Dispatcher.BeginInvoke(() => _window?.PushSuggestions(visible)));
         _chat = NewChat();
         _hands.ActionStarting += (action, index, total) => Application.Current.Dispatcher.BeginInvoke(() => OnHands(action, index, total));
         _hands.Finished += () => Application.Current.Dispatcher.BeginInvoke(() => { _overlay?.Done(); _overlay = null; });
@@ -109,7 +110,8 @@ internal sealed class PhibyController : IDisposable
     /// <summary>Raccourci pressé : cache le panneau s'il est devant, sinon l'ouvre sur l'écran de la fenêtre active.</summary>
     public void Toggle()
     {
-        if (_window is { IsVisible: true, IsActive: true }) { _window.Hide(); return; }
+        // Le panneau reste affiché quand on clique ailleurs : le raccourci le RANGE alors (il ne se « rouvre » pas pour reprendre le focus).
+        if (_window is { IsVisible: true }) { _ = _window.SlideOutAsync(); return; }
         Open();
     }
 
