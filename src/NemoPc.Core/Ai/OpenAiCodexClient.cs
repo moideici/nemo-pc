@@ -87,6 +87,7 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
 
         using var response = await LlmHttp.SendStreamAsync(_http, message, "OpenAI", ct).ConfigureAwait(false);
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var names = new Dictionary<string, string>();
         await foreach (var evt in Sse.ReadAsync(stream, ct).ConfigureAwait(false))
         {
             if (evt.Data == "[DONE]") break;
@@ -98,6 +99,14 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
             {
                 case "response.output_text.delta":
                     if (node?["delta"]?.GetValue<string>() is { Length: > 0 } delta) yield return new TextDelta(delta);
+                    break;
+                case "response.output_item.added":
+                    if (node?["item"] is { } added && added["type"]?.GetValue<string>() == "function_call" && added["id"]?.GetValue<string>() is { Length: > 0 } addedId)
+                        names[addedId] = added["name"]?.GetValue<string>() ?? "";
+                    break;
+                case "response.function_call_arguments.delta":
+                    if (node?["delta"]?.GetValue<string>() is { Length: > 0 } argsDelta)
+                        yield return new ToolArgsDelta(node["item_id"]?.GetValue<string>() is { } itemId && names.TryGetValue(itemId, out var toolName) ? toolName : "", argsDelta);
                     break;
                 case "response.output_item.done":
                     if (node?["item"] is { } item && item["type"]?.GetValue<string>() == "function_call")

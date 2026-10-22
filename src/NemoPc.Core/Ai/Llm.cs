@@ -42,6 +42,8 @@ public sealed record LlmRequest(
 public abstract record LlmEvent;
 public sealed record TextDelta(string Text) : LlmEvent;
 public sealed record ToolCallEvent(ToolCallPart Call) : LlmEvent;
+/// <summary>Un morceau des ARGUMENTS d'un appel d'outil, au fil de leur écriture par le modèle (le contenu d'une session publiée s'écrit là) : sert à montrer la génération en direct.</summary>
+public sealed record ToolArgsDelta(string Name, string Delta) : LlmEvent;
 public sealed record ThinkingEvent(ThinkingPart Thinking) : LlmEvent;
 /// <summary>Fin du tour. <see cref="Truncated"/> : le modèle s'est arrêté faute de place (max tokens).</summary>
 public sealed record DoneEvent(bool Truncated = false) : LlmEvent;

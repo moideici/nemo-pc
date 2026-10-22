@@ -95,7 +95,11 @@ public sealed class AnthropicClient : ILlmClient, IModelLister
                             var text = delta["text"]?.GetValue<string>() ?? "";
                             if (text.Length > 0) yield return new TextDelta(text);
                             break;
-                        case "input_json_delta": open.Text.Append(delta["partial_json"]?.GetValue<string>()); break;
+                        case "input_json_delta":
+                            var partial = delta["partial_json"]?.GetValue<string>() ?? "";
+                            open.Text.Append(partial);
+                            if (partial.Length > 0 && open.Type == "tool_use") yield return new ToolArgsDelta(open.Name, partial);
+                            break;
                         case "thinking_delta": open.Text.Append(delta["thinking"]?.GetValue<string>()); break;
                         case "signature_delta": open.Signature = delta["signature"]?.GetValue<string>() ?? open.Signature; break;
                     }

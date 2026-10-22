@@ -16,6 +16,7 @@ public interface IToolSource
 /// <summary>Ce que l'interface (ou un test) voit passer pendant que l'agent travaille.</summary>
 public abstract record AgentEvent;
 public sealed record AgentText(string Text) : AgentEvent;
+public sealed record AgentToolArgs(string Name, string Delta) : AgentEvent;
 public sealed record AgentToolStarted(string Name, string ArgumentsJson) : AgentEvent;
 public sealed record AgentToolFinished(string Name, bool Ok, string Summary) : AgentEvent;
 public sealed record AgentFinished(bool Truncated, bool StepLimit) : AgentEvent;
@@ -57,6 +58,7 @@ public sealed class AgentLoop
                 {
                     case TextDelta delta: text.Append(delta.Text); report(new AgentText(delta.Text)); break;
                     case ThinkingEvent thinking: parts.Add(thinking.Thinking); break;
+                    case ToolArgsDelta args: report(new AgentToolArgs(args.Name, args.Delta)); break;
                     case ToolCallEvent call: calls.Add(call.Call); break;
                     case DoneEvent done: truncated = done.Truncated; break;
                 }
