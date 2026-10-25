@@ -524,7 +524,7 @@ internal sealed class SessionRunner
         PcSyncResponse response;
         try
         {
-            response = await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion, _state.DeviceId);
+            response = await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion, _state.DeviceId, active: UserPresence.ActiveWithin(UserPresence.ActiveWindow));
         }
         catch (Exception ex)
         {

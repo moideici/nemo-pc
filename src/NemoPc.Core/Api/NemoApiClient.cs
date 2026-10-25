@@ -199,8 +199,11 @@ public sealed class NemoApiClient
         string? announceSessionId = null,
         string? publishSessionId = null, string? publishExerciseUrl = null,
         string? completeSessionId = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool active = false)
     {
+        // `active` : l'élève est devant ce PC (clavier/souris il y a peu) — « Mes appareils », et la notification « prête » envoyée
+        // seulement là où il est (voir nemo-https devices.js).
         var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/pc/sync")
         {
             Content = JsonContent.Create(new
@@ -210,7 +213,8 @@ public sealed class NemoApiClient
                 deviceId,
                 lockAnnounce = announceSessionId is null ? null : new { sessionId = announceSessionId },
                 lockPublish = publishSessionId is null ? null : new { sessionId = publishSessionId, exerciseUrl = publishExerciseUrl },
-                lockComplete = completeSessionId is null ? null : new { sessionId = completeSessionId }
+                lockComplete = completeSessionId is null ? null : new { sessionId = completeSessionId },
+                active
             })
         };
         return SendAsync<PcSyncResponse>(request, Plan.Json, ct);

@@ -184,7 +184,8 @@ public class NemoApiClientTests
         Assert.True(body.GetProperty("lockAnnounce").ValueKind == JsonValueKind.Null);
         Assert.True(body.GetProperty("lockPublish").ValueKind == JsonValueKind.Null);
         Assert.True(body.GetProperty("lockComplete").ValueKind == JsonValueKind.Null);
-        Assert.Equal(new[] { "deviceId", "lockAnnounce", "lockComplete", "lockPublish", "state", "version" }, body.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray()); // rien d'autre
+        Assert.False(body.GetProperty("active").GetBoolean()); // « l'élève est devant ce PC » : faux par défaut
+        Assert.Equal(new[] { "active", "deviceId", "lockAnnounce", "lockComplete", "lockPublish", "state", "version" }, body.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray()); // rien d'autre
     }
 
     [Fact]
