@@ -230,14 +230,37 @@ public sealed class NemoApiClient
 
     // ---- Verrou unique (bail) et sorties d'urgence par profil : voir LockLease / EmergencyExits ----
 
-    public Task<LeaseResponse> RequestLeaseAsync(string sessionId, string deviceId, DateTimeOffset endsAt, CancellationToken ct = default)
+    /// <param name="manual">L'élève a demandé ce verrou lui-même : un créneau déjà fait (voir <see cref="SlotPolicy"/>) ne l'empêche pas.</param>
+    public Task<LeaseResponse> RequestLeaseAsync(string sessionId, string deviceId, DateTimeOffset endsAt, CancellationToken ct = default, bool manual = false)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/lock/lease")
         {
-            Content = JsonContent.Create(new { sessionId, device = "pc", deviceId, endsAt = endsAt.ToUniversalTime().ToString("O") })
+            Content = manual
+                ? JsonContent.Create(new { sessionId, device = "pc", deviceId, endsAt = endsAt.ToUniversalTime().ToString("O"), manual = true })
+                : JsonContent.Create(new { sessionId, device = "pc", deviceId, endsAt = endsAt.ToUniversalTime().ToString("O") })
         };
         return SendAsync<LeaseResponse>(request, Plan.Json, ct);
     }
+
+    /// <summary>Créneau partagé (voir <see cref="SlotPolicy"/>) : réclame le créneau pour ce PC — builder, waiter, ready ou done.</summary>
+    public Task<SlotResponse> ClaimSlotAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
+        SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/claim") { Content = JsonContent.Create(new { sessionId, deviceId, device = "pc" }) }, Plan.Json, ct);
+
+    /// <summary>L'état du créneau, sans rien réclamer.</summary>
+    public Task<SlotResponse> GetSlotAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
+        SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/slot?sessionId={Uri.EscapeDataString(sessionId)}&deviceId={Uri.EscapeDataString(deviceId)}"), Plan.Json, ct);
+
+    /// <summary>Le lien de la session générée ici, pour les autres appareils (le premier lien gagne).</summary>
+    public Task<SlotResponse> PublishSlotAsync(string sessionId, string deviceId, string exerciseUrl, CancellationToken ct = default) =>
+        SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/publish") { Content = JsonContent.Create(new { sessionId, deviceId, exerciseUrl }) }, Plan.Json, ct);
+
+    /// <summary>La génération a échoué ici : un autre appareil peut la reprendre.</summary>
+    public Task<ReleaseResponse> ReleaseSlotAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
+        SendAsync<ReleaseResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/release") { Content = JsonContent.Create(new { sessionId, deviceId }) }, Plan.Json, ct);
+
+    /// <summary>La session du créneau est finie ici : elle l'est partout.</summary>
+    public Task<SlotResponse> DoneSlotAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
+        SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/done") { Content = JsonContent.Create(new { sessionId, deviceId }) }, Plan.Json, ct);
 
     public Task<ReleaseResponse> ReleaseLeaseAsync(string sessionId, string deviceId, CancellationToken ct = default)
     {

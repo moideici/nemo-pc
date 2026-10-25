@@ -75,6 +75,8 @@ internal sealed class SessionRunner
     /// à <see cref="PcSyncAsync"/> de le libérer depuis l'extérieur quand un AUTRE PC annonce la fin (voir
     /// <see cref="LockSession.OnResultPosted"/>, idempotent : sans effet si déjà terminé localement).</summary>
     private LockSession? _activeSharedLockSession;
+    /// <summary>Dernière vérification « faite sur un autre appareil ? » du créneau verrouillé (voir PcSyncAsync).</summary>
+    private DateTimeOffset _slotDoneCheckedAt = DateTimeOffset.MinValue;
     private Plan? _plan;
     private DateTimeOffset _planObtainedAt;
     private string _lastPlanError = "";
@@ -548,6 +550,18 @@ internal sealed class SessionRunner
         // La demande est déjà réclamée côté serveur : elle est traitée (et acquittée) quoi qu'il arrive au-dessus.
         if (response.Request is { } request) _ = HandleRemoteStartAsync(request);
 
+        // Créneau partagé (téléphone compris) : la session que NOUS verrouillons a-t-elle été faite sur un autre appareil ? On se libère.
+        if (_activeSharedLockSession is { } locked && DateTimeOffset.Now - _slotDoneCheckedAt >= SlotPolicy.DoneCheck)
+        {
+            _slotDoneCheckedAt = DateTimeOffset.Now;
+            if (await Slots.GetAsync(_api, locked.Session.Id, _state.DeviceId) is { Done: true } doneSlot && doneSlot.DoneBy != _state.DeviceId
+                && ReferenceEquals(_activeSharedLockSession, locked))
+            {
+                Log.Info($"Session {locked.Session.Id} : faite sur un autre appareil — PC déverrouillé.");
+                locked.OnResultPosted(true);
+            }
+        }
+
         // Verrou PARTAGE entre plusieurs PC (voir ActiveLockInfo) : deux usages de ce même champ, indépendants de
         // ce que CE sync a envoyé (un simple sync de présence peut très bien révéler un verrou démarré ailleurs).
         if (response.ActiveLock is { } activeLock)
@@ -594,7 +608,31 @@ internal sealed class SessionRunner
     /// l'URL construite est publiée toute seule via <see cref="OnExerciseReady"/>. Follower : verrouille
     /// directement sur l'URL déjà publiée si elle l'est, sinon attend qu'elle le soit (<see cref="WaitForRemoteLockUrlAsync"/>,
     /// même mécanique qu'une pré-construction en arrière-plan — voir <c>BeginSessionAsync</c> paramètre `remoteWait`).</summary>
-    private Task JoinOrLeadSharedSessionAsync(PlanSession session, ActiveLockInfo? activeLock)
+    private async Task JoinOrLeadSharedSessionAsync(PlanSession session, ActiveLockInfo? activeLock)
+    {
+        // Créneau partagé avec le TÉLÉPHONE aussi (voir SlotPolicy) : déjà faite sur un appareil = pas de verrou ; un autre appareil
+        // (téléphone compris) la prépare ou l'a prête = on verrouille directement dessus. Sans réponse : la suite, comme avant.
+        if (!(_pendingBuildSession?.Id == session.Id && _pendingBuild is not null))
+        {
+            var slot = SlotPolicy.Decide(await Slots.GetAsync(_api, session.Id, _state.DeviceId));
+            switch (slot.Kind)
+            {
+                case SlotActionKind.Skip:
+                    Log.Info($"Session {session.Id} : déjà faite sur un appareil — pas de verrou sur ce PC.");
+                    _state.MarkHandled(session.Id, DateTimeOffset.Now);
+                    return;
+                case SlotActionKind.Open:
+                    await BeginSessionAsync(session, resumeExerciseUrl: slot.Url);
+                    return;
+                case SlotActionKind.Wait:
+                    await BeginSessionAsync(session, remoteWait: () => WaitForSlotUrlAsync(session.Id));
+                    return;
+            }
+        }
+        await JoinOrLeadPcLockAsync(session, activeLock);
+    }
+
+    private Task JoinOrLeadPcLockAsync(PlanSession session, ActiveLockInfo? activeLock)
     {
         // Un AUTRE PC a déjà TERMINÉ cette session : la reverrouiller ici (même si le créneau court encore) ferait refaire
         // une session déjà faite — on la marque traitée, sans verrou.
@@ -988,7 +1026,7 @@ internal sealed class SessionRunner
             if (!lease.ShouldLock)
             {
                 Log.Info($"Session {session.Id} : {lease.DeniedMessage} — pas de verrou sur ce PC.");
-                _tray.Notify("Nemo", lease.DeniedMessage + ".");
+                if (!lease.Done) _tray.Notify("Nemo", lease.DeniedMessage + "."); // déjà faite : l'élève le sait, rien à dire
                 _state.MarkHandled(session.Id, DateTimeOffset.Now);
                 if (onFailed is not null) onFailed(new InvalidOperationException(lease.DeniedMessage));
                 return;
@@ -1028,6 +1066,8 @@ internal sealed class SessionRunner
                 // Verrou partagé (voir pcLink.js) : les AUTRES PC encore verrouillés sur cette même session se
                 // libèrent à leur prochain sync — sans effet si aucun verrou partagé n'existait pour elle.
                 _ = CompleteSharedLockAsync(session.Id);
+                // Créneau partagé (téléphone compris) : faite ici = faite partout, les autres appareils ne la génèrent plus et se débloquent.
+                _ = Slots.DoneAsync(_api, session.Id, _state.DeviceId);
             }
             _ = RefreshPlanAsync();
         }
@@ -1088,7 +1128,102 @@ internal sealed class SessionRunner
         var cts = new CancellationTokenSource(BackgroundBuildTimeout);
         _pendingBuildCts = cts;
         _pendingBuildSession = session;
-        _pendingBuild = new BackgroundBuilder().BuildAsync(BuildReason.Scheduled, session.Minutes, session.EndsAt, WaitForBuiltExerciseAsync, cts.Token);
+        _pendingBuild = PreWarmForSlotAsync(session, cts.Token);
+    }
+
+    /// <summary>
+    /// La pré-construction d'un créneau, coordonnée avec les AUTRES appareils (téléphone compris, voir <see cref="SlotPolicy"/>) : ce PC
+    /// réclame le créneau ; « builder » = il génère (signe de vie toutes les 45 s, puis lien publié ou main rendue) ; un autre appareil
+    /// génère = il attend son lien (6 min au plus, promu s'il disparaît) ; lien prêt = il le prend ; déjà faite = rien (créneau traité).
+    /// Serveur absent ou pas encore à jour : il génère, comme avant.
+    /// </summary>
+    private async Task<string?> PreWarmForSlotAsync(PlanSession session, CancellationToken ct)
+    {
+        var waitStart = DateTimeOffset.Now;
+        var waiting = false;
+        while (!ct.IsCancellationRequested)
+        {
+            var state = await Slots.ClaimAsync(_api, session.Id, _state.DeviceId);
+            var action = SlotPolicy.Decide(state);
+            if (action.Kind == SlotActionKind.Open)
+            {
+                Log.Info($"Session {session.Id} : déjà préparée sur un autre appareil — reprise ici, pas de nouvelle génération.");
+                return action.Url;
+            }
+            if (action.Kind == SlotActionKind.Skip)
+            {
+                Log.Info($"Session {session.Id} : déjà faite sur un appareil — rien à préparer, pas de verrou.");
+                _state.MarkHandled(session.Id, DateTimeOffset.Now);
+                return null;
+            }
+            if (action.Kind == SlotActionKind.Wait && !SlotPolicy.WaitedTooLong(waitStart, DateTimeOffset.Now))
+            {
+                if (!waiting) Log.Info($"Session {session.Id} : {SlotPolicy.DeviceLabel(action.Device)} la prépare déjà — on attend son lien.");
+                waiting = true;
+                try { await Task.Delay(SlotPolicy.WaitPoll, ct); } catch (OperationCanceledException) { return null; }
+                continue;
+            }
+            if (waiting) Log.Info($"Session {session.Id} : plus de nouvelles de l'autre appareil — la session se prépare ici.");
+            var builder = state?.Role == "builder";
+            using var beat = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (builder) _ = SlotHeartbeatAsync(session.Id, beat.Token);
+            var url = await new BackgroundBuilder().BuildAsync(BuildReason.Scheduled, session.Minutes, session.EndsAt,
+                (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token), ct, slot: session.Id);
+            beat.Cancel();
+            if (builder)
+            {
+                if (url is not null) await Slots.PublishAsync(_api, session.Id, _state.DeviceId, url);
+                else await Slots.ReleaseAsync(_api, session.Id, _state.DeviceId);
+            }
+            return url;
+        }
+        return null;
+    }
+
+    /// <summary>Le signe de vie du builder : re-réclame le créneau toutes les 45 s (le serveur donne la main à un autre après 150 s de silence).</summary>
+    private async Task SlotHeartbeatAsync(string sessionId, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try { await Task.Delay(SlotPolicy.BeatInterval, ct); } catch (OperationCanceledException) { return; }
+            await Slots.ClaimAsync(_api, sessionId, _state.DeviceId);
+        }
+    }
+
+    /// <summary>
+    /// Attend la session construite POUR CE CRÉNEAU : le lien du créneau partagé dès qu'il existe (le serveur le rattache tout seul quand
+    /// Claude publie avec slot), sinon le dernier exercice publié comme avant (<see cref="WaitForBuiltExerciseAsync"/>). Évite de prendre
+    /// la session qu'un autre appareil vient de publier pour autre chose.
+    /// </summary>
+    private async Task<string?> WaitForSlotOrBuiltAsync(string sessionId, DateTimeOffset since, Action<string?> onStatus, CancellationToken ct)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var recent = WaitForBuiltExerciseAsync(since, onStatus, linked.Token);
+        while (!ct.IsCancellationRequested && !recent.IsCompleted)
+        {
+            if ((await Slots.GetAsync(_api, sessionId, _state.DeviceId))?.ExerciseUrl is { Length: > 0 } url)
+            {
+                linked.Cancel();
+                return url;
+            }
+            await Task.WhenAny(recent, Task.Delay(PollInterval, ct).ContinueWith(_ => { }, TaskScheduler.Default));
+        }
+        return await recent;
+    }
+
+    /// <summary>Verrou sur un créneau qu'un AUTRE appareil génère : attend son lien (null = promu, déjà faite, ou trop long : on construit ici).</summary>
+    private async Task<string?> WaitForSlotUrlAsync(string sessionId)
+    {
+        var start = DateTimeOffset.Now;
+        while (!SlotPolicy.WaitedTooLong(start, DateTimeOffset.Now))
+        {
+            var action = SlotPolicy.Decide(await Slots.ClaimAsync(_api, sessionId, _state.DeviceId));
+            if (action.Kind == SlotActionKind.Open) return action.Url;
+            if (action.Kind != SlotActionKind.Wait) return null;
+            await Task.Delay(SlotPolicy.WaitPoll);
+        }
+        Log.Warn($"Créneau partagé : {SlotPolicy.WaitMax.TotalMinutes:0} min sans lien de l'autre appareil pour {sessionId} — construction ici.");
+        return null;
     }
 
     /// <summary>
@@ -1197,6 +1332,8 @@ internal sealed class SessionRunner
         // d'être promu (le précédent a disparu sans publier), les follower éventuels doivent connaître cette URL.
         // Sans effet si aucun verrou partagé n'est actif pour cette session (session libre, reprise locale...).
         _ = PublishSharedLockUrlAsync(session.Id, exerciseUrl);
+        // Créneau partagé (téléphone compris) : le premier lien publié gagne, les autres appareils ouvrent celui-ci au lieu de générer.
+        _ = Slots.PublishAsync(_api, session.Id, _state.DeviceId, exerciseUrl);
     }
 
     /// <summary>

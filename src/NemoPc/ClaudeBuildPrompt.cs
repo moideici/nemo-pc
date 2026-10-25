@@ -1,4 +1,4 @@
-using System.Text.Encodings.Web;
+﻿using System.Text.Encodings.Web;
 using System.Text.Json;
 using NemoPc.Core.Assistants;
 using NemoPc.Core.Models;
@@ -190,6 +190,21 @@ internal static class ClaudeBuildPrompt
 
     /// <param name="subject">Matière demandée (« Commencer sur le PC » sur /planning) ; null = au choix de Claude.</param>
     /// <param name="seen">Ce que l'élève dit avoir vu aujourd'hui (facultatif) : transmis au brief pour choisir les bons passages du cours.</param>
+    /// <summary>
+    /// Le créneau du planning ajouté à la demande (voir nemo-https slotClaim.js) : Claude le passe au brief et à publish_session, le serveur
+    /// rattache la session publiée à ce créneau — les autres appareils l'ouvrent au lieu d'en générer une. Sans créneau : inchangée.
+    /// </summary>
+    public static string WithSlot(string prompt, string? slot)
+    {
+        var id = Clean(slot);
+        if (id is null) return prompt;
+        // Après le premier paragraphe : une commande (« /nemo-prompt-full … ») doit rester en tête, et la fin (« Précisions éventuelles : »)
+        // reste la fin, où l'élève peut écrire.
+        var line = $"Créneau du planning : passe slot:\"{id}\" au brief prepare_… et à publish_session (mes autres appareils ouvriront cette session au lieu d'en générer une).";
+        var cut = prompt.IndexOf("\n\n", StringComparison.Ordinal);
+        return cut < 0 ? prompt + "\n\n" + line : prompt[..cut] + "\n\n" + line + prompt[cut..];
+    }
+
     public static string BuildPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null, string? seen = null) =>
         LongPrompts ? BuildLongPromptText(reason, minutes, endsAt, subject, seen) : BuildCommandPromptText(reason, minutes, endsAt, subject, seen);
 

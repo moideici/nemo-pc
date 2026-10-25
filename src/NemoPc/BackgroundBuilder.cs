@@ -20,10 +20,12 @@ internal sealed class BackgroundBuilder
         DateTimeOffset endsAt,
         Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> waitForBuiltExerciseAsync,
         CancellationToken ct,
-        string? subject = null)
+        string? subject = null,
+        string? slot = null)
     {
         // Fournisseur natif choisi et prêt : aucune fenêtre, même cachée. En cas d'échec, on retombe sur le site de l'assistant ci-dessous.
-        var written = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject);
+        // `slot` : le créneau du planning, transmis à Claude (voir ClaudeBuildPrompt.WithSlot) pour que les autres appareils ouvrent CETTE session.
+        var written = ClaudeBuildPrompt.WithSlot(ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject), slot);
         using (var native = NativeBuildRun.TryStart(written, background: true))
         {
             if (native is not null)
@@ -60,7 +62,7 @@ internal sealed class BackgroundBuilder
             await window.InitializeAsync(window.Assistant.Host);
             window.Navigate(window.Assistant.NewChatUrl);
             var since = DateTimeOffset.Now;
-            var prompt = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject);
+            var prompt = written;
             var pick = ModelSettings.PickFor(window.Assistant, background: true); // arrière-plan : le plus petit modèle
             _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(window.Assistant.Adapt(prompt), pick));
             ModelSettings.ReportLater(window, pick, "construction en arrière-plan");
