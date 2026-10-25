@@ -3,7 +3,8 @@ using NemoPc.Core.Storage;
 namespace NemoPc.Core.Api;
 
 public sealed record LeaseHolder(string Device, string DeviceId);
-public sealed record LeaseResponse(bool? Granted, LeaseHolder? Holder, DateTimeOffset? Until);
+/// <summary><c>Done</c> : la session de ce créneau est déjà faite sur un appareil du profil (voir <see cref="SlotPolicy"/>) — pas de verrou.</summary>
+public sealed record LeaseResponse(bool? Granted, LeaseHolder? Holder, DateTimeOffset? Until, bool? Done = null);
 public sealed record ReleaseResponse(bool Released);
 public sealed record EmergencyStatus(int UsedToday, int Max, int Minutes, int Remaining);
 public sealed record EmergencyUseResponse(bool? Allowed, int UsedToday, int Remaining, DateTimeOffset? Until);
@@ -19,13 +20,13 @@ public enum LeaseOutcome
     Fallback
 }
 
-public sealed record LeaseResult(LeaseOutcome Outcome, string? HolderDevice = null, string? Detail = null)
+public sealed record LeaseResult(LeaseOutcome Outcome, string? HolderDevice = null, string? Detail = null, bool Done = false)
 {
     public bool ShouldLock => Outcome != LeaseOutcome.Denied;
 
-    /// <summary>« Le verrou est déjà actif sur le PC / le téléphone » (message à l'élève quand le bail est refusé).</summary>
-    public string DeniedMessage => HolderDevice == "phone"
-        ? "Le verrou est déjà actif sur le téléphone"
+    /// <summary>« Le verrou est déjà actif sur le PC / le téléphone » (message à l'élève quand le bail est refusé), ou « déjà faite ».</summary>
+    public string DeniedMessage => Done ? "Ta session de ce créneau est déjà faite : pas de verrou"
+        : HolderDevice == "phone" ? "Le verrou est déjà actif sur le téléphone"
         : HolderDevice == "pc" ? "Le verrou est déjà actif sur le PC" : "Le verrou est déjà actif sur un autre appareil";
 }
 
@@ -38,17 +39,17 @@ public static class LockLease
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(4);
 
-    public static async Task<LeaseResult> AcquireAsync(NemoApiClient api, string sessionId, string deviceId, DateTimeOffset endsAt, TimeSpan? timeout = null)
+    public static async Task<LeaseResult> AcquireAsync(NemoApiClient api, string sessionId, string deviceId, DateTimeOffset endsAt, TimeSpan? timeout = null, bool manual = false)
     {
         try
         {
             using var cts = new CancellationTokenSource(timeout ?? Timeout);
-            var response = await api.RequestLeaseAsync(sessionId, deviceId, endsAt, cts.Token).ConfigureAwait(false);
+            var response = await api.RequestLeaseAsync(sessionId, deviceId, endsAt, cts.Token, manual).ConfigureAwait(false);
             // Seul un « granted:false » EXPLICITE refuse ; une réponse sans le champ (serveur inattendu) = repli.
             if (response.Granted is null) return new LeaseResult(LeaseOutcome.Fallback, Detail: "réponse sans « granted »");
             return response.Granted == true
                 ? new LeaseResult(LeaseOutcome.Granted)
-                : new LeaseResult(LeaseOutcome.Denied, response.Holder?.Device);
+                : new LeaseResult(LeaseOutcome.Denied, response.Holder?.Device, Done: response.Done == true);
         }
         catch (Exception ex) when (ex is NemoApiException or OperationCanceledException or HttpRequestException)
         {
