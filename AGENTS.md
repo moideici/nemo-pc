@@ -1,0 +1,17 @@
+# AGENTS.md — nemo-pc
+
+Règles pour les agents IA (Claude Code, Codex…) et pour toute personne qui travaille sur ce dépôt.
+Vue d'ensemble de Nemo : dépôt `moidefr/nemo-docs` (`ARCHITECTURE.md`).
+
+## Commandes
+- Tests : `dotnet test -c Release` (SDK .NET 9, voir `global.json`).
+- Installer / mettre à jour l'app : `scripts/install.ps1` (télécharge le dernier build CI réussi de `main`). **Il arrête l'app de blocage, qui tourne en administrateur** : à lancer par l'élève ou avec son accord explicite, jamais en silence.
+
+## Règles de travail
+- Cette machine n'est pas la machine principale : chaque changement est **commité ET poussé**, avec un message clair.
+- **Le build Windows n'est construit que par la CI** (workflow `Nemo PC`, version `0.1.<n° de build>`) : on ne compile pas une version à installer sur une machine.
+- Une branche par sujet (`feature/…`, `fix/…`), fusion par pull request, **branche supprimée après fusion**.
+- **Documentation toujours à jour** : tout changement de comportement met à jour `README.md`.
+- **Changement de doc seule** : ajouter `[skip ci]` au message de commit (sinon un build complet est relancé).
+- Si une demande de nouvelle fonction arrive alors qu'un point plus important ou plus grave est en attente, le dire avant de commencer.
+- Ne jamais écrire de secret (jetons, clés) dans le dépôt, un brief ou un message de commit.

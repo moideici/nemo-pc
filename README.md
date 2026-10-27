@@ -43,7 +43,7 @@ verrou, démarrage auto) est en C#.
 | Serveur + site (Cloudflare) | moidefr/nemo-https | MCP, cours, planning, API | automatique par la CI à chaque fusion sur `master` |
 | App PC Windows | moidefr/nemo-pc | surveillance et blocage, sessions sur le PC | `scripts/install.ps1` (dernier build CI) |
 | App Android | moidefr/nemo-app | app téléphone | `scripts/update-app.ps1` (dernier APK construit par la CI) |
-| Charte graphique | dossier local `nemo/` (hors dépôt) | identité visuelle | n/a |
+| Charte + architecture | moidefr/nemo-docs | identité visuelle, vue d'ensemble (`ARCHITECTURE.md`) | n/a |
 
 `scripts/update-app.ps1` appartient à la brique Android ; il n'est pas dans ce dépôt PC.
 
