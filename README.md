@@ -1,30 +1,69 @@
 # nemo-pc
 
+Dernière mise à jour: 27/10/2026
+
+## Sommaire
+
+- [Écosystème Nemo](#écosystème-nemo)
+- [Comment ça marche](#comment-ça-marche)
+- [IA native et Phiby](#ia-native-et-phiby-21102026)
+  - [Comptes multiples, migration, interface et animations](#comptes-multiples-migration-interface-et-animations-22102026)
+  - [Phiby : contexte, tests et actions](#phiby--contexte-tests-et-actions)
+- [Une session par créneau, entre appareils](#une-session-par-créneau-entre-appareils)
+- [Garde-fous](#garde-fous-pour-ne-jamais-tenfermer)
+- [Démarrage depuis le planning](#démarrage-depuis-le-planning)
+- [Concentration et blocage des sites](#concentration-et-blocage-des-sites)
+- [Limites](#limites-à-connaître)
+- [Installer et mettre à jour](#installer)
+- [Développement](#développement)
+- [Structure](#structure)
+- [Logo et bandeau vivants](#logo-et-bandeau-vivants)
+- [Charte graphique](#charte-graphique)
+
 App Windows de révision espacée : elle lit ton **planning** sur le serveur
-[nemo-https](../nemo-https) (emploi du temps EcoleDirecte − tes plages indisponibles → créneaux de révision), et
+[nemo-https](https://github.com/moidefr/nemo-https) (emploi du temps EcoleDirecte − tes plages indisponibles → créneaux de révision), et
 **à l'heure d'une session, elle verrouille le PC** — façon contrôle parental — jusqu'à ce que tu aies fini la
 session (ou que le créneau se termine).
 
-La session elle-même est construite par **Claude** (via le connecteur MCP `nemo`), pas générée à froid : le verrou
-s'ouvre sur une conversation Claude en plein écran (dans le même WebView2), avec un prompt pré-rempli — tu peux
-ajouter des précisions puis valider. Une fois que Claude a publié un exercice/parcours, l'app bascule automatiquement
-dessus (toujours verrouillé). Les exercices sont exactement ceux du téléphone. Le « cœur natif » (planificateur,
+La session elle-même est construite par **l'assistant choisi**, avec les outils MCP Nemo : soit le site de Claude
+ou ChatGPT dans WebView2 (mode par défaut), soit un fournisseur natif OpenAI, Gemini ou Claude configuré dans
+**Réglages → IA et comptes**. Le mode natif revient au site de l'assistant si la construction échoue.
+La préparation peut commencer avant le créneau ; si un autre appareil l'a déjà préparé, le PC reprend son lien.
+Une fois l'exercice/parcours publié, l'app bascule automatiquement dessus (toujours verrouillée).
+Les exercices sont exactement ceux du téléphone. Le « cœur natif » (planificateur,
 verrou, démarrage auto) est en C#.
+
+> Historique : le verrou s'ouvrait uniquement sur `claude.ai/new`, avec un prompt pré-rempli à préciser puis valider.
+> Les mentions de Claude ci-dessous décrivent ce parcours historique ; le site de l'assistant peut aussi être ChatGPT.
+
+## Écosystème Nemo
+
+| Brique | Dépôt | Rôle | Mise à jour |
+|---|---|---|---|
+| Serveur + site (Cloudflare) | moidefr/nemo-https | MCP, cours, planning, API | automatique par la CI à chaque fusion sur `master` |
+| App PC Windows | moidefr/nemo-pc | surveillance et blocage, sessions sur le PC | `scripts/install.ps1` (dernier build CI) |
+| App Android | moidefr/nemo-app | app téléphone | `scripts/update-app.ps1` (dernier APK construit par la CI) |
+| Charte graphique | dossier local `nemo/` (hors dépôt) | identité visuelle | n/a |
+
+`scripts/update-app.ps1` appartient à la brique Android ; il n'est pas dans ce dépôt PC.
 
 ## Comment ça marche
 
 ```
 nemo-https (serveur)                      nemo-pc (ce PC)
-  /api/plan  ────────────────────────►  planning (cache disque, hors ligne 24 h)
-                                        à l'heure d'une session :
-                                        verrou plein écran → claude.ai/new (prompt pré-rempli)
-                                        toi + Claude (MCP nemo) construisez la session
-  /api/exercises/recent?since= ◄──────  poll jusqu'à ce que Claude ait publié quelque chose
+  /api/plan  ────────────────────────►  planning (cache disque, fiable 24 h par défaut)
+                                        avant / à l'heure d'une session :
+  /api/slot/claim ◄─────────────────  réclame le créneau partagé (PC et téléphone)
+                                        reprend le lien prêt, attend l'autre appareil ou construit ici
+                                        (fournisseur natif ou site de l'assistant, outils MCP Nemo)
+  /api/slot ; /api/exercises/recent   attend le lien du créneau / la publication
                                         bascule → page de l'exercice (toujours verrouillé)
   /api/exercise/:id/result ◄──────────  la page envoie le résultat ─► déverrouillage
 ```
 
-- **Prévenu 2 min avant** (notification de la barre des tâches), puis verrou plein écran sur **tous** les écrans.
+- **Prévenu avant le créneau** (notification de la barre des tâches), puis verrou plein écran sur **tous** les écrans.
+  Le préavis est réglé par `settings.warnLeadMinutes` du planning (`GET /api/plan/config`), **5 min par défaut**.
+  L'ancienne indication « 2 min avant » est obsolète. La pré-construction démarre au même moment.
 - **Fin de session : la page de résultats reste à l'écran.** Dès que la session est menée au bout, le PC est libéré
   (écrans secondaires rendus, fenêtre ordinaire, plus de premier plan forcé) mais le bilan de la page reste affiché ;
   **« Retour à Claude »** (bouton du bandeau, et bouton de la page elle-même via `backToClaude()`) bascule cette même
@@ -35,7 +74,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   construction avec Claude.
 - **PC allumé ou réveillé pendant un créneau** (éteint ou en veille pendant le préavis, ou l'app vient de démarrer) :
   **il se verrouille aussitôt** (depuis le 12/10/2026 ; avant, une simple notification « Reprendre »). Claude construit
-  alors la session sur l'écran de verrou, comme d'habitude. Un créneau à moins de 5 min de sa fin n'est pas rattrapé.
+  alors la session sur l'écran de verrou, comme d'habitude. Un créneau à moins de 5 min de sa fin n'est pas rattrapé
+  par défaut (`settings.minRemainingToStartMinutes`, configurable sur le serveur).
   Interrompu en cours de route (session déjà construite) : reprise **verrouillée** sur le même exercice si le créneau
   est toujours d'actualité, sinon (heure neutre) une fenêtre propose de reprendre ou de repartir de zéro ; un nouveau
   créneau actif abandonne l'ancien sans rien demander. Verrouillage désactivé ou suspendu : simple proposition, sans verrou.
@@ -44,13 +84,13 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   (`LockSetupCheck`, testé) : planning jamais lu (serveur injoignable ou jeton refusé → clic : Paramètres), Nemo ne
   démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
   en cache trop vieux, aucun créneau à venir (clic : page Planning). Une pause n'en est pas une : elle a une fin.
-- **Fenêtre principale Nemo** : accueil, assistant, planning, concentration/limites et réglages. Lancement normal :
+- **Fenêtre principale Nemo** : Accueil, Ma session, Phiby, Planning, Protection et Réglages. Lancement normal :
   l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Double-cliquer l'icône système ou
   relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives.
 - **Bouton « Ouvrir l'app Nemo » du site** : le petit serveur local (127.0.0.1:58734) répond `/ping` avec `open:true` et accepte `POST /open`
   — réservé aux pages du site Nemo configuré (`LocalOpenPolicy`, en-tête `Origin`, testé) — qui ouvre la fenêtre principale.
 - **Couleurs de la fenêtre principale** : une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre),
-  des cartes colorées (modèles de session jaune/vert/ciel, assistant corail/rose…), une couleur par JOUR dans le planning, l'assistant choisi en
+  des cartes colorées (session principale désormais rose ; ancien accueil : modèles jaune/vert/ciel), une couleur par JOUR dans le planning, l'assistant choisi en
   corail (Claude) ou vert (ChatGPT). Tout texte sur fluo est à l'encre fixe, lisible en clair comme en sombre.
 - **Réglages communs (14/10/2026)** : le **mode confort** (thème clair/sombre forcé, appliqué dès le lancement depuis `prefs.json`) et les **heures calmes**
   (pas d'annonce de révision ni de préavis, jamais le verrou) se règlent UNE fois sur le site (« Réglages et outils ») et valent pour le site, le téléphone et
@@ -65,26 +105,31 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Session en stock (17/10/2026)** : une session construite dont la **première question n'a même pas été faite** (aucune réponse reçue de la page) reste « en stock » **36 heures** au lieu de 2 :
   au prochain « Lancer ma session », l'app propose de la reprendre (« Une session déjà préparée t'attend ») avant d'en reconstruire une. Dès la première réponse, elle redevient une session commencée (2 h).
   Code : `FreeResumable.Unstarted` / `IsFresh`, `SessionRunner.RunFreeWindowAsync`.
-- **Modèle de l'assistant (16/10/2026)** : Réglages → « Modèle de l'assistant » : Claude (Haiku, Sonnet, Opus **et l'effort**, faible / moyen / élevé),
+- **Modèle de l'assistant du site (16/10/2026)** : Réglages → Assistant du site → « Modèle de l'assistant » : Claude (Haiku, Sonnet, Opus **et l'effort**, faible / moyen / élevé),
   ChatGPT (le plus petit, ou réflexion). Le choix est fait dans le menu de la page de l'assistant, avant d'écrire la demande (`NemoPc.Core/Assistants/ModelChoice.cs` :
   motifs en français et en anglais, script `ModelPicker` ; **au mieux** : si la page a changé, il s'arrête sans rien casser et le résultat — `ok:model`, `no-button`,
   `no-model`… — est écrit dans le journal, ligne « Modèle (… ) »). **En arrière-plan** (pré-construction d'une session, détection des contrôles) l'app prend par
   défaut **le plus petit modèle** (case à décocher). « Par défaut » ne change rien.
-- **Détection des contrôles (16/10/2026)** : une fois par jour au plus (toutes les 22 h, retentée après 3 h si ratée), quand rien d'autre ne se passe (ni verrou,
+- **Détection des contrôles (16/10/2026)** : toutes les 22 h au plus (retentée après 3 h si ratée), quand rien d'autre ne se passe (ni verrou,
   ni construction, ni heures calmes), l'app ouvre l'assistant **hors écran** avec le plus petit modèle et lui fait lire les énoncés de tes devoirs
   (`/nemo-prompt-scan-exams`) : il déclare lui-même les contrôles à **date sûre** sur la page Contrôles (outils `declare_exam` / `finish_exam_scan` du serveur) et l'app
-  te le dit par une notification. Case « Détecter mes contrôles… » dans Réglages. Code : `ExamScanner.cs`, `SessionRunner.MaybeScanExamsAsync`.
-- **Accueil « Mon espace » (15/10/2026)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/40 min,
+  te le dit par une notification. Avec un fournisseur natif configuré, il est essayé d'abord ; le site reste le repli.
+  Case « Détecter mes contrôles… » dans Réglages → Assistant du site. Code : `ExamScanner.cs`, `SessionRunner.MaybeScanExamsAsync`.
+- **Accueil « Mon espace » (15/10/2026, disposition revue depuis)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/40 min,
   matière facultative, « Lancer ma session », « Revoir aujourd'hui », « Approfondir »), les **chiffres de la semaine** (note sur 20, série, exercices,
-  questions), l'**activité sur 14 jours**, une **carte par matière** (anneau du dernier score, tendance, bouton « Réviser » qui prépare la session sur
-  elle) et, à droite, **aujourd'hui** (prochaine séance avec compte à rebours, prochain contrôle, bilan, notions à revoir, raccourcis). Les chiffres
+  questions) et l'**activité sur 14 jours** à droite de la session. En dessous : les **matières en liste** (score, tendance, bouton « Réviser »)
+  et les tuiles **Phiby** (question envoyée depuis l'accueil) et **aujourd'hui** (prochaine séance avec compte à rebours, prochain contrôle, bilan, notions à revoir, raccourcis).
+  L'ancienne disposition « une carte par matière et aujourd'hui à droite de la session » est remplacée. Les chiffres
   viennent de `GET /api/me/overview` (les mêmes que le site et le téléphone), relus chaque minute ; sans eux (serveur ancien ou injoignable) la session
   reste disponible. Code : `HomeDashboard.cs`, `RingMark.cs`, `Api/Overview.cs` ; aperçu sans serveur : `NemoPc.exe --preview home --shot accueil.png`
-  (`NEMO_PREVIEW_SCROLL=1000` pour voir le bas).
+  (en PowerShell, `$env:NEMO_PREVIEW_SCROLL = '1000'` pour voir le bas).
+  `SubjectCleaner` fusionne les variantes de matières, écarte les libellés génériques et limite l'affichage à 12 matières sans supprimer les données serveur.
 - **Section « Ma session »** (ex-« Assistant », même nom et même couleur que sur le téléphone et le site) : assistant, préparer un contrôle, examen blanc,
   bilan de la semaine (pages du site dans la fenêtre intégrée). Les commandes portent `appareil:pc` (le serveur adapte la forme à un grand écran).
 - **Modèles de session** : session complète, revoir aujourd'hui ou approfondir, avec durée et matière facultative.
   Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
+  `GenerationView` montre le texte de génération en direct derrière deux jeux pour patienter (**Bulles**, **Paires**) ;
+  `StreamPreview` rend aussi lisibles les arguments d'outils reçus en flux. La séance s'ouvre dès sa publication.
 - **Assistant sans modèle** : ouvre Claude ou ChatGPT dans Nemo sans remplir ni envoyer de message. La détection
   de publication reste active. Après « Retour à l'assistant », elle reprend pour permettre de demander un autre test.
   Les liens d'anciens exercices et les boutons ChatGPT restent utilisables pendant toute la conversation.
@@ -108,7 +153,9 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgpt.com) piloté dans WebView2. Deux ajouts, qui ne remplacent rien : le mode
 historique reste le défaut, et sert de repli.
 
-- **Fournisseurs natifs** (`NemoPc.Core/Ai/`) : l'app appelle elle-même le modèle, sans aucune page à l'écran. Réglages → « Fournisseurs d'IA ».
+- **Fournisseurs natifs** (`src/NemoPc.Core/Ai/`) : l'app appelle elle-même le modèle, sans aucune page à l'écran. Réglages → **IA et comptes**, bloc « Fournisseurs et comptes »
+  (ancien intitulé « Fournisseurs d'IA »).
+
   | Fournisseur | Connexion | Appel |
   |---|---|---|
   | OpenAI (abonnement ChatGPT) | **code d'appareil** (`OpenAiDeviceAuth`, même flux que le CLI Codex : `auth.openai.com`, jetons renouvelés tout seuls) | `chatgpt.com/backend-api/codex/responses` |
@@ -117,25 +164,32 @@ historique reste le défaut, et sert de repli.
 
   **L'abonnement Claude Pro/Max n'est pas utilisable ici** (interdit hors des outils d'Anthropic) ; l'abonnement Gemini non plus (Google l'interdit aux logiciels
   tiers) : Claude garde le site, ou une clé d'API. Clés et jetons sont chiffrés avec DPAPI dans `secrets.json` (`SecretVault`), jamais journalisés.
-- **Construire les sessions sans le site** : Réglages → « Qui construit mes sessions ». Le modèle reçoit la même demande que sur le site (la commande
+- **Construire les sessions sans le site** : Réglages → IA et comptes → « Qui construit mes sessions ? ». Le modèle reçoit la même demande que sur le site (la commande
   `/nemo-prompt-…` écrite en consigne, comme pour ChatGPT) et les mêmes outils du serveur Nemo par **MCP** (`McpClient`, même adresse que le connecteur). La
   publication est détectée comme avant (`/api/exercises/recent`). **Repli automatique sur le site de l'assistant** si le fournisseur échoue ou s'arrête sans
   rien publier (verrou, session libre, pré-construction, détection des contrôles : `NativeBuildRun`). En arrière-plan : le plus petit modèle du fournisseur.
 - **Modèle et effort** par fournisseur (champ libre pour le modèle : un nouveau modèle se tape sans mise à jour de Nemo). Effort : auto / faible / moyen / élevé.
+  Les menus utilisent désormais **la liste lue chez le fournisseur**, gardée dans `models-catalog.json` (fraîcheur : 12 h),
+  avec une liste de secours sans compte connecté. « Actualiser les modèles » relit cette liste ; un échec garde la précédente.
+  Si un modèle enregistré n'y existe plus, le premier modèle proposé prend sa place ; les efforts proposés suivent ceux du modèle quand ils sont connus.
 - **Phiby, le compagnon de révision** : raccourci clavier **global** (défaut `Ctrl+Alt+P`, modifiable ; `Ctrl+Alt+Espace` est pris par l'app Claude) qui ouvre un
-  panneau de 1/6 de la largeur de l'écran, toute la hauteur, collé au bord droit, au premier plan, sur l'écran de la fenêtre que tu utilisais. Pendant que tu tapes
+  panneau collé au bord droit, au premier plan, sur l'écran de la fenêtre que tu utilisais. L'ancienne indication « 1/6 de la largeur, toute la hauteur »
+  était approximative : il occupe la hauteur de travail disponible et vise 1/6 de la largeur, avec un minimum de 400 unités logiques et un plafond de la moitié de cette largeur.
+  Le test utilise un panneau élargi. Pendant que tu tapes
   ta question, tu choisis fournisseur, modèle, effort, prof (auto ou une matière) et ce que Phiby peut voir. Il ouvre dès l'appui sur le raccourci : prénom et outils
   Nemo sont préparés pendant que tu écris.
-  - **Autorisations** (cases en haut du panneau, valeurs par défaut dans Réglages → Phiby) : *Écran* (captures), *Dossier* (UN dossier de cours, rien au-dessus :
+  - **Autorisations** (désormais dans le menu **+**, valeurs par défaut dans la section **Phiby**) : *Écran* (captures), *Dossier* (dossier de cours, rien au-dessus :
     `SafePath` refuse `..`, chemins absolus et liens/jonctions), *Presse-papiers*, *Cours Nemo* (outils Nemo **en lecture seule** : jamais de publication).
     Relues à chaque appel d'outil ; un outil refusé dit au modèle quelle case cocher.
-  - **Sécurité** : lecture seule (aucun clic, frappe ni commande) ; le panneau est exclu des captures par Windows ; une fenêtre au titre sensible (gestionnaire de mots
+  - **Sécurité** : l'ancienne règle « lecture seule, aucun clic ni frappe » est **obsolète** : les actions sont possibles avec les autorisations décrites ci-dessous,
+    désactivées par défaut. Les outils *Cours Nemo* restent en lecture seule. Le panneau est exclu des captures par Windows ; une fenêtre au titre sensible (gestionnaire de mots
     de passe, « mot de passe », « paiement »…) n'est jamais capturée ; pas de Phiby pendant un verrou de révision ; seules les 2 dernières captures restent en mémoire.
   - **Dossier de cours** : texte, images et PDF (envoyé tel quel au modèle) ; `chercher_dans_dossier` cherche dans les noms ET le contenu (cours mal rangés).
   - **Méthode du prof** : *entre-deux* (défaut : étape par étape, sauf si tu forces — bouton « Donne la réponse » ou tes mots), *toujours étape par étape*, *direct*.
   - Code : `PhibyController`, `PhibyWindow`, `PhibyNative` (raccourci, capture), `Core/Ai/Phiby*.cs` (outils, consigne, conversation : testés sans fenêtre).
-- **Limites connues** : les protocoles OpenAI, Gemini et Claude sont testés avec de faux serveurs et vérifiés contre les vrais points d'accès (codes d'erreur d'authentification
-  attendus), mais **pas encore avec un compte connecté** : le premier essai réel est la vraie validation (le journal dit quoi). Le mode « site Gemini » (gemini.google.com
+- **Limites connues** : les protocoles OpenAI, Gemini et Claude ont des tests avec de faux serveurs. **Note historique du 21/10 :** les points d'accès avaient été vérifiés
+  avec les erreurs d'authentification attendues, mais pas avec un compte connecté. Ce constat d'essai n'est pas vérifiable dans le dépôt ; les boutons *Tester* et la migration
+  permettent aujourd'hui de vérifier un compte connecté. Le mode « site Gemini » (gemini.google.com
   avec le connecteur Nemo) n'est pas fait : les connecteurs MCP personnalisés de l'app Gemini grand public semblent réservés à certains forfaits.
 - Aperçus : `NemoPc.exe --preview phiby|phibypage|ia --theme dark|light --shot fichier.png`.
 
@@ -147,29 +201,80 @@ historique reste le défaut, et sert de repli.
   (un seul compte ChatGPT, une clé par fournisseur) deviennent « Compte principal » au premier lancement. Pour un 2e compte ChatGPT, se déconnecter de ChatGPT dans le navigateur avant d'ouvrir la page du code.
 - **Migrer de l'ancien système ChatGPT** (`MigrationWindow`, `ChatGptMigration`, `AiHealthCheck`) : UN bouton (Réglages → IA et comptes, proposé tant que ChatGPT passe par son site). Il connecte le compte (code
   d'appareil), pose une vraie question au modèle, joint les vrais outils Nemo (`prepare_full_session` et `publish_session` doivent exister), puis bascule sessions et Phiby sur OpenAI avec le modèle équivalent
-  (réglage « plus petit » → gpt-5-mini effort faible, « réflexion » → gpt-5.1 effort élevé, sinon gpt-5.1 moyen). **Rien n'est basculé si le test échoue**, l'ancien système reste le repli, et la migration s'annule d'un clic.
+  (réglage « plus petit » → le plus petit modèle du catalogue, effort faible ; « réflexion » → le premier modèle proposé, effort élevé ; sinon le premier et l'effort par défaut).
+  L'ancien exemple fixe « gpt-5-mini / gpt-5.1 » ne décrit plus le choix avec catalogue ; les noms de secours ne servent qu'en l'absence de liste.
+  **Rien n'est basculé si le test échoue**, l'ancien système reste le repli, et la migration s'annule d'un clic.
 - **Phiby, page web locale** (`Assets/Phiby`, WebView2) : même rendu que les questions et réponses du site — Markdown complet (titres, listes, tableaux, citations, code avec bouton *Copier*) et maths KaTeX
   (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`) avec les mêmes bibliothèques (markdown-it, KaTeX, embarquées hors ligne, licences dans `Assets/Phiby/vendor/LICENSES.txt`). Choix personnalisés (pastilles de fournisseur, jauge d'effort à 4 crans,
-  menus de modèle et de prof, tuiles d'autorisations), roses déclinés, thème clair/sombre, réponse qui s'écrit en direct, un compte au choix quand il y en a plusieurs. La page se précharge hors écran 4 s après
+  menus de modèle et de prof, autorisations désormais dans le menu **+** — les anciennes tuiles ont été remplacées), roses déclinés, thème clair/sombre, réponse qui s'écrit en direct, un compte au choix quand il y en a plusieurs. La page se précharge hors écran 4 s après
   le démarrage : le raccourci ouvre le panneau instantanément. Les choix se replient en une ligne dès la première question.
 - **Interface principale** : barre latérale par groupes (Réviser · Organiser · Réglages) avec l'état de l'IA et de la connexion toujours visibles ; réglages en onglets (Profil · IA et comptes · Assistant du site · Système) ;
   accueil refait (bandeau de bienvenue avec pastilles « sessions » et « Phiby », session en grand, chiffres de la semaine en un bloc, côté « aujourd'hui » plus sobre, Phiby en rose) ; composants communs dans `Ui.cs`
   (sélecteur à segments, pastilles, panneaux). Menu de la barre des tâches rangé : Ouvrir Nemo / Phiby · état · Réviser / Planning / Assistant · Réglages · Quitter.
-- **Animations** (`Intro.cs`, `Motion.cs`) : démarrage de l'app (carte de la marque, « nem● » qui rebondit, ondes et confettis aux couleurs de la charte, ~2,4 s, clic ou Échap pour passer) — pas au démarrage de
-  Windows (`--tray`) ; départ d'une session (verrouillée ou libre : voile, bulle qui tombe en s'écrasant, « C'est parti ! », durée et matière) ; petit signe animé au début et à la fin d'un mode concentration
+- **Animations** (`Welcome.cs`, `Intro.cs`, `Motion.cs`) : démarrage de l'app (« Bienvenue » qui sort du flou lettre par lettre puis se disperse, avec le bureau flouté derrière) — pas au démarrage de
+  Windows (`--tray`) ; départ d'une session (verrouillée ou libre : même effet, « C'est parti ! », durée et matière).
+  Historique remplacé : carte « nem● », ondes et confettis au lancement, bulle qui tombe au départ de session.
+  Petit signe animé au début et à la fin d'un mode concentration
   (école = inclusion, maison = exclusion), pas dans les 20 premières secondes ni pendant les heures calmes. Tout est coupé quand Windows désactive les animations ou que le mode confort du profil demande « mouvement réduit ».
-  Aperçus : `NEMO_PREVIEW_DELAY=1500 NemoPc.exe --preview splash|intro|introfull|toast|toastend|migration --shot f.png`.
-- Captures de la vraie fenêtre principale (développement) : `NEMO_SHOT_HOME=f.png NEMO_SHOT_SECTION="Réglages:ia" NemoPc.exe`.
+  Aperçus avec le binaire installé : `NemoPc.exe --preview splash --shot f.png` (remplacer `splash` par `intro`, `introfull`, `toast`, `toastend` ou `migration`).
+  En PowerShell, régler le délai avec `$env:NEMO_PREVIEW_DELAY = '1500'` avant de lancer l'exécutable.
+- Captures de la vraie fenêtre principale : en PowerShell, `$env:NEMO_SHOT_HOME = 'f.png'`, puis `$env:NEMO_SHOT_SECTION = 'Réglages:ia'`, puis lancer `NemoPc.exe`.
+  Les anciennes formes `NEMO_PREVIEW_DELAY=1500 NemoPc.exe …` et `NEMO_SHOT_HOME=f.png …` étaient une notation de shell Unix, pas des commandes PowerShell.
+
+### Phiby : contexte, tests et actions
+
+- **Contexte dans le menu +** : écran, presse-papiers, cours Nemo, dossier de cours, **fichier ouvert détecté** et **un autre dossier pour cette conversation**.
+  Le fichier doit être enregistré et reconnaissable (Word, Excel, PowerPoint, lecteurs PDF, LibreOffice, Bloc-notes ; `OpenDocuments.cs`).
+  Les fichiers Office `.docx`, `.xlsx`, `.pptx` sont lus comme texte ; le PDF est envoyé au modèle. Les accès au dossier restent bornés par `SafePath`.
+  Fournisseur, modèle et effort sont regroupés sur une ligne ; le prof a la couleur de sa matière. Le raccourci ouvre le panneau depuis le bord droit,
+  puis le range au deuxième appui, **même si tu as cliqué dans une autre fenêtre**.
+- **Commandes au /** : `/indice`, `/etapes`, `/corrige`, `/reponse`, `/prof`, `/teste-moi`, `/nouveau`.
+  `/teste-moi` ouvre le réglage du test (durée, nombre de questions, QCM / réponses libres / mélange, niveau, indices), puis affiche
+  l'énoncé et les réponses côte à côte. Les réponses numériques séparent **valeur et unité** ; les réponses rédigées sont corrigées par le modèle.
+  Minuteur facultatif, série de bonnes réponses, jusqu'à **3 indices pour le test**, et bilan final (`PhibyTest.cs`, `Assets/Phiby/phiby.js`).
+- **Contrôler mon PC** : autorisation du menu +, désactivée par défaut ; demande aussi l'accès à l'écran et une capture préalable.
+  Phiby peut déplacer la souris, cliquer, faire glisser, défiler, taper et utiliser des raccourcis, par enchaînements de **20 actions maximum**.
+  Échap ou un mouvement de souris de l'élève permet de l'arrêter. Les fenêtres sensibles, le panneau de Phiby et les raccourcis dangereux
+  (touche Windows, Alt+F4, Ctrl+Alt+Suppr, Ctrl+Maj+Échap) sont refusés (`PhibyControl.cs`, `PhibyControlWindows.cs`).
+- **Modifier mes fichiers** : autre autorisation du menu +, désactivée par défaut. Chaque création, remplacement de passage ou réécriture d'un fichier texte
+  dans un dossier autorisé affiche une proposition avec **Autoriser / Refuser** dans la conversation. Sans accord, rien n'est écrit.
+  L'ancienne version est gardée dans `%LOCALAPPDATA%\NemoPc\phiby-sauvegardes` ; programmes, scripts, Word, PDF et images ne sont pas modifiables par cet outil.
+- **Actions visibles en direct** : historique des outils, bulle qui indique le travail en cours, touches et clics affichés pendant le contrôle du PC,
+  puis focus rendu à la saisie. Le prof peut masquer ou réafficher les boutons de suite avec l'outil `suggestions` (`ToolStepDescriber`, `ControlOverlay`).
+
+## Une session par créneau, entre appareils
+
+Depuis les changements du 25/10, **un seul appareil prépare la session du créneau du planning**, téléphone compris (`SharedSlots.cs`, `SessionRunner.cs`).
+
+- Avant la construction, le PC réclame le créneau (`POST /api/slot/claim`). S'il a la main, il génère et envoie un signe de vie toutes les **45 s**,
+  puis publie le lien (`/api/slot/publish`) ou rend la main en cas d'échec (`/api/slot/release`).
+- Si un autre appareil prépare déjà, le PC attend son lien et revérifie toutes les **10 s**, pendant **6 min au plus**.
+  Il peut reprendre la construction si l'autre disparaît. Le lien du créneau (`GET /api/slot`) est recherché en priorité ; le suivi des publications récentes reste le repli.
+- Session déjà prête : elle s'ouvre ici, sans autre génération. **Faite ici = faite partout** (`/api/slot/done`) : le créneau déjà fait n'entraîne plus de verrou automatique.
+  Pendant un verrou, le PC vérifie toutes les **30 s** si la session a été faite ailleurs, et se libère si c'est le cas.
+- Le **bail de verrou** (`/api/lock/lease`, `/api/lock/release`) coordonne aussi PC et téléphone : un refus explicite empêche le verrou ici.
+  Si le serveur est absent ou ancien, ces appels se replient sur le fonctionnement local :
+  l'unicité de génération et de verrou entre appareils dépend donc d'un serveur joignable et à jour.
+- **« L'élève est devant ce PC »** : chaque sync envoie `active`, vrai si Windows a reçu une action clavier/souris il y a moins de **2 min**
+  (`UserPresence.cs`), faux si l'information est illisible. Le serveur peut s'en servir pour **Mes appareils** et pour orienter la notification « Ta session est prête »
+  vers l'appareil utilisé. Ce signal de présence ne remplace pas les règles du planning.
 
 ## Garde-fous (pour ne jamais t'enfermer)
 
 Ils sont dans le cœur testé (`NemoPc.Core`) :
 
-- **Jamais de verrou sans planning fiable** : si le serveur dit `reliable:false` (EcoleDirecte injoignable, emploi du
-  temps de plus de 48 h) ou si le planning en cache a plus de 24 h → aucun verrou.
-- **Plafond dur** : le verrou ne dépasse jamais l'heure de fin du créneau, ni 95 min quoi que dise le serveur.
+- **Jamais de verrou automatique sans planning fiable** : si le serveur dit `reliable:false` (EcoleDirecte injoignable, emploi du
+  temps trop ancien) ou si le planning en cache dépasse l'âge autorisé → aucun verrou automatique.
+  **24 h est le repli local** ; `settings.planTrustMaxAgeHours` reçu de `/api/plan/config` peut le changer.
+  L'ancienne mention « emploi du temps de plus de 48 h » décrit une règle serveur, pas une constante vérifiée par le PC.
+- **Plafond dur** : le verrou ne dépasse jamais l'heure de fin du créneau ni le plafond reçu du serveur
+  (`settings.lockMaxDurationMinutes`). **95 min est le repli local**, pas un maximum imposé quoi que dise le serveur
+  (ancienne formulation obsolète). Ces réglages sont relus avec le planning, toutes les 5 min.
 - **Jamais de verrou sans page à afficher** : si la page de révision reste inaccessible (serveur en panne, hors ligne,
   WebView2 qui ne démarre pas en 20 s), le PC est libéré.
+- **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour.
+  Une réserve de moins de **7 jours** peut servir si la construction échoue entièrement avant tout exercice affiché (`RefreshReserveExerciseAsync`, `ReserveMaxAge`).
+  Elle est distincte de la session libre « en stock » de 36 h.
 - **Une coupure en pleine session ne la fait plus perdre** : la page pré-charge *toutes* les étapes du parcours
   (service worker de nemo-https) et l'annonce à l'app (`offlineReady`). Tant que c'est le cas, une page injoignable
   ne libère JAMAIS le PC : on réessaie toutes les 5 s (« Connexion perdue — nouvelle tentative… ») jusqu'au retour du
@@ -184,8 +289,8 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   conversation (même profil WebView2 que le verrou, donc déjà connectée). Une session finie sur un AUTRE PC (verrou
   partagé) ouvre Claude directement, comme avant. Jamais quand le créneau se termine simplement ou que la page était
   inaccessible.
-- Une session **déjà traitée** ne reverrouille pas (même après un redémarrage de l'app) ; un créneau presque fini
-  (moins de 5 min) n'est pas rattrapé au réveil du PC.
+- Une session **déjà traitée** ne reverrouille pas automatiquement (même après un redémarrage de l'app) ; un créneau presque fini
+  (moins de 5 min par défaut, réglage `minRemainingToStartMinutes`) n'est pas rattrapé au réveil du PC.
 - Si la préparation d'une session échoue 3 fois, elle est abandonnée **sans verrou**.
 
 ## Démarrage depuis le planning
@@ -194,7 +299,7 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
 
 - **Sync toutes les 10 s.** Le PC ne peut pas être joint directement : il interroge le serveur
   (`POST /api/pc/sync`, avec son état — `idle`, `starting`, `locked` ou `free` — et sa version). C'est aussi le témoin
-  de présence (« PC connecté / vu il y a… » sur la page) et le canal des réglages du verrouillage.
+  de présence (« PC connecté / vu il y a… » sur la page, identifiant d'appareil et indicateur `active` pour **Mes appareils**) et le canal des réglages du verrouillage.
 - **Une demande est réclamée une seule fois** : le serveur la remet au premier sync qui suit, les suivants renvoient
   `request: null`. Le PC y répond toujours (`POST /api/pc/ack`) : `started`, ou `refused` avec `busy` (déjà verrouillé,
   en démarrage ou dans une session libre) ou `error` (le démarrage a échoué, détail joint ; le PC n'est jamais laissé
@@ -215,7 +320,25 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
   des tâches dit « Verrouillage suspendu jusqu'à … » ou « Verrouillage désactivé ».
 - **Silencieux.** Une panne du sync n'affiche rien et ne change rien : une seule ligne de journal par panne (pas une
   toutes les 10 s), jamais de notification. Le verrou et la logique hors ligne (grâces de 45 s et 3 min, planning en cache
-  24 h) n'en dépendent pas.
+  24 h par défaut) n'en dépendent pas. En revanche, constater qu'une session a été faite sur un autre appareil dépend bien d'une synchronisation réussie.
+
+## Concentration et blocage des sites
+
+La section **Protection** affiche les protections actives et les limites du jour ; « Gérer les protections » ouvre la page `/focus` du site.
+`FocusRunner` relit la configuration toutes les **5 min**, évalue le mode toutes les **15 s** et applique les fermetures d'applications toutes les **2 s**.
+
+- **École (inclusion)** : ferme les applications à fenêtre hors liste autorisée. L'Explorateur, Nemo, WebView2 et `dwm` sont épargnés (`ProcessWatchdog`).
+- **Maison (exclusion)** : bloque les domaines par le fichier Windows `hosts`. Le premier besoin de blocage demande une élévation UAC
+  pour installer le surveillant `NemoPcHostsHelper` ; l'app principale reste sans privilèges (`HostsBlocker`).
+- **Extension Zen/Firefox** (`zen-extension/`, manifeste v2, version **1.0.0**) : interroge `http://127.0.0.1:58734/blocklist` toutes les **5 s**
+  et annule les requêtes vers les domaines bloqués et leurs sous-domaines, même si le navigateur contourne le fichier `hosts`.
+  Le popup montre l'état de la liaison et les domaines ; un `!` signale que Nemo est injoignable. Dans ce cas, l'extension cesse de bloquer.
+  Le script d'installation PC n'installe pas cette extension.
+- **Sortie d'urgence du mode concentration** : pause de **5 min**, **2 fois par jour**, compteur partagé par profil entre appareils
+  (`/api/emergency`, `/api/emergency/use`) ; si le serveur ne répond pas, repli sur le compteur local (`EmergencyExits`).
+  Pendant un verrou de révision ou un bypass, le mode concentration et les limites de temps n'appliquent pas de blocage.
+
+Les limites quotidiennes par site ou application et leur méthode de décompte sont détaillées dans [Développement](#développement).
 
 ## Limites (à connaître)
 
@@ -230,13 +353,21 @@ Blocage des touches Win/Alt+Tab et relance automatique si l'app est tuée : phas
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-**L'app n'est construite que par GitHub Actions** (`.github/workflows/pc-build.yml` : tests puis publication Release
+**L'app n'est construite que par GitHub Actions** (`.github/workflows/pc-build.yml` : `dotnet test -c Release`, puis publication Release
 win-x64, artefact `nemo-pc-win-x64` avec `version.txt` = `0.1.<numéro du build> <commit>`), comme les APK de nemo-app
 (décision du 12/10/2026 : une seule origine pour chaque version installée). Le script télécharge avec `gh` (connecté :
 dépôt privé) l'artefact du dernier build réussi de la branche par défaut — `-Run <id>` pour un build précis — et ne
 touche à l'app en place qu'une fois le téléchargement réussi. En local, seulement `dotnet test`.
 
-Une instance déjà lancée est arrêtée avant la mise à jour. Deux processus tournent depuis ce dossier : l'app
+Le workflow tourne sur `windows-latest`, sur **push**, **pull request** ou déclenchement manuel. Il publie avec
+`--self-contained false` : le runtime n'est pas dans l'artefact. Les artefacts sont conservés **3 jours** ; le dernier build réussi peut donc être trop vieux
+pour être téléchargé. Le script signale alors l'échec sans arrêter l'app installée : il faut un nouveau build CI disponible.
+
+**Pour mettre à jour**, relance exactement le même script : l'alerte de version dans Nemo n'installe rien toute seule.
+Options vérifiées dans `scripts/install.ps1` : `-Run <id>` (un build précis), `-InstallDir <dossier>` (autre destination), `-NoStart` (ne lance pas l'app à la fin).
+Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
+
+Une instance déjà lancée est arrêtée avant la mise à jour. Deux processus peuvent tourner depuis ce dossier : l'app
 (tâche `NemoPc`, **sans** privilèges) et le surveillant du blocage de sites (`--hosts-watch`, tâche
 `NemoPcHostsHelper`, **en administrateur** : seul moyen d'écrire le fichier `hosts`). Le surveillant s'arrête quand le
 script crée `%LOCALAPPDATA%\NemoPc\hosts-watch.stop` (pas de fenêtre UAC) et est relancé à la fin par sa tâche. Une
@@ -246,10 +377,13 @@ Copie dans `%LOCALAPPDATA%\Programs\NemoPc` (dossier stable, pour le démarrage 
 démarrage, elle demande l'adresse du serveur et **ton jeton** (celui d'un profil de nemo ; il doit avoir accès
 EcoleDirecte pour que les cours soient pris en compte), puis active le démarrage avec Windows (décochable dans le
 menu). Le jeton est chiffré sur le disque avec DPAPI (compte Windows). Prérequis : Windows 11 (WebView2 inclus) et le
-runtime .NET 9 Desktop.
+runtime **.NET 9 Desktop x64** pour le binaire `win-x64`, ainsi que **GitHub CLI (`gh`) connecté avec accès au dépôt**.
+`global.json` fixe le **SDK 9.0.315**, avec `rollForward: latestFeature`, utilisé par la CI ; ce n'est pas une version du runtime à installer.
+L'app cible `net9.0-windows`, les tests et le cœur `net9.0`.
 
-**Avant la première session verrouillée**, deux choses à faire une fois (menu de la barre des tâches, « Se
+**Avec le mode historique Claude, avant la première session verrouillée**, deux choses à faire une fois (menu de la barre des tâches, « Se
 connecter à Claude… ») :
+
 1. Te connecter à claude.ai dans la fenêtre qui s'ouvre — la session est conservée ensuite (même profil WebView2
    que le verrou).
 2. Si ce n'est pas déjà fait sur ce compte claude.ai, ajouter le connecteur MCP `nemo` (Réglages → Connecteurs) :
@@ -258,7 +392,12 @@ connecter à Claude… ») :
 Sans ça, le verrou s'ouvre quand même sur claude.ai, mais Claude ne peut pas construire de session (pas connecté,
 ou pas d'accès à tes données).
 
-Fichiers de l'app : `%LOCALAPPDATA%\NemoPc` (`config.json`, `state.json`, `plan-cache.json`, `nemo-pc.log`).
+Si tu choisis ChatGPT par son site, utilise « Se connecter à ChatGPT… » et « Ajouter Nemo à ChatGPT… ».
+Pour le mode natif, connecte et teste un compte dans **Réglages → IA et comptes**, puis choisis « Qui construit mes sessions ? ».
+Garde aussi le site de l'assistant prêt pour le repli. **Phiby** utilise un fournisseur natif connecté, choisi séparément dans sa section.
+
+Fichiers de l'app : `%LOCALAPPDATA%\NemoPc` (`config.json`, `state.json`, `plan-cache.json`, `nemo-pc.log`,
+`prefs.json`, `focus-state.json`, `hosts-domains.json`, `secrets.json`, `models-catalog.json`, `phiby-sauvegardes/`, profils `webview/` et `webview-phiby/`).
 Le journal note chaque lancement (pid, session, arguments) et chaque fin de processus avec son code ; s'il est
 illisible, les lignes vont dans `%TEMP%\nemo-pc-secours.log`. Au démarrage du PC, tant que le planning ne peut pas être
 lu (réseau pas prêt, « Hôte inconnu ») et que celui en cache est trop vieux pour verrouiller, un nouvel essai a lieu
@@ -272,18 +411,32 @@ toutes les 30 s au lieu de 5 min.
 
 ## Développement
 
+**Pas de compilation ni de lancement depuis les sources en local** (décision du 12/10/2026). Les modifications de l'app sont construites par la CI,
+puis installées avec `scripts/install.ps1`. Pour les tests locaux seulement, le SDK est sélectionné par `global.json` ; la CI utilise la commande ci-dessous :
+
 ```powershell
-dotnet test                       # tests du cœur (planificateur, machine d'état du verrou, client API, démarrage à la demande, stockage)
-dotnet run --project src\NemoPc   # lance l'app (icône dans la barre des tâches)
+dotnet test -c Release
 ```
 
-Options de test (ne servent qu'au développement) :
+> Obsolète : `dotnet run --project src\NemoPc` compilait puis lançait l'app en local. Ne plus l'utiliser ; lancer le binaire installé issu de la CI.
+
+Les tests xUnit couvrent le cœur (planificateur, verrou, API, stockage, concentration/limites, créneaux partagés,
+fournisseurs IA, comptes, modèles, Phiby, fichiers ouverts, tests de révision, contrôle du PC, aperçu du flux).
+`ClaudeBuildPrompt.cs` est aussi lié au projet de tests. Ces tests ne valident pas l'interface WPF ni un compte IA réel.
+
+Options de diagnostic du **binaire CI installé** (ne servent qu'au développement) :
+
+Dans les exemples, `NemoPc.exe` désigne le binaire installé : en PowerShell, son lancement à l'emplacement par défaut s'écrit
+`& "$env:LOCALAPPDATA\Programs\NemoPc\NemoPc.exe"`, suivi des options. La notation `a|b` dans les aperçus signifie « choisir a ou b » ;
+ne pas passer la barre verticale au shell. Pour le thème, choisir `--theme dark` ou `--theme light`.
 
 | Option | Effet |
 |---|---|
 | `--dev` | Esc ×3 déverrouille |
 | `--test-lock N --test-url URL` | verrouille N secondes sur une page, sans serveur ni planning |
 | `--self-complete MS` | après MS ms, la page poste elle-même un résultat « terminé » (teste le déverrouillage de bout en bout) |
+| `--test-prewarm` | construit réellement une session en arrière-plan, sans verrou, puis la garde en réserve ; nécessite l'assistant et le serveur configurés |
+| `--cache-reserve URL` | pré-visite une page et enregistre son URL comme réserve, sans reconstruire une session |
 | `--test-limits type:minutes:valeur,…` | vérifie en vrai les **limites de temps** (ex. `app:1:notepad.exe,site:1:claude.ai`) : fenêtre au premier plan, app ouverte, notification à 5 min restantes, fermeture d'une app — sans serveur ni fichier hosts (un site épuisé journalise seulement les domaines qui seraient bloqués). À lancer avec `NEMO_PC_DATA` vers un dossier jetable |
 
 **Limites de temps** (configurées sur `/planning`, onglet *Concentration PC*) : un temps maximum par jour sur un site ou
@@ -300,9 +453,15 @@ passer par la fenêtre de paramètres.
 
 - `src/NemoPc.Core` — logique pure, sans interface : `SessionScheduler` (quand prévenir / verrouiller),
   `LockSession` (comment le verrou se termine), `RemoteStartPolicy` (accepter ou refuser un démarrage depuis le planning),
-  `NemoApiClient`, stockage (état, configuration chiffrée, cache du planning).
+  `NemoApiClient`, créneaux partagés (`SharedSlots`), bail et sorties d'urgence (`SharedGuards`), concentration/limites,
+  fournisseurs IA et comptes, outils Phiby, stockage (état, configuration chiffrée, cache du planning).
 - `src/NemoPc` — WPF + WebView2 : fenêtres du verrou, icône de la barre des tâches, paramètres, orchestration.
 - `tests/NemoPc.Tests` — xUnit sur le cœur.
+- `zen-extension/` — extension de blocage réseau pour Zen/Firefox, avec popup de diagnostic ; distincte de l'app WPF.
+- `scripts/install.ps1` — installation/mise à jour depuis la CI ; `scripts/make-icon.ps1` — génération de l'icône.
+- `.github/workflows/pc-build.yml` — tests et publication du binaire Windows.
+- `.fiche-exemple/` — exemple de fiche HTML et son générateur `build.mjs` ; ce dernier dépend d'un chemin absolu vers le dépôt sœur
+  et d'assets d'un serveur d'aperçu sur le port 8799. Ce n'est pas une commande autonome de construction de l'app.
 
 ## Logo et bandeau vivants
 
