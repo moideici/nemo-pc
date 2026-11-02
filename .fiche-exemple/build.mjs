@@ -1,7 +1,7 @@
 // Genere fiche-1789.html (apercu local) a partir du cours d'histoire ; les assets viennent du serveur d'apercu (port 8799).
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
-const { renderFiche } = await import(pathToFileURL("C:/Users/G/Dev/projet/nemo-https/src/templates/fiche.js").href);
+const { renderFiche } = await import(pathToFileURL("C:/Users/G/Dev/nemo/nemo-https/src/templates/fiche.js").href);
 
 const components = {
   date: {
@@ -89,6 +89,6 @@ export const data = {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let html = renderFiche({ title: "1789 : la Révolution commence", subject: "Histoire", data });
   html = html.replace("<head>", '<head>\n<base href="http://127.0.0.1:8799/">');
-  fs.writeFileSync("C:/Users/G/Dev/projet/nemo-pc/.fiche-exemple/fiche-1789.html", html);
+  fs.writeFileSync("C:/Users/G/Dev/nemo/nemo-pc/.fiche-exemple/fiche-1789.html", html);
   console.log("ok", html.length);
 }
