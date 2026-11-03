@@ -7,6 +7,7 @@ using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using NemoPc.Core.Ai;
+using NemoPc.Core.Assistants;
 using Forms = System.Windows.Forms;
 
 namespace NemoPc;
@@ -70,6 +71,10 @@ internal sealed class PhibyWindow : Window
     public event Action? TestDiscardRequested;
     public event Action? TestHistoryRequested;
     public event Action<string>? TestExportRequested;
+    /// <summary>Adresse du serveur Nemo configuré : seuls ses liens d'exercice s'ouvrent dans l'app.</summary>
+    public string? NemoServerUrl { get; set; }
+    /// <summary>Un lien d'exercice Nemo (déjà vérifié) a été cliqué dans le panneau.</summary>
+    public event Action<string>? NemoLinkRequested;
     /// <summary>Ctrl+K ou Alt+K dans le panneau : ouvre la calculatrice.</summary>
     public event Action? CalculatorRequested;
 
@@ -223,8 +228,10 @@ internal sealed class PhibyWindow : Window
     private static bool Flag(JsonElement o, string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
 
     /// <summary>Un lien d'une réponse : ouvert dans le navigateur par défaut, http(s) seulement (jamais un fichier, un script ou un autre protocole).</summary>
-    private static void OpenLink(string? url)
+    private void OpenLink(string? url)
     {
+        // Un lien vers un exercice du serveur Nemo configuré s'ouvre dans le lecteur de l'app, pas dans le navigateur.
+        if (NemoLinkRequested is not null && ExerciseLink.IsTrusted(url, NemoServerUrl)) { NemoLinkRequested(url!); return; }
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return;
         try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
         catch (Exception ex) { Log.Warn("Phiby : lien non ouvert : " + ex.Message); }

@@ -136,6 +136,7 @@ public partial class App : System.Windows.Application
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
         _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
+        _focus.OpenHandler = _runner.HandleSiteOpen;
         _tray.OnOpenHome = () =>
         {
             _home ??= new HomeWindow(_tray, _runner);
@@ -149,7 +150,9 @@ public partial class App : System.Windows.Application
             {
                 _home ??= new HomeWindow(_tray, _runner);
                 _home.OpenSection(section);
-            }));
+            }),
+            serverUrl: config.ServerUrl,
+            openNemoLink: url => Dispatcher.BeginInvoke(() => _runner.OpenNemoLink(url)));
         _tray.OnOpenPhiby = _phiby.Open;
         _tray.OnAskPhiby = _phiby.Ask;
         _tray.OnOpenSection = section => Dispatcher.BeginInvoke(() =>

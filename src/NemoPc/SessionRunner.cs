@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using NemoPc.Core.Assistants;
+using NemoPc.Core.Focus;
 using NemoPc.Core.Api;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
@@ -1795,6 +1796,43 @@ internal sealed class SessionRunner
             Log.Error("Ouverture de Claude après la session impossible", ex);
             _tray.Notify("Nemo", $"Impossible d'ouvrir {assistant.Label} : " + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Le site (bouton « Ouvrir l'app », lien d'un exercice ou de la séance) demande à l'app de faire ce que le lien dit. La décision
+    /// est pure (<see cref="LocalOpenPlanner"/>), l'action part sur le thread de l'interface ; un verrou en cours refuse tout nouvel exercice
+    /// ou séance (la fenêtre principale, elle, s'ouvre comme avant). Appelé depuis le thread du petit serveur local.
+    /// </summary>
+    /// <summary>Un lien d'exercice Nemo cliqué dans l'app (chat de Phiby…) : ouvert dans le lecteur, sauf pendant un verrou.</summary>
+    public void OpenNemoLink(string url)
+    {
+        if (_lock.IsLocked || _starting) { _tray.Notify("Nemo", "Termine la révision en cours avant d'ouvrir un autre exercice."); return; }
+        _ = RunFreeWindowAsync(BuildReason.FreeNormal, url);
+    }
+
+    public OpenOutcome HandleSiteOpen(OpenTarget target)
+    {
+        var now = DateTimeOffset.Now;
+        var next = SessionScheduler.Next(_plan, now, _state.Handled, _schedulerOptions);
+        var outcome = LocalOpenPlanner.Decide(target, _lock.IsLocked || _starting, next, now, out var session);
+        if (!outcome.Ok) return outcome;
+        var exerciseUrl = target.ExerciseUrl(_config.ServerUrl);
+        if (target.Kind == OpenKind.Exercise && exerciseUrl is null) return OpenOutcome.Refused("bad-path");
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            Log.Info($"Ouverture demandée par le site : {outcome.Launched}.");
+            switch (outcome.Launched)
+            {
+                case "exercise": _ = RunFreeWindowAsync(BuildReason.FreeNormal, exerciseUrl); break;
+                case "planning": _tray.OnOpenSection?.Invoke("Planning"); break;
+                case "session": _ = AcceptOfferAsync(session!, lockRequested: false); break; // à l'avance : jamais un verrou déclenché par un clic de lien
+                default:
+                    if (target.Kind == OpenKind.Jalons) OpenSitePage("jalons");
+                    else _tray.OnOpenHome?.Invoke();
+                    break;
+            }
+        }));
+        return outcome;
     }
 
     private void OpenPlanning() => _ = OpenServerPageAsync("planning", "Nemo — planning");

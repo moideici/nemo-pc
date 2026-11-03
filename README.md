@@ -87,8 +87,15 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Fenêtre principale Nemo** : Accueil, Ma session, Phiby, Planning, Protection et Réglages. Lancement normal :
   l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Double-cliquer l'icône système ou
   relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives.
-- **Bouton « Ouvrir l'app Nemo » du site** : le petit serveur local (127.0.0.1:58734) répond `/ping` avec `open:true` et accepte `POST /open`
-  — réservé aux pages du site Nemo configuré (`LocalOpenPolicy`, en-tête `Origin`, testé) — qui ouvre la fenêtre principale.
+- **Bouton « Ouvrir l'app Nemo » du site = lancer ce que le lien demande** : le petit serveur local (127.0.0.1:58734) répond `/ping` avec
+  `open:true, openPath:true` et accepte `POST /open` — réservé aux pages du site Nemo configuré (`LocalOpenPolicy`, en-tête `Origin`). Le corps
+  (lu comme du JSON quel que soit le `Content-Type`, `text/plain` compris ; vide = ancien comportement) est `{"path":"/exercise/<16 hex>?step=n"}`,
+  `"/planning"`, `"/jalons"` ou `"/"`. Le chemin est validé par une liste blanche stricte (`LocalOpenRequest`, testé : jamais d'adresse complète, seul `step`
+  est gardé, l'app rebâtit l'adresse sur son propre serveur configuré). Un exercice s'ouvre dans la fenêtre de révision de l'app ; `/planning` ouvre la
+  section Planning ; `/` lance la prochaine séance si elle commence dans moins de 30 min ou est en cours (sans verrou, déclenchée par le clic), sinon
+  ouvre la fenêtre principale. Pendant un verrou : exercice et séance refusés (409 `locked`). Réponse : `{"ok":true,"launched":"exercise|planning|session|window"}`.
+- **Liens Nemo cliqués dans l'app** (réponses de Phiby…) : un lien `/exercise/<id>` ou `/fiche/<id>` du serveur configuré s'ouvre dans le lecteur de l'app ;
+  les autres liens http(s) vont au navigateur par défaut.
 - **Couleurs de la fenêtre principale** : une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre),
   des cartes colorées (session principale désormais rose ; ancien accueil : modèles jaune/vert/ciel), une couleur par JOUR dans le planning, l'assistant choisi en
   corail (Claude) ou vert (ChatGPT). Tout texte sur fluo est à l'encre fixe, lisible en clair comme en sombre.

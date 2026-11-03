@@ -19,6 +19,8 @@ internal sealed class PhibyController : IDisposable
     private readonly Func<bool> _isLocked;
     private readonly Func<Task<string?>> _studentName;
     private readonly Action<string> _openSection;
+    private readonly string? _serverUrl;
+    private readonly Action<string>? _openNemoLink;
     private readonly GlobalHotkey _hotkey = new();
     private readonly PhibyEnvironment _env = new();
     private readonly PhibyTools _tools;
@@ -48,8 +50,11 @@ internal sealed class PhibyController : IDisposable
     private readonly Dictionary<string, Queue<int>> _openSteps = new();
     private bool _actedThisTurn;
 
-    public PhibyController(TrayController tray, Func<bool> isLocked, Func<Task<string?>> studentName, Action<string> openSection)
+    public PhibyController(TrayController tray, Func<bool> isLocked, Func<Task<string?>> studentName, Action<string> openSection,
+        string? serverUrl = null, Action<string>? openNemoLink = null)
     {
+        _serverUrl = serverUrl;
+        _openNemoLink = openNemoLink;
         _tray = tray;
         _isLocked = isLocked;
         _studentName = studentName;
@@ -128,6 +133,8 @@ internal sealed class PhibyController : IDisposable
         if (_windowReady is not null) return _windowReady;
         var window = new PhibyWindow();
         _window = window;
+        window.NemoServerUrl = _serverUrl;
+        if (_openNemoLink is not null) window.NemoLinkRequested += _openNemoLink;
         window.SendRequested += (text, choice) => _ = AskAsync(text, choice);
         window.ForceRequested += choice => _ = AskAsync(ForcePrompt, choice);
         window.StopRequested += () => _running?.Cancel();

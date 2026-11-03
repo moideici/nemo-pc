@@ -19,9 +19,10 @@ internal sealed class LocalBlocklistServer
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
 
-    /// <param name="onOpen">appelé (sur n'importe quel thread) quand une page du site Nemo demande « Ouvrir l'app »</param>
+    /// <param name="onOpen">appelé (sur n'importe quel thread) quand une page du site Nemo demande « Ouvrir l'app » ou suit un lien : reçoit la cible déjà validée
+    /// (voir LocalOpenRequest), lance l'action sur le thread de l'interface et renvoie ce qui a été lancé (ou le refus)</param>
     /// <param name="serverUrl">adresse du serveur Nemo configuré : seule son origine peut demander l'ouverture (voir LocalOpenPolicy)</param>
-    public void Start(Func<IReadOnlyList<string>> getCurrentDomains, Action? onOpen = null, string? serverUrl = null)
+    public void Start(Func<IReadOnlyList<string>> getCurrentDomains, Func<OpenTarget, OpenOutcome>? onOpen = null, string? serverUrl = null)
     {
         try
         {
@@ -48,7 +49,7 @@ internal sealed class LocalBlocklistServer
         _listener = null;
     }
 
-    private static async Task ServeLoopAsync(HttpListener listener, Func<IReadOnlyList<string>> getCurrentDomains, Action? onOpen, string? serverUrl, CancellationToken ct)
+    private static async Task ServeLoopAsync(HttpListener listener, Func<IReadOnlyList<string>> getCurrentDomains, Func<OpenTarget, OpenOutcome>? onOpen, string? serverUrl, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && listener.IsListening)
         {
@@ -78,7 +79,7 @@ internal sealed class LocalBlocklistServer
         }
     }
 
-    private static void HandleRequest(HttpListenerContext context, IReadOnlyList<string> domains, Action? onOpen, string? serverUrl)
+    private static void HandleRequest(HttpListenerContext context, IReadOnlyList<string> domains, Func<OpenTarget, OpenOutcome>? onOpen, string? serverUrl)
     {
         context.Response.AddHeader("Access-Control-Allow-Origin", "*");
         // Chrome (acces reseau local) : une page https qui sonde 127.0.0.1 envoie un preflight qui doit l'autoriser.
@@ -93,8 +94,9 @@ internal sealed class LocalBlocklistServer
         else if (context.Request.HttpMethod == "GET" && context.Request.Url?.AbsolutePath == "/ping")
         {
             // Sonde de presence : le site Nemo n'affiche certains boutons (ex. « QCM sur cette fiche ») que si l'app PC tourne.
-            // open:true = cette version sait ouvrir sa fenêtre à la demande du site (bouton « Ouvrir l'app »).
-            var bytes = Encoding.UTF8.GetBytes("{\"app\":\"nemo-pc\",\"open\":true}");
+            // open:true = cette version sait ouvrir sa fenêtre à la demande du site (bouton « Ouvrir l'app ») ;
+            // openPath:true = elle comprend aussi le corps {"path":"/exercise/…"} et lance ce que le lien demande.
+            var bytes = Encoding.UTF8.GetBytes("{\"app\":\"nemo-pc\",\"open\":true,\"openPath\":true}");
             context.Response.ContentType = "application/json";
             context.Response.ContentLength64 = bytes.Length;
             context.Response.OutputStream.Write(bytes, 0, bytes.Length);
@@ -106,10 +108,15 @@ internal sealed class LocalBlocklistServer
             {
                 context.Response.StatusCode = 403;
             }
+            else if (LocalOpenRequest.ParseBody(ReadBody(context.Request)) is not { } target)
+            {
+                // Chemin hors liste blanche (ou corps illisible) : jamais interprété.
+                WriteJson(context.Response, 400, OpenOutcome.Refused("bad-path").ToJson());
+            }
             else
             {
-                onOpen();
-                context.Response.StatusCode = 204;
+                var outcome = onOpen(target);
+                WriteJson(context.Response, outcome.Ok ? 200 : 409, outcome.ToJson());
             }
         }
         else if (context.Request.HttpMethod == "GET" && context.Request.Url?.AbsolutePath == "/blocklist")
@@ -126,5 +133,22 @@ internal sealed class LocalBlocklistServer
         }
 
         context.Response.OutputStream.Close();
+    }
+
+    /// <summary>Corps de la requête, borné (un chemin tient en quelques dizaines d'octets) : plus gros = ignoré (donc refusé plus loin).</summary>
+    private static string ReadBody(HttpListenerRequest request)
+    {
+        if (!request.HasEntityBody || request.ContentLength64 > 2048) return request.HasEntityBody ? "{\"path\":\"\"}" : "";
+        using var reader = new StreamReader(request.InputStream, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    private static void WriteJson(HttpListenerResponse response, int status, string json)
+    {
+        var bytes = Encoding.UTF8.GetBytes(json);
+        response.StatusCode = status;
+        response.ContentType = "application/json";
+        response.ContentLength64 = bytes.Length;
+        response.OutputStream.Write(bytes, 0, bytes.Length);
     }
 }
