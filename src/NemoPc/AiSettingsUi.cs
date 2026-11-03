@@ -323,29 +323,9 @@ internal static class AiSettingsUi
         intro.Children.Add(open);
         page.Children.Add(Ui.Panel("Phiby, ton compagnon", null, intro, Charte.Rose));
 
-        // Raccourci
-        var shortcut = new TextBox { Text = prefs.Shortcut, MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
-        Charte.StyleField(shortcut);
-        var shortcutStatus = new Border { Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
-        shortcut.LostFocus += (_, _) =>
-        {
-            if (!Hotkey.TryParse(shortcut.Text, out var hotkey))
-            {
-                Charte.SetStatus(shortcutStatus, StatusKind.Error, "Raccourci invalide. Exemple : Ctrl+Alt+P (au moins Ctrl, Alt, Maj ou Win + une touche).");
-                return;
-            }
-            shortcut.Text = hotkey.Display();
-            AiRuntime.Update(p => p with { Phiby = p.Phiby with { Shortcut = hotkey.Display() } });
-            Charte.SetStatus(shortcutStatus, StatusKind.Ok, $"Raccourci enregistré : {hotkey.Display()}");
-        };
-        var enabled = new CheckBox { Content = "Activer Phiby (raccourci global)", IsChecked = prefs.Enabled, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 0, 0, 10) };
-        enabled.Click += (_, _) => AiRuntime.Update(p => p with { Phiby = p.Phiby with { Enabled = enabled.IsChecked == true } });
-        var hotkeyBox = new StackPanel();
-        hotkeyBox.Children.Add(enabled);
-        hotkeyBox.Children.Add(Charte.Caption("Raccourci clavier"));
-        hotkeyBox.Children.Add(shortcut);
-        hotkeyBox.Children.Add(shortcutStatus);
-        page.Children.Add(Ui.Panel("Raccourci", null, hotkeyBox));
+        // Raccourci (capture de la combinaison, conflits vérifiés) puis réglages de la fenêtre
+        page.Children.Add(Ui.Panel("Raccourci", null, PhibyWindowSettingsUi.ShortcutPanel(prefs)));
+        page.Children.Add(PhibyWindowSettingsUi.Build(openPhiby));
 
         // Fournisseur, modèle et effort par défaut
         var natives = AiProviders.Natives.ToList();

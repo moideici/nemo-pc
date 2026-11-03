@@ -1,0 +1,18 @@
+[
+  {
+    "id": "2026-11-03-phiby-tests",
+    "date": "2026-11-03",
+    "title": "Phiby te teste, le lien Nemo lance ta séance",
+    "highlights": [
+      { "icon": "📝", "title": "Tests jusqu'à 30 questions", "text": "Phiby fabrique ton test par petits lots, tu peux le mettre en pause, retrouver l'historique de tes scores et exporter ton bilan." },
+      { "icon": "🧮", "title": "Une calculatrice avec Ctrl+K", "text": "Dans le panneau de Phiby, Ctrl+K (ou Alt+K) ouvre une calculatrice à côté, avec mémoire et historique." },
+      { "icon": "∑", "title": "Les formules s'écrivent comme dans ton livre", "text": "Les fractions, racines et puissances s'affichent en vrais symboles, dans les réponses comme dans les tests." },
+      { "icon": "⬆️", "title": "Mise à jour en un clic", "text": "Quand une nouvelle version existe, un bouton la télécharge et l'installe pour toi." },
+      { "icon": "🏖️", "title": "Mode vacances", "text": "Pendant les vacances, tu décides toi-même de tes journées de révision dans le planning." },
+      { "icon": "🔋", "title": "Une synchro plus économe", "text": "Nemo vérifie ton planning moins souvent quand rien ne se passe, et plus vite juste avant une séance." },
+      { "icon": "🔗", "title": "Le lien Nemo lance la séance", "text": "Le bouton « Ouvrir l'app » du site (ou un lien d'exercice) ouvre directement le bon exercice dans l'application. Les liens Nemo dans les réponses de Phiby aussi." },
+      { "icon": "🪟", "title": "Le panneau de Phiby se règle comme tu veux", "text": "Côté, taille, écran, transparence, taille du texte, raccourci... Tout est dans Réglages, section Phiby, et tu peux tirer le bord du panneau à la souris." },
+      { "icon": "⚡", "title": "Schémas électriques (sur le site)", "text": "Les exercices de physique-chimie peuvent maintenant montrer un vrai schéma de circuit, avec les valeurs à mesurer." }
+    ]
+  }
+]

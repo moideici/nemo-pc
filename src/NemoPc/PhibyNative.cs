@@ -54,6 +54,13 @@ internal sealed class GlobalHotkey : IDisposable
         return _registered;
     }
 
+    /// <summary>Windows accepterait-il ce raccourci ? Essai éphémère (enregistré puis aussitôt relâché) ; le raccourci déjà actif de Phiby doit être mis de côté avant.</summary>
+    public static bool Probe(Hotkey hotkey)
+    {
+        using var probe = new GlobalHotkey();
+        return probe.Register(hotkey);
+    }
+
     public void Unregister()
     {
         if (!_registered) return;

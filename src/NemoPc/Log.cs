@@ -6,6 +6,11 @@ internal static class Log
     private static readonly object Gate = new();
     private const long MaxBytes = 1_000_000;
 
+    /// <summary>Les dernières erreurs et avertissements (en mémoire, 40 au plus) : la page Diagnostic des réglages les montre sans ouvrir le fichier.</summary>
+    private static readonly Queue<string> RecentLines = new();
+
+    public static IReadOnlyList<string> Recent { get { lock (Gate) return RecentLines.ToList(); } }
+
     public static void Info(string message) => Write("INFO", message);
     public static void Warn(string message) => Write("WARN", message);
     public static void Error(string message, Exception? ex = null) => Write("ERR ", ex is null ? message : $"{message} : {ex}");
@@ -16,6 +21,12 @@ internal static class Log
         {
             lock (Gate)
             {
+                if (level != "INFO")
+                {
+                    var first = message.Split('\n')[0];
+                    RecentLines.Enqueue($"{DateTime.Now:dd/MM HH:mm:ss} {level.Trim()} {(first.Length > 300 ? first[..300] : first)}");
+                    while (RecentLines.Count > 40) RecentLines.Dequeue();
+                }
                 Directory.CreateDirectory(AppPaths.DataDir);
                 var file = new FileInfo(AppPaths.LogFile);
                 if (file.Exists && file.Length > MaxBytes) file.MoveTo(AppPaths.LogFile + ".old", overwrite: true);

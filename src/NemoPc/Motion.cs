@@ -12,7 +12,7 @@ namespace NemoPc;
 internal static class Motion
 {
     /// <summary>Faux = aucun mouvement (réglage Windows ou mode confort du profil).</summary>
-    public static bool Enabled => SystemParameters.ClientAreaAnimation && PrefsState.Current.Comfort.Motion != "reduced";
+    public static bool Enabled => SystemParameters.ClientAreaAnimation && PrefsState.Current.Comfort.Motion != "reduced" && !LocalPrefs.Current.ReduceMotion;
 
     private static readonly IEasingFunction Out = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly IEasingFunction Spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.55 };

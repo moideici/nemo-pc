@@ -34,6 +34,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Notes de version affichées au premier lancement d'une nouvelle version (voir WhatsNewWindow) : une entrée en tête à chaque version visible. -->
+    <EmbeddedResource Include="ReleaseNotes.json" LogicalName="ReleaseNotes.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Resource Include="Assets\Fonts\*.ttf" />
     <Resource Include="app.ico" />
   </ItemGroup>

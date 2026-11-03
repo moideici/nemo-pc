@@ -87,8 +87,26 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Fenêtre principale Nemo** : Accueil, Ma session, Phiby, Planning, Protection et Réglages. Lancement normal :
   l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Double-cliquer l'icône système ou
   relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives.
-- **Bouton « Ouvrir l'app Nemo » du site** : le petit serveur local (127.0.0.1:58734) répond `/ping` avec `open:true` et accepte `POST /open`
-  — réservé aux pages du site Nemo configuré (`LocalOpenPolicy`, en-tête `Origin`, testé) — qui ouvre la fenêtre principale.
+- **Bouton « Ouvrir l'app Nemo » du site = lancer ce que le lien demande** : le petit serveur local (127.0.0.1:58734) répond `/ping` avec
+  `open:true, openPath:true` et accepte `POST /open` — réservé aux pages du site Nemo configuré (`LocalOpenPolicy`, en-tête `Origin`). Le corps
+  (lu comme du JSON quel que soit le `Content-Type`, `text/plain` compris ; vide = ancien comportement) est `{"path":"/exercise/<16 hex>?step=n"}`,
+  `"/planning"`, `"/jalons"` ou `"/"`. Le chemin est validé par une liste blanche stricte (`LocalOpenRequest`, testé : jamais d'adresse complète, seul `step`
+  est gardé, l'app rebâtit l'adresse sur son propre serveur configuré). Un exercice s'ouvre dans la fenêtre de révision de l'app ; `/planning` ouvre la
+  section Planning ; `/` lance la prochaine séance si elle commence dans moins de 30 min ou est en cours (sans verrou, déclenchée par le clic), sinon
+  ouvre la fenêtre principale. Pendant un verrou : exercice et séance refusés (409 `locked`). Réponse : `{"ok":true,"launched":"exercise|planning|session|window"}`.
+- **Liens Nemo cliqués dans l'app** (réponses de Phiby…) : un lien `/exercise/<id>` ou `/fiche/<id>` du serveur configuré s'ouvre dans le lecteur de l'app ;
+  les autres liens http(s) vont au navigateur par défaut.
+- **Notes de version (« Quoi de neuf »)** : `src/NemoPc/ReleaseNotes.json` (embarqué dans l'app) liste `{id, date, title, highlights:[{icon?, title, text}]}`, la plus récente
+  en premier, `id` stable (ex. `2026-11-03-phiby-tests`). Au lancement, si l'id le plus récent n'est pas celui déjà vu (`lastSeenNotesId`, dans `local-prefs.json`), une fenêtre
+  « Quoi de neuf » s'ouvre (cartes qui apparaissent une à une, confettis légers ; sans animation si elles sont coupées) ; **« C'est parti »** retient l'id vu, fermer la fenêtre
+  sans cliquer la laisse revenir. Jamais à la toute première installation (la fenêtre de bienvenue existe déjà : l'id est alors retenu sans rien afficher) ni pendant un verrou.
+  Réglages → Système → À propos : **« Revoir les nouveautés »**. Décision pure et testée : `Core/Startup/ReleaseNotes.cs`.
+  **Règle : chaque version qui change quelque chose de visible ajoute une entrée en tête de `ReleaseNotes.json`.**
+- **Réduire les animations** : Réglages → Système (en plus des réglages Windows et du mode confort du profil) ; vaut pour Nemo et pour le panneau de Phiby (`local-prefs.json`).
+- **Diagnostic** (Réglages → Système) : version, dernière synchro du planning, erreur de synchro en cours et dernières erreurs rangées (Phiby / synchro / autres), avec un bouton
+  **Copier le diagnostic**. Les clés, jetons et paramètres `key=…` en sont retirés avant la copie (`Core/Startup/DiagnosticReport.cs`, testé). Les erreurs viennent d'un tampon en mémoire du journal (`Log.Recent`).
+- **Test au clavier** (Phiby) : touches **1 à 6** pour choisir la réponse d'un QCM, **Entrée** pour valider puis passer à la suite (Entrée dans un champ numérique valide déjà) ;
+  les choix sont annoncés comme des boutons radio (`role="radio"`, `aria-checked`), un anneau de focus épais et contrasté (clair et sombre) apparaît partout au clavier.
 - **Couleurs de la fenêtre principale** : une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre),
   des cartes colorées (session principale désormais rose ; ancien accueil : modèles jaune/vert/ciel), une couleur par JOUR dans le planning, l'assistant choisi en
   corail (Claude) ou vert (ChatGPT). Tout texte sur fluo est à l'encre fixe, lisible en clair comme en sombre.
@@ -236,6 +254,18 @@ historique reste le défaut, et sert de repli.
   `proposer_test` qui ouvre ce réglage déjà rempli (thèmes, nombre de questions…), et tu n'as plus qu'à cliquer sur « Lancer le test ». Aucune autorisation du menu + n'est nécessaire.
   - **Génération par lots de 8** : le premier lot ouvre le test, les suivants arrivent pendant que tu réponds (le bouton « Question suivante » attend si besoin) ;
     chaque lot reçoit les énoncés déjà posés pour éviter les doublons (`PhibyTestPrompt.Build`, `TestSpec.Batches`).
+  - **Schémas électriques** : une question de test peut avoir un champ facultatif `circuit` (`{nodes, edges, measure?}`, même forme que le type d'exercice « circuit »
+    du site, `nemo-https/src/circuit.js`). La page dessine le schéma (et sa légende) au-dessus de l'énoncé avec `Assets/Phiby/vendor/circuit.js`, une copie navigateur du module
+    du site (sans `export`, exposée dans `window.NemoCircuit`). Pour une question numérique avec `circuit.measure` (`{quantity:"u"|"i", edge, dir?}`), la valeur est **calculée côté
+    application** par `Core/Ai/PhibyCircuit.cs` (analyse nodale en courant continu, port fidèle du solveur du site, testé sur des circuits série et parallèle) et remplace toute
+    valeur donnée par l'IA : la correction ne dépend jamais de la page. Schéma invalide, ou non résoluble (diode, LED, moteur, GBF) avec `measure` : la question est écartée.
+    Le prompt n'autorise `circuit` qu'en physique-chimie / sciences de l'ingénieur et interdit de recopier un résultat de calcul. Unité et choix d'unités par défaut (A/V), 2 % de tolérance.
+    Quand le site change `circuit.js`, recopier la nouvelle version dans `vendor/circuit.js` (retirer les `export`).
+  - **Difficulté adaptative** : le lot N+1 n'est fabriqué que lorsque l'élève entame la seconde moitié du lot N (ou s'il attend la suite : l'attente déclenche la fabrication
+    tout de suite ; `TestSpec.AdaptiveGate`). Son prompt reçoit le **taux de réussite** actuel et les **notions ratées** (`TestPerformance`, `PhibyTestPrompt.AdaptiveNote`) :
+    taux d'au moins 80 % = on monte d'un cran, 40 % ou moins = on redescend et on revoit les notions ratées sous un autre angle, entre les deux = même niveau avec 1 ou 2
+    questions sur les notions ratées. Moins de 3 réponses : pas de conclusion. Le premier lot ne peut pas s'adapter (aucun résultat). Un test mis en pause pendant la
+    fabrication continue de se compléter sans attendre et la sauvegarde reçoit la suite ; reprendre avant la fin de la fabrication est le cas limite non vérifié.
   - **Conversation toujours visible** : le test (réglage, génération, questions, bilan, historique) occupe la moitié haute du panneau, la conversation et le champ de saisie
     restent dessous, brouillon conservé. Les choix très longs passent à la ligne ; un bouton **Revoir le cours** apparaît sous une mauvaise réponse.
   - **Notifications hors focus** : si le panneau n'est pas la fenêtre active, une notification prévient quand le test est prêt, quand le temps est écoulé et quand une réponse rédigée est
@@ -246,11 +276,21 @@ historique reste le défaut, et sert de repli.
     **Historique des tests** montre le score moyen par matière en mini-barres et les derniers tests (`PhibyTestStore.cs`, testé sans fenêtre).
   - **Exports du bilan** (bouton **Exporter**) : JSON, CSV (séparateur « ; », ouvert directement par Excel), Markdown, PDF et **fiche d'erreurs** (seulement ce qui était faux, avec la bonne
     réponse et l'explication). Le PDF est une impression du bilan HTML par WebView2 (`PrintToPdfAsync`) : aucune bibliothèque de plus.
-- **Calculatrice** : `Ctrl+K` ou `Alt+K` quand le panneau a le focus ouvre une petite calculatrice posée **à gauche du panneau**, dans l'espace libre de l'écran. Elle se ferme au clic
+- **Calculatrice** : `Ctrl+K` ou `Alt+K` quand le panneau a le focus ouvre une petite calculatrice posée **à côté du panneau**, dans l'espace libre de l'écran. Elle se ferme au clic
   ailleurs (perte de focus) ou sur Échap. + − × ÷, parenthèses, puissance (`^`), racine (`√`), π, e, sin / cos / tan et réciproques en **degrés ou radians**, ln, log, exp, `n!`, pourcentage
   (« 200+10% » = 220), `ans`, multiplication implicite (« 2π », « 3(4+1) »), mémoire (MC / MR / M+ / M−), historique court, copie du résultat, saisie au clavier (Entrée = calculer).
   Le calcul est fait par un analyseur écrit à la main, jamais par un `eval` (`Core/Ai/PhibyCalculator.cs`, testé) ; les erreurs sont en français (« Division par zéro »…).
   Fenêtre WPF au premier plan (`CalculatorWindow.cs`), exclue des captures d'écran comme le panneau.
+- **Réglages de la fenêtre de Phiby** (section Phiby des réglages, fichier `phiby-fenetre.json`, tout s'applique à chaud, sans redémarrage ; aperçu schématique
+  de la place du panneau) : côté (droite / gauche) et marges, largeur normale (1/6) ou large (1/4), hauteur (plein écran ou part en %), écran (celui de la fenêtre
+  utilisée, de la souris, principal, ou un écran précis), position libre (poignée du haut, position retenue par écran), opacité (40-100 %), taille du texte
+  (80-140 %), mode compact, animation (aucune / douce / vive ; les animations coupées dans Windows l'emportent), toujours au premier plan ou non, masquage
+  automatique à la perte de focus (délai réglable, jamais pendant une réponse), ouverture au survol du bord de l'écran, comportement quand une séance est
+  ouverte (rien / se réduire / rester caché / mode focus ; jamais d'ouverture pendant un verrou), côté d'ouverture de la calculatrice. Le **bord du panneau se tire
+  à la souris** (largeur retenue par écran, double-clic = largeur par défaut). **Raccourci global** : on clique dans le champ et on tape la combinaison, qui est
+  refusée si Windows la réserve (Alt+F4, Ctrl+C…), si Nemo l'utilise (Ctrl+K / Alt+K de la calculatrice) ou si une autre application la tient (essai
+  d'enregistrement). Logique pure et testée : `Core/Ai/PhibyWindowPrefs.cs` (`PhibyWindowPrefs`, `PhibyLayout`, `HotkeyRules`) ; application :
+  `PhibyWindow`, `PhibyWindowSettings`, `PhibyWindowSettingsUi`. L'opacité utilise le style « en couches » de Windows sur toute la fenêtre.
 - **Contrôler mon PC** : autorisation du menu +, désactivée par défaut ; demande aussi l'accès à l'écran et une capture préalable.
   Phiby peut déplacer la souris, cliquer, faire glisser, défiler, taper et utiliser des raccourcis, par enchaînements de **20 actions maximum**.
   Échap ou un mouvement de souris de l'élève permet de l'arrêter. Les fenêtres sensibles, le panneau de Phiby et les raccourcis dangereux

@@ -136,6 +136,7 @@ public partial class App : System.Windows.Application
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
         _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
+        _focus.OpenHandler = _runner.HandleSiteOpen;
         _tray.OnOpenHome = () =>
         {
             _home ??= new HomeWindow(_tray, _runner);
@@ -149,7 +150,10 @@ public partial class App : System.Windows.Application
             {
                 _home ??= new HomeWindow(_tray, _runner);
                 _home.OpenSection(section);
-            }));
+            }),
+            serverUrl: config.ServerUrl,
+            sessionOpen: () => _runner.HasSessionWindow,
+            openNemoLink: url => Dispatcher.BeginInvoke(() => _runner.OpenNemoLink(url)));
         _tray.OnOpenPhiby = _phiby.Open;
         _tray.OnAskPhiby = _phiby.Ask;
         _tray.OnOpenSection = section => Dispatcher.BeginInvoke(() =>
@@ -249,6 +253,17 @@ public partial class App : System.Windows.Application
             {
                 Log.Error("Démarrage automatique toujours impossible — l'app ne se lancera pas toute seule au prochain démarrage de Windows", ex);
             }
+        }
+        // « Quoi de neuf » : une fois par nouvelle version visible, jamais à la toute première installation (voir ReleaseNotes.Decide), jamais pendant un verrou.
+        if (!options.Dev)
+        {
+            var notesTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            notesTimer.Tick += (_, _) =>
+            {
+                notesTimer.Stop();
+                if (!_runner.IsLocked) WhatsNew.ShowIfNeeded(firstRun);
+            };
+            notesTimer.Start();
         }
         if (firstRun && !options.Dev)
         {

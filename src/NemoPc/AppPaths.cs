@@ -28,6 +28,9 @@ internal static class AppPaths
     /// <summary>Le test en cours mis de côté (pause, ou sauvegarde automatique à chaque réponse) pour être repris à la réouverture.</summary>
     public static string PhibyPausedTest => Path.Combine(DataDir, "phiby-test-en-cours.json");
 
+    /// <summary>Les réglages de la fenêtre de Phiby (côté, taille, écran, opacité…), voir PhibyWindowSettings.</summary>
+    public static string PhibyWindowPrefs => Path.Combine(DataDir, "phiby-fenetre.json");
+
     public static string ModelCatalog => Path.Combine(DataDir, "models-catalog.json");
     public static string Secrets => Path.Combine(DataDir, "secrets.json");
     public static string LogFile => Path.Combine(DataDir, "nemo-pc.log");

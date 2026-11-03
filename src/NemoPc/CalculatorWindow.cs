@@ -219,7 +219,7 @@ internal sealed class CalculatorWindow : Window
         if (e.Key is Key.Enter or Key.Return) { e.Handled = true; Evaluate(); }
     }
 
-    /// <summary>Se pose à gauche du panneau Phiby (son rectangle en pixels), centrée en hauteur sur l'écran de celui-ci, puis prend le focus pour la saisie.</summary>
+    /// <summary>Se pose à côté du panneau Phiby (son rectangle en pixels ; côté: réglage « calculatrice »), centrée en hauteur sur l'écran de celui-ci, puis prend le focus pour la saisie.</summary>
     public async Task ShowLeftOfAsync(PhibyWindow.RectPx panel, Forms.Screen screen)
     {
         _armed = false;
@@ -227,7 +227,10 @@ internal sealed class CalculatorWindow : Window
         var scale = PhibyWindow.ScaleOf(screen);
         var handle = new WindowInteropHelper(this).EnsureHandle();
         var width = (int)(Width * scale);
-        var x = Math.Max(work.Left + 8, panel.Left - width - 12);
+        // Côté choisi dans les réglages de la fenêtre de Phiby (« auto » = à l'opposé du bord du panneau), l'autre côté s'il n'y a pas la place.
+        var panelRect = new PixelRect(panel.Left, panel.Top, panel.Right - panel.Left, panel.Bottom - panel.Top);
+        var side = PhibyLayout.CalculatorSide(PhibyWindowSettings.Current, panelRect, new PixelRect(work.X, work.Y, work.Width, work.Height), width);
+        var x = side == "left" ? Math.Max(work.Left + 8, panel.Left - width - 12) : Math.Min(work.Right - width - 8, panel.Right + 12);
         const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
         Show();
         NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, x, work.Top + 8, 260, 260, flags);   // arrive sur le bon écran (son échelle est alors prise en compte)

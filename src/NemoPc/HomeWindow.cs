@@ -454,14 +454,41 @@ internal sealed class HomeWindow : Window
         var longPrompts = new CheckBox { Content = "Utiliser les prompts longs (si les commandes /nemo-prompt ne marchent pas)", IsChecked = _tray.LongPromptsState(), Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 14, 0, 0) };
         longPrompts.Click += (_, _) => _tray.OnLongPrompts?.Invoke(longPrompts.IsChecked == true);
         system.Children.Add(longPrompts);
+        var reduce = new CheckBox { Content = "Réduire les animations (Nemo et Phiby)", IsChecked = LocalPrefs.Current.ReduceMotion, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 14, 0, 0) };
+        reduce.Click += (_, _) => LocalPrefs.Update(p => p with { ReduceMotion = reduce.IsChecked == true });
+        system.Children.Add(reduce);
         system.Children.Add(Ui.Hint(Motion.Enabled
             ? "Les animations suivent Windows (Paramètres → Accessibilité → Effets d'animation) et le mode confort de ton profil."
             : "Les animations sont coupées (réglage Windows ou mode confort « mouvement réduit »).", 14));
         _settingsBody.Children.Add(Ui.Panel("Système", null, system));
+        _settingsBody.Children.Add(Ui.Panel("Diagnostic", "Pour demander de l'aide : version, dernière synchro et dernières erreurs. Les jetons et clés en sont retirés avant la copie.", DiagnosticBox()));
         var about = new StackPanel();
         about.Children.Add(Charte.Body14("Version " + (UpdateState.Installed ?? "locale")));
+        about.Children.Add(Action("Revoir les nouveautés", () => WhatsNew.Review(this)));
         about.Children.Add(Action("Quitter Nemo", () => _tray.OnQuit?.Invoke(), launch: true));
         _settingsBody.Children.Add(Ui.Panel("À propos", null, about));
+    }
+
+    private UIElement DiagnosticBox()
+    {
+        string Report() => NemoPc.Core.Startup.DiagnosticReport.Build(UpdateState.Installed, _runner.LastSyncText, _runner.LastSyncError, Log.Recent, DateTimeOffset.Now);
+        var box = new StackPanel();
+        var text = new TextBox { Text = Report(), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MinHeight = 140, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = Charte.Mono, FontSize = 12 };
+        Charte.StyleField(text);
+        box.Children.Add(text);
+        var status = new Border { Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+        var copy = Action("Copier le diagnostic", () =>
+        {
+            text.Text = Report();
+            try { Clipboard.SetText(text.Text); Charte.SetStatus(status, StatusKind.Ok, "Copié : colle-le dans ton message."); }
+            catch (System.Runtime.InteropServices.COMException) { Charte.SetStatus(status, StatusKind.Error, "Le presse-papiers est occupé : réessaie."); }
+        }, launch: false);
+        var refresh = Action("Actualiser", () => text.Text = Report(), launch: false);
+        var row = Ui.Buttons(copy, refresh);
+        row.Margin = new Thickness(0, 10, 0, 0);
+        box.Children.Add(row);
+        box.Children.Add(status);
+        return box;
     }
 
     /// <summary>Le modèle demandé à l'assistant du site (et l'effort chez Claude), et ce qui tourne en arrière-plan avec le plus petit modèle.</summary>

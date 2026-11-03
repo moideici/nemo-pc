@@ -75,6 +75,15 @@ internal sealed class FocusRunner
         _tray.BypassState = BypassState;
     }
 
+    /// <summary>Lance ce que demande le site Nemo (exercice, planning, séance…) ; branché par l'application sur le SessionRunner.</summary>
+    public Func<NemoPc.Core.Focus.OpenTarget, NemoPc.Core.Focus.OpenOutcome>? OpenHandler { get; set; }
+
+    private NemoPc.Core.Focus.OpenOutcome OpenHome()
+    {
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() => _tray.OnOpenHome?.Invoke()));
+        return new NemoPc.Core.Focus.OpenOutcome("window");
+    }
+
     public void Start()
     {
         _configTimer.Tick += (_, _) => _ = RefreshConfigAsync();
@@ -85,10 +94,11 @@ internal sealed class FocusRunner
         _modeTimer.Start();
         _enforceTimer.Start();
         _limitTimer.Start();
-        // « Ouvrir l'app » depuis le site Nemo : la fenêtre principale s'ouvre sur le thread de l'interface (voir LocalOpenPolicy pour qui peut demander).
+        // « Ouvrir l'app » depuis le site Nemo : ce que le lien demande (voir LocalOpenRequest pour la validation du chemin et
+        // LocalOpenPolicy pour qui peut demander) est lancé par OpenHandler (SessionRunner), sinon la fenêtre principale s'ouvre.
         _blocklistServer.Start(
             CurrentBlockedDomains,
-            () => System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() => _tray.OnOpenHome?.Invoke())),
+            target => OpenHandler?.Invoke(target) ?? OpenHome(),
             _serverUrl);
         _ = RefreshConfigAsync();
     }

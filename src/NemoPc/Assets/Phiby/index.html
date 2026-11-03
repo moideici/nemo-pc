@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="phiby.css">
 </head>
 <body>
+  <div class="rz" id="rz" title="Tirer pour changer la largeur (double-clic : largeur par défaut)" aria-hidden="true"></div>
+  <div class="grip" id="grip" title="Déplacer le panneau" aria-hidden="true"></div>
   <div id="app">
     <header class="hdr">
       <div class="mascot" id="mascot" aria-hidden="true"><i></i></div>
@@ -50,7 +52,7 @@
         <div class="thead"><b id="t-title">Test</b><span class="tpill" id="t-timer">10:00</span><span class="tpill hot" id="t-streak">×0 série</span><button class="tlink" id="t-pause" type="button" title="Garde le test pour le reprendre plus tard">Pause</button><button class="tlink" id="t-quit" type="button">Quitter</button></div>
         <div class="tdots" id="t-dots"></div>
         <div class="tsplit">
-          <div class="tq"><div class="tcap" id="t-qcap">Énoncé</div><div class="tprompt md" id="t-prompt"></div><div class="tdata" id="t-data" hidden><div class="tdata-h">Données</div><div class="tdata-b" id="t-data-b"></div></div></div>
+          <div class="tq"><div class="tcap" id="t-qcap">Énoncé</div><div class="tcircuit" id="t-circuit" hidden></div><div class="tprompt md" id="t-prompt"></div><div class="tdata" id="t-data" hidden><div class="tdata-h">Données</div><div class="tdata-b" id="t-data-b"></div></div></div>
           <div class="ta" id="t-answer"></div>
         </div>
         <div class="thintbar"><button class="tpill rose" id="t-hint" type="button">Indice</button><span class="tmuted" id="t-hintnote">chaque indice retire ½ point</span></div>
@@ -97,6 +99,7 @@
   <div class="slash" id="slash" role="listbox" aria-label="Commandes" hidden></div>
 
   <script src="vendor/markdown-katex.js"></script>
+  <script src="vendor/circuit.js"></script>
   <script src="phiby.js"></script>
 </body>
 </html>

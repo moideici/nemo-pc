@@ -1,7 +1,7 @@
 /* Phiby — la page du panneau. Elle ne connaît rien du réseau ni du disque : tout passe par des messages JSON avec l'application (WebView2).
  *
  * App -> page : init, providers, testQuestions, testMore, testResult, testPaused, testResume, testHistory, openDoc, extraFolder, assistantStart, delta, assistantEnd, activity, busy, notice, clear, focus, mascot
- * Page -> app : ready, calc, testStart, testAnswer, testSave, testFinish, testResume, testExport, testHistory, send, force, stop, new, hide, choice, action, copy, link, pickFolder, clearFolder
+ * Page -> app : ready, calc, testNeedMore, testStart, testAnswer, testSave, testFinish, testResume, testExport, testHistory, send, force, stop, new, hide, choice, action, copy, link, pickFolder, clearFolder
  */
 (function () {
   "use strict";
@@ -213,7 +213,26 @@
     // Ctrl+K ou Alt+K : la calculatrice s'ouvre à gauche du panneau (voir CalculatorWindow)
     if ((e.ctrlKey || e.altKey) && !e.shiftKey && !e.metaKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); closePopover(); closeSlash(); post({ type: "calc" }); return; }
     if (e.key === "Escape") { if (!pop.hidden) closePopover(); else if (!slash.hidden) closeSlash(); else post({ type: "hide" }); }
+    testKeys(e);
   });
+
+  /**
+   * Test au clavier : 1 à 6 choisissent la réponse d'un QCM, Entrée valide (sur la réponse choisie, ou n'importe où hors d'un champ). Sans effet pendant la frappe d'une
+   * valeur ou d'une rédaction (le champ garde ses touches) ; Entrée dans un champ numérique valide déjà.
+   */
+  function testKeys(e) {
+    if (e.ctrlKey || e.altKey || e.metaKey || test.hidden || test.dataset.state !== "run" || !T.run) return;
+    const tag = (e.target.tagName || "").toLowerCase();
+    const typing = tag === "input" || tag === "textarea" || tag === "select";
+    const valid = document.querySelector("#t-answer .tvalid");
+    if (!typing && /^[1-6]$/.test(e.key)) {
+      const option = document.querySelectorAll("#t-answer .opt-q")[Number(e.key) - 1];
+      if (option && !option.disabled) { e.preventDefault(); option.click(); option.focus(); }
+    } else if (e.key === "Enter" && !typing && valid && !valid.disabled && (tag !== "button" || e.target.classList.contains("on"))) {
+      e.preventDefault();
+      valid.click();
+    }
+  }
 
   const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
 
@@ -611,12 +630,42 @@
     if (kind) el.classList.add("work", "w-" + kind);
   }
   /** Le panneau glisse du bord droit : la page garde sa largeur finale pendant que la fenêtre grandit. */
-  function slideStart(width) {
+  function slideStart(width, side) {
     const root = document.documentElement;
+    root.classList.toggle("side-left", side === "left");
     root.style.setProperty("--panel-w", width + "px");
     root.classList.add("slide");
   }
   function slideEnd() { document.documentElement.classList.remove("slide"); }
+
+  /** Réglages de la fenêtre poussés par l'application : taille du texte, mode compact, côté, déplacement libre, animations coupées. */
+  function applyAppearance(m) {
+    const root = document.documentElement;
+    root.style.setProperty("--fs", String((m.fontScale || 100) / 100));
+    root.classList.toggle("compact", !!m.compact);
+    root.classList.toggle("side-left", m.side === "left");
+    root.classList.toggle("floating", !!m.floating);
+    root.classList.toggle("focus-mode", !!m.focus);
+    root.classList.toggle("calm", !!m.calm);
+  }
+
+  /** Poignées : la page ne fait que capturer le pointeur ; l'application lit le curseur à l'écran et place la fenêtre (voir PhibyWindow.BeginDrag). */
+  function dragHandle(el, kind) {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      el.classList.add("on");
+      post({ type: "dragStart", kind });
+    });
+    const stop = () => { if (el.classList.contains("on")) { el.classList.remove("on"); post({ type: "dragEnd" }); } };
+    el.addEventListener("pointerup", stop);
+    el.addEventListener("pointercancel", stop);
+    el.addEventListener("lostpointercapture", stop);
+  }
+  dragHandle($("rz"), "resize");
+  dragHandle($("grip"), "move");
+  $("rz").addEventListener("dblclick", () => post({ type: "resetWidth" }));
 
   function setBusy(busy) {
     state.busy = busy;
@@ -888,6 +937,27 @@
     return frag;
   }
 
+  /**
+   * Le schéma électrique d'une question (champ facultatif `circuit` : {nodes, edges, measure?}) est dessiné au-dessus de l'énoncé avec la copie navigateur de circuit.js du site.
+   * Le dessin seulement : la valeur d'une question numérique est calculée côté application, jamais ici. Un schéma que le module refuse n'affiche rien.
+   */
+  function renderCircuit(q) {
+    const box = $("t-circuit");
+    box.hidden = true;
+    box.textContent = "";
+    const C = window.NemoCircuit;
+    if (!q.circuit || !C) return;
+    try {
+      const measure = q.circuit.measure;
+      // Le module valide aussi des « questions » : on lui en donne une de convenance (la mesure numérote le dipôle mesuré « 1 »).
+      const items = measure ? [{ kind: "numeric", measure }] : [{ kind: "qcm", prompt: "-", choices: ["a", "b"], answerIndex: 0 }];
+      const data = { nodes: q.circuit.nodes, edges: q.circuit.edges, items };
+      if (C.circuitProblem(data) !== null) return;
+      box.innerHTML = C.renderCircuitSvg(data) + C.renderCircuitLegend(data);
+      box.hidden = false;
+    } catch (e) { /* schéma illisible : l'énoncé reste affiché seul */ }
+  }
+
   function showQuestion(i) {
     const run = T.run;
     run.idx = i;
@@ -897,6 +967,7 @@
     const q = run.questions[i];
     post({ type: "testFocus", index: run.map[i] });
     $("t-qcap").textContent = "Énoncé · question " + (i + 1) + " sur " + runTotal();
+    renderCircuit(q);
     $("t-prompt").innerHTML = renderMarkdown(q.prompt);
     const data = $("t-data");
     data.hidden = !q.data || q.data.length === 0;
@@ -906,7 +977,7 @@
     box.textContent = "";
     const cap = document.createElement("div");
     cap.className = "tcap";
-    cap.textContent = q.kind === "qcm" ? "Ta réponse · un choix" : q.kind === "numeric" ? "Ta réponse · valeur et unité" : "Ta réponse · rédige";
+    cap.textContent = q.kind === "qcm" ? "Ta réponse · un choix (touches 1 à " + Math.min(q.choices.length, 6) + ", Entrée pour valider)" : q.kind === "numeric" ? "Ta réponse · valeur et unité" : "Ta réponse · rédige";
     box.appendChild(cap);
     const valid = document.createElement("button");
     valid.type = "button";
@@ -921,9 +992,13 @@
         b.type = "button";
         b.className = "opt-q";
         b.innerHTML = "<b>" + String.fromCharCode(65 + k) + "</b><span>" + renderInline(c) + "</span>";
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", "false");
+        b.setAttribute("aria-keyshortcuts", String(k + 1));
+        b.title = "Touche " + (k + 1);
         b.addEventListener("click", () => {
           run.sel = k;
-          box.querySelectorAll(".opt-q").forEach((x, n) => x.classList.toggle("on", n === k));
+          box.querySelectorAll(".opt-q").forEach((x, n) => { x.classList.toggle("on", n === k); x.setAttribute("aria-checked", n === k ? "true" : "false"); });
           valid.disabled = false;
         });
         box.appendChild(b);
@@ -1039,6 +1114,7 @@
       next.textContent = "Phiby prépare la suite…";
       next.disabled = true;
       run.wait = { k, next };
+      post({ type: "testNeedMore" }); // l'élève attend : la suite est fabriquée tout de suite, sans attendre la moitié du lot
     } else next.textContent = "Voir le bilan";
     next.addEventListener("click", advance);
     box.appendChild(next);
@@ -1327,7 +1403,8 @@
         case "stepDetail": stepDetail(m); break;
         case "stepDone": stepDone(m); break;
         case "working": setWorking(m.kind); break;
-        case "slide": slideStart(m.width); break;
+        case "slide": slideStart(m.width, m.side); break;
+        case "appearance": applyAppearance(m); break;
         case "slideDone": slideEnd(); break;
         case "approve": showApproval(m); break;
         case "approveDone": { const card = document.getElementById("ap-" + m.id); if (card) card.remove(); break; }

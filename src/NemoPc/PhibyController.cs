@@ -19,6 +19,13 @@ internal sealed class PhibyController : IDisposable
     private readonly Func<bool> _isLocked;
     private readonly Func<Task<string?>> _studentName;
     private readonly Action<string> _openSection;
+    private readonly string? _serverUrl;
+    private readonly Func<bool> _sessionOpen;
+    private readonly DispatcherTimer _watchTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    private DateTime? _edgeSince;
+    private bool _edgeArmed = true;
+    private bool _pickingFolder;
+    private readonly Action<string>? _openNemoLink;
     private readonly GlobalHotkey _hotkey = new();
     private readonly PhibyEnvironment _env = new();
     private readonly PhibyTools _tools;
@@ -37,6 +44,10 @@ internal sealed class PhibyController : IDisposable
     private CancellationTokenSource? _testRun;
     private int _testFocus = -1;
     private readonly HashSet<int> _testGraded = [];
+    /// <summary>Verdict de chaque question corrigée (index d'origine -> juste ou non) : le taux de réussite et les notions ratées servent à adapter le lot suivant.</summary>
+    private readonly Dictionary<int, bool> _testOutcome = [];
+    private int _genId;
+    private bool _generating, _genPaused, _needMore;
     private readonly TestHistory _history = new(AppPaths.TestHistory);
     private readonly PausedTestStore _pausedTest = new(AppPaths.PhibyPausedTest);
     /// <summary>Le bilan du dernier test terminé : ce que les boutons « Exporter » écrivent (gardé après la fermeture du test).</summary>
@@ -48,8 +59,12 @@ internal sealed class PhibyController : IDisposable
     private readonly Dictionary<string, Queue<int>> _openSteps = new();
     private bool _actedThisTurn;
 
-    public PhibyController(TrayController tray, Func<bool> isLocked, Func<Task<string?>> studentName, Action<string> openSection)
+    public PhibyController(TrayController tray, Func<bool> isLocked, Func<Task<string?>> studentName, Action<string> openSection,
+        string? serverUrl = null, Action<string>? openNemoLink = null, Func<bool>? sessionOpen = null)
     {
+        _sessionOpen = sessionOpen ?? (() => false);
+        _serverUrl = serverUrl;
+        _openNemoLink = openNemoLink;
         _tray = tray;
         _isLocked = isLocked;
         _studentName = studentName;
@@ -78,10 +93,38 @@ internal sealed class PhibyController : IDisposable
     public void Start()
     {
         ApplyHotkey(notify: true);
+        _watchTimer.Tick += (_, _) => Watch();
+        _watchTimer.Start();
         // Préchauffage : la page se charge hors de l'écran pendant que Nemo démarre, pour que le raccourci ouvre le panneau instantanément.
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         timer.Tick += (_, _) => { timer.Stop(); if (AiRuntime.Prefs.Phiby.Enabled) _ = EnsureWindowAsync(); };
         timer.Start();
+    }
+
+    /// <summary>
+    /// Surveille deux choses, 6 fois par seconde (très léger) : le curseur collé au bord de l'écran (option « s'ouvrir au survol », après 0,4 s) et
+    /// l'ouverture d'une séance (réglage « quand une séance est ouverte » : se réduire, se cacher, mode focus).
+    /// </summary>
+    private void Watch()
+    {
+        var prefs = PhibyWindowSettings.Current;
+        if (!AiRuntime.Prefs.Phiby.Enabled || _isLocked()) return;
+        var busyMode = PhibyLayout.WhenBusy(prefs, _sessionOpen());
+        if (_window is not null)
+        {
+            _window.SetBusyMode(shrink: busyMode == "shrink", focus: busyMode == "focus");
+            if (busyMode == "hide" && _window.IsVisible) _ = _window.SlideOutAsync();
+        }
+        if (!prefs.EdgeHover || busyMode == "hide" || (_window?.IsVisible ?? false)) { _edgeSince = null; return; }
+        var cursor = Forms.Cursor.Position;
+        var b = Forms.Screen.FromPoint(cursor).Bounds;
+        if (!PhibyLayout.AtHotEdge(prefs, new PixelRect(b.X, b.Y, b.Width, b.Height), cursor.X, cursor.Y)) { _edgeSince = null; _edgeArmed = true; return; }
+        if (!_edgeArmed) return;
+        _edgeSince ??= DateTime.UtcNow;
+        if (DateTime.UtcNow - _edgeSince < TimeSpan.FromMilliseconds(400)) return;
+        _edgeSince = null;
+        _edgeArmed = false; // ne se rouvre pas tant que le curseur n'a pas quitté le bord
+        Open();
     }
 
     private void OnPrefsChanged() => Application.Current.Dispatcher.BeginInvoke(() =>
@@ -128,6 +171,9 @@ internal sealed class PhibyController : IDisposable
         if (_windowReady is not null) return _windowReady;
         var window = new PhibyWindow();
         _window = window;
+        window.NemoServerUrl = _serverUrl;
+        window.IsBusyForAutoHide = () => _running is not null || _pickingFolder || _calc is { IsVisible: true };
+        if (_openNemoLink is not null) window.NemoLinkRequested += _openNemoLink;
         window.SendRequested += (text, choice) => _ = AskAsync(text, choice);
         window.ForceRequested += choice => _ = AskAsync(ForcePrompt, choice);
         window.StopRequested += () => _running?.Cancel();
@@ -141,6 +187,7 @@ internal sealed class PhibyController : IDisposable
         window.TestFinished += OnTestFinished;
         window.TestSaveRequested += request => _pausedTest.Save(new PausedTest(DateTimeOffset.Now, request.Title, request.Subject, _testQuestions, request.ProgressJson, request.Answered));
         window.TestResumeRequested += ResumeTest;
+        window.TestNeedMore += () => _needMore = true;
         window.TestDiscardRequested += () => { _pausedTest.Clear(); _window?.PushTestPaused(null); };
         window.TestHistoryRequested += () => _window?.PushTestHistory(_history.BySubject(), _history.All);
         window.TestExportRequested += name => _ = ExportAsync(name);
@@ -189,6 +236,11 @@ internal sealed class PhibyController : IDisposable
             return;
         }
         if (!AiRuntime.Prefs.Phiby.Enabled) return;
+        if (PhibyLayout.WhenBusy(PhibyWindowSettings.Current, _sessionOpen()) == "hide")
+        {
+            _tray.Notify("Phiby", "Phiby reste caché pendant une séance (réglage « Fenêtre de Phiby »).");
+            return;
+        }
 
         // La fenêtre que l'élève utilisait AVANT d'ouvrir Phiby : c'est elle (et son écran) que Phiby regardera.
         var foreground = NativeMethods.GetForegroundWindow();
@@ -205,7 +257,7 @@ internal sealed class PhibyController : IDisposable
             return;
         }
         var window = _window!;
-        var screen = _env.Target != IntPtr.Zero ? Forms.Screen.FromHandle(_env.Target) : Forms.Screen.FromPoint(Forms.Cursor.Position);
+        var screen = ChooseScreen();
         AiRuntime.RefreshStaleModelsInBackground(); // la liste des modèles peut avoir changé depuis hier : relue pendant que l'élève tape
         window.PushProviders();
         window.PushOpenDocument(_env.OpenDocument()); // le fichier ouvert dans la fenêtre d'avant : proposé dans le menu « + »
@@ -219,6 +271,20 @@ internal sealed class PhibyController : IDisposable
         window.FocusInput();
         if (!string.IsNullOrWhiteSpace(question)) window.PushPrefill(question.Trim(), send: true);
         _ = WarmUpAsync();
+    }
+
+    /// <summary>L'écran où s'ouvre le panneau, selon le réglage : celui de la fenêtre utilisée (défaut), de la souris, l'écran principal ou un écran précis (introuvable = comme le défaut).</summary>
+    private Forms.Screen ChooseScreen()
+    {
+        Forms.Screen Active() => _env.Target != IntPtr.Zero ? Forms.Screen.FromHandle(_env.Target) : Forms.Screen.FromPoint(Forms.Cursor.Position);
+        var wanted = PhibyWindowSettings.Current.Monitor;
+        return wanted switch
+        {
+            "active" => Active(),
+            "cursor" => Forms.Screen.FromPoint(Forms.Cursor.Position),
+            "primary" => Forms.Screen.PrimaryScreen ?? Active(),
+            _ => Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == wanted) ?? Active()
+        };
     }
 
     private void NewConversation()
@@ -240,13 +306,14 @@ internal sealed class PhibyController : IDisposable
             SelectedPath = _extraFolder
         };
         // La boîte s'ouvre devant le panneau (toujours au premier plan) : sans propriétaire, elle passerait dessous.
+        _pickingFolder = true; // la boîte prend le focus : le masquage automatique attend
         var owner = _window is null ? null : new System.Windows.Forms.NativeWindow();
         if (owner is not null) owner.AssignHandle(new System.Windows.Interop.WindowInteropHelper(_window!).Handle);
         try
         {
             if (dialog.ShowDialog(owner) != Forms.DialogResult.OK) return;
         }
-        finally { owner?.ReleaseHandle(); }
+        finally { owner?.ReleaseHandle(); _pickingFolder = false; }
         _extraFolder = dialog.SelectedPath;
         _window?.PushExtraFolder(_extraFolder);
     }
@@ -418,6 +485,7 @@ internal sealed class PhibyController : IDisposable
         _testRun = cts;
         _permissions = choice.Permissions;
         window.PushTest("generating");
+        var myRun = 0;
         try
         {
             await EnsureCoursesAsync(cts.Token);
@@ -432,15 +500,30 @@ internal sealed class PhibyController : IDisposable
             var asked = new List<string>();
             _testQuestions = [];
             _testGraded.Clear();
+            _testOutcome.Clear();
             _lastReport = null;
             _pausedTest.Clear();
             window.PushTestPaused(null);
+            var all = new List<TestQuestion>();   // tout le test fabriqué jusqu'ici (la liste de l'application peut être vidée par une pause, celle-ci non)
+            myRun = ++_genId;
+            _generating = true;
+            _genPaused = false;
+            _needMore = false;
             for (var b = 0; b < batches.Count; b++)
             {
+                // Difficulté adaptative : à partir du 2e lot, on attend que l'élève ait entamé la seconde moitié du lot précédent (ou qu'il attende la suite, ou
+                // que le test soit mis en pause), puis le prompt reçoit son taux de réussite et ses notions ratées. Voir TestSpec.AdaptiveGate.
+                if (b > 0)
+                {
+                    var gate = TestSpec.AdaptiveGate(batches, b);
+                    while (!_genPaused && !_needMore && _testOutcome.Count < gate) await Task.Delay(400, cts.Token);
+                    _needMore = false;
+                }
+                var performance = b > 0 ? TestPerformance.From(_testOutcome, all) : null;
                 string reply;
                 try
                 {
-                    reply = await AskOnceAsync(choice, system, PhibyTestPrompt.Build(spec, choice.Subject, hasContext, batches.Count > 1 ? batches[b] : 0, asked), withTools: true, cts.Token);
+                    reply = await AskOnceAsync(choice, system, PhibyTestPrompt.Build(spec, choice.Subject, hasContext, batches.Count > 1 ? batches[b] : 0, asked, performance), withTools: true, cts.Token);
                 }
                 catch (Exception ex) when (b > 0 && ex is LlmException or HttpRequestException or InvalidOperationException)
                 {
@@ -459,7 +542,14 @@ internal sealed class PhibyController : IDisposable
                     return;
                 }
                 asked.AddRange(questions.Select(q => q.Prompt));
-                _testQuestions = [.._testQuestions, ..questions];
+                all.AddRange(questions);
+                if (_genPaused)
+                {
+                    // Test mis en pause pendant la fabrication : la suite rejoint la sauvegarde, pour que la reprise ait tout le test.
+                    if (_pausedTest.Load() is { } saved) _pausedTest.Save(saved with { Questions = [..saved.Questions, ..questions] });
+                    continue;
+                }
+                _testQuestions = [..all];
                 if (b == 0)
                 {
                     _testFocus = 0;
@@ -477,6 +567,11 @@ internal sealed class PhibyController : IDisposable
             Log.Warn("Phiby : test impossible : " + ex.Message);
             window.PushTest("failed", ex.Message);
         }
+        finally
+        {
+            // Fabrication finie (ou arrêtée) : si le test était en pause pendant ce temps, plus rien à attendre.
+            if (myRun == _genId) { _generating = false; if (_genPaused) { _genPaused = false; _testRun = null; } }
+        }
     }
 
     private async Task GradeAsync(TestAnswerRequest answer)
@@ -488,11 +583,13 @@ internal sealed class PhibyController : IDisposable
         switch (q.Kind)
         {
             case "qcm":
+                _testOutcome[answer.Index] = answer.Choice == q.CorrectIndex;
                 window.PushTestResult(answer.Index, answer.Choice == q.CorrectIndex, q.Choices[q.CorrectIndex], q.Explanation);
                 break;
             case "numeric":
             {
                 var verdict = NumericAnswer.Check(q, answer.Value, answer.Unit);
+                _testOutcome[answer.Index] = verdict.Ok;
                 var note = verdict.Given is null ? "Je n'ai pas lu de nombre dans ta réponse."
                     : verdict.ValueOk && !verdict.UnitOk ? "Bonne valeur, mais pas la bonne unité."
                     : !verdict.ValueOk && verdict.UnitOk ? "L'unité est bonne, mais pas la valeur." : "";
@@ -506,6 +603,7 @@ internal sealed class PhibyController : IDisposable
                 {
                     var reply = await AskOnceAsync(_choiceForTest(), "Tu es le professeur qui corrige un test.", PhibyTestPrompt.GradeOpen(q, answer.Text ?? ""), withTools: false, cts.Token);
                     var grade = PhibyTestPrompt.ParseGrade(reply);
+                    if (grade is { } graded) _testOutcome[answer.Index] = graded.Ok; // correction illisible : ni juste ni raté, on ne conclut pas
                     window.PushTestResult(answer.Index, grade?.Ok ?? false, q.Reference, grade is { } g && g.Comment.Length > 0 ? g.Comment : grade is null ? "Je n'ai pas pu corriger : compare avec la réponse attendue." : q.Explanation);
                     NotifyAway("Phiby a corrigé ta réponse", grade is null ? "La correction est prête." : grade.Value.Ok ? "Bonne réponse ! Clique pour voir le commentaire." : "Pas tout à fait : clique pour voir la correction.");
                 }
@@ -543,10 +641,18 @@ internal sealed class PhibyController : IDisposable
 
     private void EndTest(bool paused)
     {
-        _testRun?.Cancel();
-        _testRun = null;
+        // En pause pendant que la suite se fabrique : la fabrication continue (sans attendre l'élève) et complète la sauvegarde ; sinon tout s'arrête.
+        if (paused && _generating) _genPaused = true;
+        else
+        {
+            _genPaused = false;
+            _generating = false;
+            _testRun?.Cancel();
+            _testRun = null;
+        }
         _testQuestions = [];
         _testGraded.Clear();
+        _testOutcome.Clear();
         _testFocus = -1;
         if (!paused) _pausedTest.Clear(); // fermer sans pause : plus rien à reprendre ; en pause, la sauvegarde (écrite juste avant par la page) reste
         _window?.PushTestPaused(_pausedTest.Load());
@@ -558,10 +664,16 @@ internal sealed class PhibyController : IDisposable
     {
         if (_window is null) return;
         if (_pausedTest.Load() is not { } paused) { _window.PushTestPaused(null); return; }
-        _testRun?.Cancel();
-        _testRun = new CancellationTokenSource();
+        // La suite est encore en fabrication (test mis en pause pendant ce temps) : on la laisse finir, elle rejoint le test reprise.
+        if (_generating) _genPaused = false;
+        else
+        {
+            _testRun?.Cancel();
+            _testRun = new CancellationTokenSource();
+        }
         _testQuestions = paused.Questions;
         _testGraded.Clear();
+        _testOutcome.Clear();
         _testFocus = 0;
         _lastReport = null;
         _window.SetWide(true);
