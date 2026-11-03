@@ -51,7 +51,8 @@ internal sealed class PhibyController : IDisposable
         _tools = new PhibyTools(() => _permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env, extraFolder: () => _extraFolder,
             control: _hands, isOwnWindow: (x, y) => Application.Current.Dispatcher.Invoke(() => _window?.Contains(x, y) ?? false),
             approver: new ChatApprover(() => _window), backupFolder: () => AppPaths.PhibyBackups,
-            onSuggestions: visible => Application.Current.Dispatcher.BeginInvoke(() => _window?.PushSuggestions(visible)));
+            onSuggestions: visible => Application.Current.Dispatcher.BeginInvoke(() => _window?.PushSuggestions(visible)),
+            onTestOffer: offer => Application.Current.Dispatcher.BeginInvoke(() => _window?.PushTestConfig(offer)));
         _chat = NewChat();
         _hands.ActionStarting += (action, index, total) => Application.Current.Dispatcher.BeginInvoke(() => OnHands(action, index, total));
         _hands.Finished += () => Application.Current.Dispatcher.BeginInvoke(() => { _overlay?.Done(); _overlay = null; });

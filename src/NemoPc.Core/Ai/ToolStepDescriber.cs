@@ -20,6 +20,7 @@ public static class ToolStepDescriber
         {
             case "suggestions":
                 return new(root.ValueKind == JsonValueKind.Object && root.TryGetProperty("afficher", out var show) && show.ValueKind == JsonValueKind.False ? "Masque les boutons de suite" : "Affiche les boutons de suite", "", "think");
+            case "proposer_test": return new("Prépare le réglage du test", Short(Str("themes")), "think");
             case "capture_ecran": return new("Regarde l'écran", "", "screen");
             case "fenetre_active": return new("Lit le titre de la fenêtre active", "", "screen");
             case "presse_papiers": return new("Lit le presse-papiers", "", "read");

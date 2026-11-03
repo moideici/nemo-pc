@@ -232,6 +232,8 @@ historique reste le défaut, et sert de repli.
   `/teste-moi` ouvre le réglage du test (durée, nombre de questions, QCM / réponses libres / mélange, niveau, indices), puis affiche
   l'énoncé et les réponses côte à côte. Les réponses numériques séparent **valeur et unité** ; les réponses rédigées sont corrigées par le modèle.
   Minuteur facultatif, série de bonnes réponses, jusqu'à **3 indices pour le test**, et bilan final (`PhibyTest.cs`, `Assets/Phiby/phiby.js`).
+  Le réglage a un champ **Thèmes** ; Phiby sait aussi lancer le test tout seul : si tu lui demandes « un test sur tel et tel thème » dans la conversation, il appelle l'outil
+  `proposer_test` qui ouvre ce réglage déjà rempli (thèmes, nombre de questions…), et tu n'as plus qu'à cliquer sur « Lancer le test ». Aucune autorisation du menu + n'est nécessaire.
 - **Contrôler mon PC** : autorisation du menu +, désactivée par défaut ; demande aussi l'accès à l'écran et une capture préalable.
   Phiby peut déplacer la souris, cliquer, faire glisser, défiler, taper et utiliser des raccourcis, par enchaînements de **20 actions maximum**.
   Échap ou un mouvement de souris de l'élève permet de l'arrêter. Les fenêtres sensibles, le panneau de Phiby et les raccourcis dangereux

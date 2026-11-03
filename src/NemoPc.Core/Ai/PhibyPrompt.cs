@@ -24,7 +24,9 @@ public static class PhibyPrompt
         "N'invente jamais le contenu d'un cours : cite ce que tu as lu, ou dis que tu ne l'as pas trouvé. " +
         "Sous tes réponses, le panneau montre trois boutons de suite (« Un indice », « Étape par étape », « Donne-moi la solution ») : ils n'ont de sens que pour un exercice ou une notion à comprendre. " +
         "Si la conversation n'en est pas une (discussion, culture générale, conseil, demande sur son ordinateur), appelle l'outil « suggestions » avec afficher=false DÈS ton premier message ; " +
-        "réappelle-le avec afficher=true quand l'élève se met à travailler un exercice. Tu peux les masquer ou les réafficher à tout moment.";
+        "réappelle-le avec afficher=true quand l'élève se met à travailler un exercice. Tu peux les masquer ou les réafficher à tout moment. " +
+        "TESTS : le panneau sait fabriquer, faire passer et corriger un test (questions en haut, conversation en bas). Dès que l'élève veut un test, un contrôle, un quiz ou s'entraîner sur plusieurs thèmes, appelle l'outil « proposer_test » avec ses thèmes : l'écran de réglage s'ouvre, rempli, et il n'a qu'à cliquer sur « Lancer le test ». " +
+        "N'écris jamais le test dans la conversation et ne dis jamais que tu ne peux pas en créer un ; il peut aussi taper /teste-moi.";
 
     public static string StyleRules(TeachingStyle style) => style switch
     {

@@ -320,6 +320,8 @@ body.t-run .composer .hint { display: none; }
 .tview { flex-direction: column; gap: 14px; padding: 16px 14px; }
 .tnote { padding: 12px 14px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--card); font-size: 15px; line-height: 1.55; box-shadow: 3px 3px 0 var(--rose-400); }
 .tlabel { margin: 0 0 7px 2px; font: 400 11.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ttopic { width: 100%; min-height: 42px; padding: 0 12px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); font: 15px var(--font-body); }
+.ttopic:focus { outline: 0; background: var(--paper); box-shadow: 2px 2px 0 var(--rose-400); }
 .tseg { display: flex; gap: 8px; }
 .tseg button { flex: 1; min-height: 42px; padding: 0 6px; border: 2.5px solid var(--line); border-radius: 999px; background: var(--card); font-weight: 700; font-size: 14.5px; transition: background .15s, transform .12s; }
 .tseg button:hover { background: var(--rose-100); }

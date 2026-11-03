@@ -135,7 +135,7 @@ internal sealed class PhibyWindow : Window
                     int Int(string name, int fallback) => spec.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
                     string Text(string name, string fallback) => spec.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
                     var form = Text("form", "mixed") switch { "qcm" => TestForm.Qcm, "free" => TestForm.Free, _ => TestForm.Mixed };
-                    var test = new TestSpec(Int("minutes", 10), Int("questions", 8), form, Text("level", "controle"), !spec.TryGetProperty("hints", out var h) || h.ValueKind != JsonValueKind.False).Normalized();
+                    var test = new TestSpec(Int("minutes", 10), Int("questions", 8), form, Text("level", "controle"), !spec.TryGetProperty("hints", out var h) || h.ValueKind != JsonValueKind.False, Text("topic", "")).Normalized();
                     _choice = ReadChoice(root.GetProperty("choice"));
                     TestStartRequested?.Invoke(test, _choice);
                     break;
@@ -295,6 +295,9 @@ internal sealed class PhibyWindow : Window
 
     /// <summary>Affiche ou masque les boutons de suite sous les réponses (décidé par Phiby avec l'outil « suggestions »).</summary>
     public void PushSuggestions(bool visible) => Send(new { type = "suggestions", visible });
+
+    /// <summary>Ouvre l'écran de réglage du test, rempli avec ce que Phiby propose (outil « proposer_test »).</summary>
+    public void PushTestConfig(TestOffer offer) => Send(new { type = "testConfig", topic = offer.Topic, questions = offer.Questions, minutes = offer.Minutes, form = offer.Form, level = offer.Level });
 
     public void BeginAssistant() => Send(new { type = "assistantStart" });
     public void AppendAssistant(string delta) => Send(new { type = "delta", text = delta });
