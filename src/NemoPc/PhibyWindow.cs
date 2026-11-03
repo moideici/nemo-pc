@@ -324,7 +324,7 @@ internal sealed class PhibyWindow : Window
     /// <summary>Les questions du test, SANS les réponses : la correction se fait ici, côté application.</summary>
     public void PushTestQuestions(string title, IReadOnlyList<TestQuestion> questions, int total) => Send(new { type = "testQuestions", title, total, questions = questions.Select(PageView) });
 
-    private static object PageView(TestQuestion q) => new { kind = q.Kind, prompt = q.Prompt, data = q.Data, choices = q.Choices, unit = q.UnitChoices.Count > 0 ? "" : q.Unit, unitChoices = q.UnitChoices };
+    private static object PageView(TestQuestion q) => new { kind = q.Kind, prompt = q.Prompt, data = q.Data, choices = q.Choices, unit = q.UnitChoices.Count > 0 ? "" : q.Unit, unitChoices = q.UnitChoices, circuit = q.Circuit is null ? (object?)null : JsonDocument.Parse(q.Circuit).RootElement };
 
     /// <summary>Un lot de questions de plus pour le test en cours (génération par lots) ; <paramref name="done"/> = c'est fini (plus de lot à venir), <paramref name="error"/> = la suite n'a pas pu être fabriquée.</summary>
     public void PushTestMore(IReadOnlyList<TestQuestion> questions, bool done, string? error = null) => Send(new { type = "testMore", questions = questions.Select(PageView), done, error });

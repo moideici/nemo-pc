@@ -5,4 +5,7 @@ Bibliothèques tierces embarquées pour le rendu des réponses de Phiby (hors li
 - KaTeX 0.18.7 (script et polices) — licence MIT — Copyright (c) 2013-2020 Khan Academy and other contributors
   https://github.com/KaTeX/KaTeX
 
+- circuit.js — copie navigateur (sans `export`, exposée dans window.NemoCircuit) de nemo-https/src/circuit.js, le module de schémas électriques du site Nemo (même projet).
+  Phiby ne s'en sert que pour DESSINER ; les valeurs sont calculées par l'application (Core/Ai/PhibyCircuit.cs).
+
 Le fichier markdown-katex.js est un assemblage (esbuild) de ces deux bibliothèques, sans modification de leur code.

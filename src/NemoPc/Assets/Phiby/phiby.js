@@ -918,6 +918,27 @@
     return frag;
   }
 
+  /**
+   * Le schéma électrique d'une question (champ facultatif `circuit` : {nodes, edges, measure?}) est dessiné au-dessus de l'énoncé avec la copie navigateur de circuit.js du site.
+   * Le dessin seulement : la valeur d'une question numérique est calculée côté application, jamais ici. Un schéma que le module refuse n'affiche rien.
+   */
+  function renderCircuit(q) {
+    const box = $("t-circuit");
+    box.hidden = true;
+    box.textContent = "";
+    const C = window.NemoCircuit;
+    if (!q.circuit || !C) return;
+    try {
+      const measure = q.circuit.measure;
+      // Le module valide aussi des « questions » : on lui en donne une de convenance (la mesure numérote le dipôle mesuré « 1 »).
+      const items = measure ? [{ kind: "numeric", measure }] : [{ kind: "qcm", prompt: "-", choices: ["a", "b"], answerIndex: 0 }];
+      const data = { nodes: q.circuit.nodes, edges: q.circuit.edges, items };
+      if (C.circuitProblem(data) !== null) return;
+      box.innerHTML = C.renderCircuitSvg(data) + C.renderCircuitLegend(data);
+      box.hidden = false;
+    } catch (e) { /* schéma illisible : l'énoncé reste affiché seul */ }
+  }
+
   function showQuestion(i) {
     const run = T.run;
     run.idx = i;
@@ -927,6 +948,7 @@
     const q = run.questions[i];
     post({ type: "testFocus", index: run.map[i] });
     $("t-qcap").textContent = "Énoncé · question " + (i + 1) + " sur " + runTotal();
+    renderCircuit(q);
     $("t-prompt").innerHTML = renderMarkdown(q.prompt);
     const data = $("t-data");
     data.hidden = !q.data || q.data.length === 0;

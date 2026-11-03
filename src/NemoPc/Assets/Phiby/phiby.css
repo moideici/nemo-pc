@@ -486,6 +486,12 @@ html.slide.side-left #app { right: auto; left: 0; }
 .tfoot .tlink { align-self: center; }
 .tcourse { display: block; margin-top: 4px; padding: 4px 0 0; min-height: 0; color: #11161F; }
 
+/* schéma électrique d'une question (copie navigateur de circuit.js du site : vendor/circuit.js) */
+.tcircuit { --text: var(--ink); --accent: var(--rose-600); margin: 4px 0 10px; padding: 8px 10px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); overflow-x: auto; }
+.tcircuit svg.nemo-circuit { display: block; margin: 0 auto; }
+.tcircuit .nemo-circuit-legend { margin-top: 8px; font-size: 12.5px; }
+.tcircuit .nemo-circuit-legend summary { cursor: pointer; font-weight: 700; }
+
 /* test en pause : la carte « Reprendre » */
 .resume { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 12px 0; padding: 9px 12px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--jaune); color: #11161F; box-shadow: 3px 3px 0 var(--line); }
 .resume-t { flex: 1; min-width: 150px; display: flex; flex-direction: column; font-size: 13.5px; line-height: 1.3; overflow-wrap: anywhere; }

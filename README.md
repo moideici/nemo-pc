@@ -250,6 +250,13 @@ historique reste le défaut, et sert de repli.
   `proposer_test` qui ouvre ce réglage déjà rempli (thèmes, nombre de questions…), et tu n'as plus qu'à cliquer sur « Lancer le test ». Aucune autorisation du menu + n'est nécessaire.
   - **Génération par lots de 8** : le premier lot ouvre le test, les suivants arrivent pendant que tu réponds (le bouton « Question suivante » attend si besoin) ;
     chaque lot reçoit les énoncés déjà posés pour éviter les doublons (`PhibyTestPrompt.Build`, `TestSpec.Batches`).
+  - **Schémas électriques** : une question de test peut avoir un champ facultatif `circuit` (`{nodes, edges, measure?}`, même forme que le type d'exercice « circuit »
+    du site, `nemo-https/src/circuit.js`). La page dessine le schéma (et sa légende) au-dessus de l'énoncé avec `Assets/Phiby/vendor/circuit.js`, une copie navigateur du module
+    du site (sans `export`, exposée dans `window.NemoCircuit`). Pour une question numérique avec `circuit.measure` (`{quantity:"u"|"i", edge, dir?}`), la valeur est **calculée côté
+    application** par `Core/Ai/PhibyCircuit.cs` (analyse nodale en courant continu, port fidèle du solveur du site, testé sur des circuits série et parallèle) et remplace toute
+    valeur donnée par l'IA : la correction ne dépend jamais de la page. Schéma invalide, ou non résoluble (diode, LED, moteur, GBF) avec `measure` : la question est écartée.
+    Le prompt n'autorise `circuit` qu'en physique-chimie / sciences de l'ingénieur et interdit de recopier un résultat de calcul. Unité et choix d'unités par défaut (A/V), 2 % de tolérance.
+    Quand le site change `circuit.js`, recopier la nouvelle version dans `vendor/circuit.js` (retirer les `export`).
   - **Difficulté adaptative** : le lot N+1 n'est fabriqué que lorsque l'élève entame la seconde moitié du lot N (ou s'il attend la suite : l'attente déclenche la fabrication
     tout de suite ; `TestSpec.AdaptiveGate`). Son prompt reçoit le **taux de réussite** actuel et les **notions ratées** (`TestPerformance`, `PhibyTestPrompt.AdaptiveNote`) :
     taux d'au moins 80 % = on monte d'un cran, 40 % ou moins = on redescend et on revoit les notions ratées sous un autre angle, entre les deux = même niveau avec 1 ou 2
