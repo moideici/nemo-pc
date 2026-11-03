@@ -93,7 +93,7 @@ internal sealed class CalculatorWindow : Window
         historyBox.Children.Add(_history);
         root.Children.Add(historyBox);
 
-        Content = new Border { BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(3), Background = Charte.BgBrush, Child = root };
+        Content = new Border { BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(3), Background = Charte.BgBrush, Child = root };
         SourceInitialized += (_, _) => SetWindowDisplayAffinity(new WindowInteropHelper(this).Handle, 0x11); // comme Phiby : jamais sur les captures qu'il envoie au modèle
         Activated += (_, _) => _armed = true;
         Deactivated += (_, _) => { if (_armed) Hide(); };

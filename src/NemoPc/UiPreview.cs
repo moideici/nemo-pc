@@ -16,6 +16,8 @@ internal static class UiPreview
 {
     public static async Task RunAsync(string name, string? shotPath)
     {
+        // NEMO_PREVIEW_THEME=neon : montre l'aperçu avec un thème d'écran (voir NativeThemes) ; NEMO_PREVIEW_STREAK=30 : série de jours simulée.
+        if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_THEME") is { Length: > 0 } themeId) Charte.ApplyTheme(NemoPc.Core.Startup.NativeThemes.ById(themeId));
         if (name == "tray")
         {
             await ShowTrayMenuAsync(shotPath);
@@ -44,6 +46,7 @@ internal static class UiPreview
             "introfull" => SessionIntroWindow.ForPreview(full: true),
             "toast" => FocusToast.ForPreview(school: true, ending: false),
             "toastend" => FocusToast.ForPreview(school: false, ending: true),
+            "apparence" => BuildPage("Aperçu — apparence", AppearanceSettingsUi.Build(() => { })),
             "phibypage" => BuildPage("Aperçu — page Phiby", AiSettingsUi.PhibyPage(() => { }, () => { })),
             "ia" => BuildPage("Aperçu — réglages IA", BuildIaSettings()),
             "migration" => new MigrationWindow(),

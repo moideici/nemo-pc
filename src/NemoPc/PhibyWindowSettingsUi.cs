@@ -414,7 +414,7 @@ internal static class PhibyWindowSettingsUi
         {
             Root = new Border
             {
-                Child = _canvas, Width = W + 6, Height = H + 6, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(8),
+                Child = _canvas, Width = W + 6, Height = H + 6, BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(8),
                 Background = Charte.CardBrush, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 4), SnapsToDevicePixels = true
             };
             Refresh();
@@ -426,7 +426,7 @@ internal static class PhibyWindowSettingsUi
             var (x, y, w, h) = PhibyLayout.Preview(Prefs);
             var panel = new Rectangle
             {
-                Width = w * W, Height = h * H, Fill = Charte.B(Charte.Rose), Stroke = Charte.InkBrush, StrokeThickness = 2, RadiusX = 3, RadiusY = 3,
+                Width = w * W, Height = h * H, Fill = Charte.B(Charte.Rose), Stroke = Charte.LineBrush, StrokeThickness = 2, RadiusX = 3, RadiusY = 3,
                 Opacity = Prefs.Opacity / 100.0
             };
             Canvas.SetLeft(panel, x * W);

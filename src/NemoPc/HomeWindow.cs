@@ -29,20 +29,20 @@ internal sealed class HomeWindow : Window
         new("Réglages", "", Charte.Jaune, "⚙")
     ];
 
-    private static readonly string[] SettingsTabs = ["Profil", "IA et comptes", "Assistant du site", "Système"];
+    private static readonly string[] SettingsTabs = ["Profil", "Sessions", "Apparence", "Système"];
 
     private readonly TrayController _tray;
     private readonly SessionRunner _runner;
     private readonly StackPanel _page = new();
     private readonly ScrollViewer _scroll;
-    private readonly StackPanel _nav = new();
-    private readonly TextBlock _aiLine = Charte.Body14("", muted: true);
-    private readonly TextBlock _connection = Charte.Body14("", muted: true);
+    private readonly WrapPanel _nav = new();
+    private TextBlock _aiLine = new();
+    private TextBlock _connection = new();
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly List<Button> _launchButtons = [];
     private readonly List<(TextBlock Text, Func<string> Read)> _liveText = [];
     private readonly List<(Button Button, Func<bool> Enabled)> _liveButtons = [];
-    private readonly Dictionary<string, Border> _navItems = new();
+    private readonly Dictionary<string, (Border Main, Border Shadow, TextBlock Label)> _navItems = new();
     private string _section = "Accueil";
 
     /// <summary>La section affichée si la fenêtre est visible (sinon null) : Phiby s'en sert pour retenir une disposition « devoirs » quand le planning est ouvert.</summary>
@@ -68,18 +68,10 @@ internal sealed class HomeWindow : Window
         Charte.StyleWindow(this);
         Background = Charte.BgBrush;
 
-        var root = new Grid();
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(232) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var sidebar = BuildSidebar();
-        root.Children.Add(sidebar);
-
-        _page.Margin = new Thickness(36, 28, 36, 32);
+        _page.Margin = new Thickness(32, 20, 32, 32);
         _scroll = new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        Grid.SetColumn(_scroll, 1);
-        root.Children.Add(_scroll);
-        Content = root;
+        Content = BuildRoot();
+        Charte.ThemeChanged += OnThemeChanged;
 
         Closing += (_, e) => { if (!_exit) { e.Cancel = true; Hide(); } };
         Closed += (_, _) => _refresh.Stop();
@@ -89,85 +81,100 @@ internal sealed class HomeWindow : Window
         Navigate("Accueil");
     }
 
-    // ------------------------------------------------------------------ barre latérale
+    // ------------------------------------------------------------------ en-tête (logo, navigation en pastilles, état)
 
-    private UIElement BuildSidebar()
+    private UIElement BuildRoot()
     {
-        var side = new DockPanel { Background = Charte.CardBrush };
-        var brand = new StackPanel { Margin = new Thickness(22, 22, 18, 10) };
-        brand.Children.Add(Charte.Logo(36));
-        var tagline = Charte.Caption("révision espacée");
-        tagline.Margin = new Thickness(2, 6, 0, 0);
-        brand.Children.Add(tagline);
-        DockPanel.SetDock(brand, Dock.Top);
-        side.Children.Add(brand);
-
-        // Le pied : l'état de l'IA, de la connexion, la version. Toujours visible, jamais caché dans un menu.
-        var foot = new StackPanel { Margin = new Thickness(18, 10, 14, 16) };
-        foot.Children.Add(Ui.Divider(0, 10));
-        var aiCaption = Charte.Caption("Intelligence artificielle");
-        foot.Children.Add(aiCaption);
-        _aiLine.FontSize = 13;
-        _aiLine.Margin = new Thickness(0, 3, 0, 8);
-        foot.Children.Add(_aiLine);
-        var connectionCaption = Charte.Caption("Connexion");
-        foot.Children.Add(connectionCaption);
-        _connection.FontSize = 12;
-        _connection.Margin = new Thickness(0, 3, 0, 0);
-        _connection.TextWrapping = TextWrapping.Wrap;
-        foot.Children.Add(_connection);
-        DockPanel.SetDock(foot, Dock.Bottom);
-        side.Children.Add(foot);
-
-        var group = "";
-        _nav.Margin = new Thickness(14, 8, 12, 8);
-        foreach (var section in Sections)
-        {
-            if (section.Group != group)
-            {
-                group = section.Group;
-                if (group.Length > 0)
-                {
-                    var title = Charte.Caption(group);
-                    title.Margin = new Thickness(10, 16, 0, 6);
-                    _nav.Children.Add(title);
-                }
-                else _nav.Children.Add(new Border { Height = 14 });
-            }
-            _nav.Children.Add(NavItem(section));
-        }
-        side.Children.Add(new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        return new Border { Child = side, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(0, 0, 2, 0) };
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.Children.Add(BuildHeader());
+        Grid.SetRow(_scroll, 1);
+        root.Children.Add(_scroll);
+        return root;
     }
 
-    private Border NavItem(Section section)
+    /// <summary>Le thème d'écran a changé : fond, en-tête et page courante se redessinent tout de suite.</summary>
+    private void OnThemeChanged() => Dispatcher.BeginInvoke(() =>
     {
-        var dot = new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Fill = Charte.B(section.Color), Stroke = Charte.InkBrush, StrokeThickness = 2, Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center };
-        var label = new TextBlock { Text = section.Name, FontFamily = Charte.Body, FontSize = 16, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(dot);
-        row.Children.Add(label);
-        var item = new Border
+        Charte.StyleWindow(this);
+        Background = Charte.BgBrush;
+        if (Content is Grid old) old.Children.Remove(_scroll);
+        Content = BuildRoot();
+        Navigate(_section);
+    });
+
+    /// <summary>Comme le canvas : le logo « nem● », la navigation en pastilles (la page courante en jaune, ombre dure), puis l'état de l'IA et de la connexion.</summary>
+    private UIElement BuildHeader()
+    {
+        _navItems.Clear();
+        _nav.Children.Clear();
+        _nav.VerticalAlignment = VerticalAlignment.Center;
+        foreach (var section in Sections) _nav.Children.Add(NavItem(section));
+
+        var bar = new Grid { Margin = new Thickness(32, 18, 28, 4) };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var logo = Charte.Logo(30);
+        logo.Margin = new Thickness(0, 0, 24, 0);
+        logo.VerticalAlignment = VerticalAlignment.Center;
+        bar.Children.Add(logo);
+        Grid.SetColumn(_nav, 1);
+        bar.Children.Add(_nav);
+
+        _aiLine = StatusText(300);
+        _connection = StatusText(280);
+        var status = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, MaxWidth = 640 };
+        status.Children.Add(StatusPill(_aiLine));
+        status.Children.Add(StatusPill(_connection));
+        Grid.SetColumn(status, 2);
+        bar.Children.Add(status);
+        PaintNav();
+        UpdateAiLine();
+        _connection.Text = ConnectionLine();
+        return bar;
+    }
+
+    private static TextBlock StatusText(double maxWidth) => new()
+    {
+        FontFamily = Charte.Body, FontSize = 13, Foreground = Charte.InkBrush, MaxWidth = maxWidth, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private static Border StatusPill(TextBlock text) => new Border
+    {
+        Child = text, Background = Charte.CardBrush, BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(Charte.Stroke),
+        Padding = new Thickness(14, 5, 14, 6), Margin = new Thickness(6, 2, 0, 2)
+    }.Round();
+
+    private UIElement NavItem(Section section)
+    {
+        var label = new TextBlock { Text = section.Name, FontFamily = Charte.Body, FontSize = 14, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+        var main = new Border
         {
-            Child = row, Padding = new Thickness(12, 9, 12, 10), Margin = new Thickness(0, 0, 0, 6), CornerRadius = new CornerRadius(14), Cursor = Cursors.Hand,
-            BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, Background = Brushes.Transparent, Tag = section
-        };
-        item.MouseLeftButtonUp += (_, _) => Navigate(section.Name);
-        item.MouseEnter += (_, _) => { if (_section != section.Name) item.Background = new SolidColorBrush(Color.FromArgb(40, 128, 128, 128)); };
-        item.MouseLeave += (_, _) => { if (_section != section.Name) item.Background = Brushes.Transparent; };
-        _navItems[section.Name] = item;
-        return item;
+            Child = label, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, Charte.ShadowX, Charte.ShadowY), Cursor = Cursors.Hand,
+            BorderThickness = new Thickness(Charte.Stroke), BorderBrush = Brushes.Transparent, Background = Brushes.Transparent
+        }.Round();
+        var shadow = new Border { Margin = new Thickness(Charte.ShadowX, Charte.ShadowY, 0, 0), Background = Charte.B(Charte.ShadowColor), Visibility = Visibility.Collapsed }.Round();
+        var host = new Grid { Margin = new Thickness(0, 0, 4, 4) };
+        host.Children.Add(shadow);
+        host.Children.Add(main);
+        main.MouseLeftButtonUp += (_, _) => Navigate(section.Name);
+        main.MouseEnter += (_, _) => { if (_section != section.Name) main.Background = new SolidColorBrush(Color.FromArgb(40, 128, 128, 128)); };
+        main.MouseLeave += (_, _) => { if (_section != section.Name) main.Background = Brushes.Transparent; };
+        _navItems[section.Name] = (main, shadow, label);
+        return host;
     }
 
     private void PaintNav()
     {
         foreach (var (name, item) in _navItems)
         {
-            var section = (Section)item.Tag;
             var on = name == _section;
-            item.Background = on ? Charte.B(section.Color) : Brushes.Transparent;
-            item.BorderBrush = on ? Charte.InkBrush : Brushes.Transparent;
-            ((TextBlock)((StackPanel)item.Child).Children[1]).Foreground = on ? Charte.FixedInkBrush : Charte.InkBrush;
+            item.Main.Background = on ? Charte.B(Charte.Jaune) : Brushes.Transparent;
+            item.Main.BorderBrush = on ? Charte.LineBrush : Brushes.Transparent;
+            item.Label.Foreground = on ? Charte.FixedInkBrush : Charte.InkBrush;
+            item.Shadow.Visibility = on && Charte.HasShadow ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
@@ -182,7 +189,7 @@ internal sealed class HomeWindow : Window
         Refresh(); Activate(); NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(this).Handle);
     }
 
-    public void Exit() { _exit = true; AiRuntime.Changed -= OnAiChanged; Close(); }
+    public void Exit() { _exit = true; AiRuntime.Changed -= OnAiChanged; Charte.ThemeChanged -= OnThemeChanged; Close(); }
 
     /// <summary>Ouvre la fenêtre sur une section précise : « Phiby », « Réglages », ou « Réglages:ia » / « Réglages:site » / « Réglages:systeme » pour un onglet.</summary>
     public void OpenSection(string target)
@@ -191,7 +198,7 @@ internal sealed class HomeWindow : Window
         var parts = target.Split(':', 2);
         if (!Sections.Any(s => s.Name == parts[0])) return;
         if (parts[0] == "Réglages" && parts.Length == 2)
-            _settingsTab = parts[1] switch { "ia" => 1, "site" => 2, "systeme" => 3, _ => 0 };
+            _settingsTab = parts[1] switch { "ia" => 1, "site" => 1, "apparence" => 2, "systeme" => 3, _ => 0 };
         Navigate(parts[0]);
     }
 
@@ -387,8 +394,11 @@ internal sealed class HomeWindow : Window
     private void Settings()
     {
         _page.Margin = new Thickness(36, 28, 36, 32);
-        Heading("Réglages", "Ton profil Nemo, les comptes d'IA, l'assistant du site et le système, rangés par onglet.");
-        _page.Children.Add(Ui.Segmented(SettingsTabs, _settingsTab, index => { _settingsTab = index; BuildSettingsBody(); }, Charte.Jaune));
+        Heading("Réglages", "Ton profil, les sessions et l'IA, l'apparence et le système, rangés par section. Phiby et le blocage ont leur propre page.");
+        var links = Ui.Buttons(Action("Réglages de Phiby →", () => Navigate("Phiby")), Action("Blocage et protections →", () => Navigate("Protection")));
+        links.Margin = new Thickness(0, -10, 0, 14);
+        _page.Children.Add(links);
+        _page.Children.Add(Ui.Segmented(SettingsTabs, _settingsTab, index => { _settingsTab = index; BuildSettingsBody(); }, Charte.Jaune, 15));
         _settingsBody.Children.Clear();
         _page.Children.Add(_settingsBody);
         BuildSettingsBody();
@@ -403,8 +413,8 @@ internal sealed class HomeWindow : Window
         switch (_settingsTab)
         {
             case 0: SettingsProfile(); break;
-            case 1: SettingsAi(); break;
-            case 2: SettingsSite(); break;
+            case 1: _settingsBody.Children.Add(Ui.GroupTitle("Sessions et IA", Charte.Ciel)); SettingsAi(); _settingsBody.Children.Add(Ui.GroupTitle("Assistant du site", Charte.Corail)); SettingsSite(); break;
+            case 2: _settingsBody.Children.Add(Ui.GroupTitle("Apparence", Charte.Jaune)); _settingsBody.Children.Add(AppearanceSettingsUi.Build(() => BuildSettingsBody())); break;
             default: SettingsSystem(); break;
         }
         Motion.Cascade(_settingsBody.Children.Cast<UIElement>().Take(8), 45);
@@ -412,6 +422,7 @@ internal sealed class HomeWindow : Window
 
     private void SettingsProfile()
     {
+        _settingsBody.Children.Add(Ui.GroupTitle("Profil et connexion", Charte.Ciel));
         var content = new StackPanel();
         content.Children.Add(Action("Ouvrir les paramètres", () => _tray.OnSettings?.Invoke(), primary: true));
         _settingsBody.Children.Add(Ui.Panel("Connexion au profil Nemo", "Ton serveur et ton jeton : c'est ce qui relie cette app à ton planning, tes cours et tes exercices. Tu peux aussi les remplir avec le code de liaison affiché sur le site.", content, Charte.Ciel));
@@ -446,6 +457,7 @@ internal sealed class HomeWindow : Window
 
     private void SettingsSystem()
     {
+        _settingsBody.Children.Add(Ui.GroupTitle("Système", Charte.Vert));
         var system = new StackPanel();
         var automatic = new CheckBox { Content = "Démarrer Nemo avec Windows", IsChecked = Autostart.IsEnabled(), Foreground = Charte.InkBrush, FontFamily = Charte.Body };
         automatic.Click += (_, _) =>
@@ -551,6 +563,7 @@ internal sealed class HomeWindow : Window
         try
         {
             var overview = await _runner.GetOverviewAsync();
+            AppThemes.SetStreak(overview.StreakDays); // la série débloque les thèmes (le thème d'écran suit)
             if (overview.Signature == _overviewSignature && _overview is not null) return;
             _overview = overview;
             _overviewSignature = overview.Signature;
@@ -571,14 +584,18 @@ internal sealed class HomeWindow : Window
         var provider = AiRuntime.SessionProviderIfNative();
         var accounts = provider is null ? 0 : AiRuntime.Prefs.Ordered(provider.Id).Count(AiRuntime.AccountReady);
         _aiLine.Text = provider is null
-            ? $"Site : {AssistantSite.Current.Label}"
-            : $"{provider.Label.Split(' ')[0]} · {accounts} compte{(accounts > 1 ? "s" : "")}\nrepli : site {AssistantSite.Current.Label}";
+            ? $"IA : site {AssistantSite.Current.Label}"
+            : $"IA : {provider.Label.Split(' ')[0]} · {accounts} compte{(accounts > 1 ? "s" : "")}";
+        _aiLine.ToolTip = provider is null ? "Les sessions sont construites par l'assistant du site." : $"Repli : site {AssistantSite.Current.Label}";
     }
+
+    private string ConnectionLine() => _tray.StatusText().Replace("\n", " · ") + " · v" + (UpdateState.Installed ?? "locale");
 
     private void Refresh()
     {
         UpdateAiLine();
-        _connection.Text = _tray.StatusText() + "\nversion " + (UpdateState.Installed ?? "locale");
+        _connection.Text = ConnectionLine();
+        _connection.ToolTip = _tray.StatusText() + "\nversion " + (UpdateState.Installed ?? "locale");
         foreach (var button in _launchButtons) button.IsEnabled = !_runner.IsLocked;
         foreach (var (button, enabled) in _liveButtons) button.IsEnabled = enabled();
         foreach (var (text, read) in _liveText) text.Text = read();

@@ -84,7 +84,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   (`LockSetupCheck`, testé) : planning jamais lu (serveur injoignable ou jeton refusé → clic : Paramètres), Nemo ne
   démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
   en cache trop vieux, aucun créneau à venir (clic : page Planning). Une pause n'en est pas une : elle a une fin.
-- **Fenêtre principale Nemo** : Accueil, Ma session, Phiby, Planning, Protection et Réglages. Lancement normal :
+- **Fenêtre principale Nemo** : en-tête avec le logo « nem● », la navigation en **pastilles** (la page courante en jaune, ombre dure) et l'état de l'IA et de la connexion ; pages Accueil, Ma session, Phiby, Planning, Protection et Réglages. Lancement normal :
   l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Double-cliquer l'icône système ou
   relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives.
 - **Bouton « Ouvrir l'app Nemo » du site = lancer ce que le lien demande** : le petit serveur local (127.0.0.1:58734) répond `/ping` avec
@@ -133,6 +133,18 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   (`/nemo-prompt-scan-exams`) : il déclare lui-même les contrôles à **date sûre** sur la page Contrôles (outils `declare_exam` / `finish_exam_scan` du serveur) et l'app
   te le dit par une notification. Avec un fournisseur natif configuré, il est essayé d'abord ; le site reste le repli.
   Case « Détecter mes contrôles… » dans Réglages → Assistant du site. Code : `ExamScanner.cs`, `SessionRunner.MaybeScanExamsAsync`.
+- **Refonte de l'accueil et des réglages (d'après le canvas de référence)** : l'accueil est une grille à 4 colonnes — grande carte rose **Prochaine session** (2 x 2 : légende en DM Mono avec l'heure
+  et le compte à rebours, titre, durée ; durée / matière / « ce qu'on a vu » ; bouton jaune **Démarrer** ; trois barres = temps écoulé, seulement pendant une session en cours), carte **Cette semaine**
+  (barres lundi-dimanche tirées de `activity` : jour courant jaune, jours sans exercice ou à venir en pointillés), carte **Matières** (barres colorées = dernier score, clic = matière de la session),
+  carte bleue **Demander à Phiby** (champ + raccourci) ; en dessous les chiffres de la semaine et « aujourd'hui ». Aucune valeur inventée : sans chiffres, les cartes le disent. Contours 2 px, rayon 14,
+  ombre dure 3 px, polices embarquées (repli système). **Réglages** : quatre sections (Profil, Sessions et IA, Apparence, Système) en cartes à contour franc, avec des liens vers les pages Phiby et Protection (blocage).
+  Aperçus : `NemoPc.exe --preview home|apparence --shot f.png` (`NEMO_PREVIEW_THEME=neon` pour un thème).
+- **Thèmes d'écran natifs** : le catalogue du site (`nemo-https/src/themes.js`, 17 thèmes, paliers de **série de jours** : 0, 1, 3, 5, 7, 10, 14, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200) porté en C# pur et testé
+  (`Core/Startup/NativeThemes.cs` : `Resolve(choix, série)` = « auto » (dernier débloqué) ou un thème précis tant qu'il est débloqué, `Style` traduit les variables CSS --bg --bg-card --text --text-secondary --line
+  --border --accent --on-accent --accent-bg --radius --stroke --shadow et les polices). `Charte` applique couleurs, rayon, trait, ombre dure et polices (`Charte.ApplyTheme`, `AppThemes`) ; l'accueil et les
+  réglages se redessinent à chaud, les autres fenêtres (séance, verrou…) prennent le thème à leur prochaine ouverture. La série vient de `streakDays` (/api/me/overview), gardée dans
+  `local-prefs.json` (`streakDays`, `themeChoice`) pour s'appliquer dès le lancement. **Réglages → Apparence** : Auto ou un thème (aperçu peint, verrou « encore N jours »). Limites : une ombre floue
+  (néon, cosmos) devient « sans ombre », les fonds quadrillés ou dégradés ne sont pas repris, Phiby (page web) garde ses couleurs.
 - **Accueil « Mon espace » (15/10/2026, disposition revue depuis)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/40 min,
   matière facultative, « Lancer ma session », « Revoir aujourd'hui », « Approfondir »), les **chiffres de la semaine** (note sur 20, série, exercices,
   questions) et l'**activité sur 14 jours** à droite de la session. En dessous : les **matières en liste** (score, tendance, bouton « Réviser »)

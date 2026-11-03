@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-11-05-accueil-themes",
+    "date": "2026-11-05",
+    "title": "Un accueil refait et des thèmes qui se débloquent avec ta série",
+    "highlights": [
+      { "icon": "🏠", "title": "Un nouvel accueil", "text": "Ta prochaine session en grand, ta semaine jour par jour, tes matières et une question à Phiby, le tout dans des cartes à contour franc. La navigation passe en haut, en pastilles." },
+      { "icon": "🎨", "title": "Les thèmes du site, dans l'app", "text": "Réglages, section Apparence : les 17 thèmes du site se débloquent avec ta série de jours. Choisis le dernier débloqué (Auto) ou celui que tu préfères." },
+      { "icon": "⚙️", "title": "Des réglages mieux rangés", "text": "Profil, sessions et IA, apparence et système ont chacun leur section, avec des liens vers les réglages de Phiby et du blocage." }
+    ]
+  },
+  {
     "id": "2026-11-04-phiby-fenetre",
     "date": "2026-11-04",
     "title": "La fenêtre de Phiby se redimensionne, se déplace et peut te laisser te concentrer",

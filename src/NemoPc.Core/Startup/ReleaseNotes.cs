@@ -81,6 +81,10 @@ public sealed record LocalPrefsData
 {
     public string? LastSeenNotesId { get; init; }
     public bool ReduceMotion { get; init; }
+    /// <summary>Le thème d'écran choisi : « auto » (le dernier débloqué), ou l'id d'un thème (voir <see cref="NativeThemes"/>).</summary>
+    public string ThemeChoice { get; init; } = NativeThemes.Auto;
+    /// <summary>La dernière série de jours connue (/api/me/overview) : le thème s'applique dès le lancement, avant que les chiffres arrivent.</summary>
+    public int StreakDays { get; init; }
 
     public string Serialize() => JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
 

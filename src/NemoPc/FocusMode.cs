@@ -335,7 +335,7 @@ internal static class FocusMode
             var button = new System.Windows.Controls.Button
             {
                 Content = "Quitter le focus  ·  Échap", Padding = new Thickness(18, 8, 18, 9), Cursor = Cursors.Hand, FontFamily = Charte.Body, FontSize = 14, FontWeight = FontWeights.Bold,
-                Foreground = Charte.FixedInkBrush, Background = Charte.B(Charte.Rose), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2.5), Focusable = false
+                Foreground = Charte.FixedInkBrush, Background = Charte.B(Charte.Rose), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2.5), Focusable = false
             };
             button.Click += (_, _) => ExitClicked?.Invoke();
             Content = button;

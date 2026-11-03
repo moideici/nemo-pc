@@ -29,7 +29,7 @@ internal static class Fx
                 _ => new Rectangle { Width = size * 2, Height = size * 0.55, RadiusX = 2, RadiusY = 2 }
             };
             piece.Fill = new SolidColorBrush(color);
-            piece.Stroke = Charte.InkBrush;
+            piece.Stroke = Charte.LineBrush;
             piece.StrokeThickness = 1.5;
             var move = new TranslateTransform();
             var spin = new RotateTransform(Rng.NextDouble() * 360);
@@ -92,7 +92,7 @@ internal static class Fx
     /// <summary>La bulle de la marque (ronde corail cerclée d'encre) pour les animations.</summary>
     public static Ellipse Bubble(double size, Color? fill = null) => new()
     {
-        Width = size, Height = size, Fill = new SolidColorBrush(fill ?? Charte.Corail), Stroke = Charte.InkBrush, StrokeThickness = Math.Max(2, size / 14),
+        Width = size, Height = size, Fill = new SolidColorBrush(fill ?? Charte.Corail), Stroke = Charte.LineBrush, StrokeThickness = Math.Max(2, size / 14),
         RenderTransformOrigin = new Point(0.5, 0.5)
     };
 }
@@ -192,7 +192,7 @@ internal sealed class FocusToast : Window
         row.Children.Add(text);
         var card = new Border
         {
-            Margin = new Thickness(10), Padding = new Thickness(18, 12, 20, 12), Background = Charte.B(accent), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(22),
+            Margin = new Thickness(10), Padding = new Thickness(18, 12, 20, 12), Background = Charte.B(accent), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(22),
             Child = row, Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, Opacity = 0.3, BlurRadius = 18, ShadowDepth = 5, Direction = 270 }
         };
         var slide = new TranslateTransform(Motion.Enabled ? 460 : 0, 0);

@@ -173,7 +173,7 @@ internal class WelcomeWindow : Window
         {
             chip = new Border
             {
-                Background = Charte.B(Charte.Jaune), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2.5), Padding = new Thickness(18, 5, 18, 7), HorizontalAlignment = HorizontalAlignment.Center,
+                Background = Charte.B(Charte.Jaune), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2.5), Padding = new Thickness(18, 5, 18, 7), HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 22, 0, 0), Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(0.7, 0.7),
                 Child = new TextBlock { Text = _detail, FontFamily = Charte.Body, FontWeight = FontWeights.ExtraBold, FontSize = 22, Foreground = Charte.FixedInkBrush }
             }.Round();

@@ -129,7 +129,7 @@ internal sealed class GenerationView : Grid
     private void Spawn()
     {
         var size = 34 + Rng.NextDouble() * 38;
-        var shape = new Ellipse { Width = size, Height = size, Fill = Charte.B(Fluos[Rng.Next(Fluos.Length)]), Stroke = Charte.InkBrush, StrokeThickness = 2.5, Cursor = Cursors.Hand };
+        var shape = new Ellipse { Width = size, Height = size, Fill = Charte.B(Fluos[Rng.Next(Fluos.Length)]), Stroke = Charte.LineBrush, StrokeThickness = 2.5, Cursor = Cursors.Hand };
         Canvas.SetLeft(shape, Rng.NextDouble() * (500 - size));
         Canvas.SetTop(shape, 270);
         var item = (shape, 45 + Rng.NextDouble() * 70, 20 + Rng.NextDouble() * 30, Rng.NextDouble() * 6);
@@ -171,7 +171,7 @@ internal sealed class GenerationView : Grid
         {
             var kind = order[slot] % 6;
             var text = new TextBlock { Text = glyphs[kind], FontSize = 30, FontWeight = FontWeights.Bold, Foreground = Charte.FixedInkBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Hidden };
-            var card = new Border { Margin = new Thickness(5), CornerRadius = new CornerRadius(12), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2.5), Background = Charte.CardBrush, Cursor = Cursors.Hand, Child = text };
+            var card = new Border { Margin = new Thickness(5), CornerRadius = new CornerRadius(12), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2.5), Background = Charte.CardBrush, Cursor = Cursors.Hand, Child = text };
             cards[slot] = card;
             var index = slot;
             card.MouseLeftButtonDown += async (_, _) =>
