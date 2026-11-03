@@ -9,16 +9,18 @@ namespace NemoPc.Core.Ai;
 public enum TestForm { Qcm, Free, Mixed }
 
 /// <summary>Le réglage d'un test lancé par « /teste-moi » : durée (0 = sans minuteur), nombre de questions, forme, niveau et indices autorisés.</summary>
-public sealed record TestSpec(int Minutes = 10, int Questions = 8, TestForm Form = TestForm.Mixed, string Level = "controle", bool Hints = true)
+public sealed record TestSpec(int Minutes = 10, int Questions = 8, TestForm Form = TestForm.Mixed, string Level = "controle", bool Hints = true, string Topic = "")
 {
     public const int MaxQuestions = 15;
     public const int MaxHints = 3;
+    public const int MaxTopic = 400;
 
     public TestSpec Normalized() => this with
     {
         Minutes = Math.Clamp(Minutes, 0, 60),
         Questions = Math.Clamp(Questions, 3, MaxQuestions),
-        Level = Level is "facile" or "difficile" ? Level : "controle"
+        Level = Level is "facile" or "difficile" ? Level : "controle",
+        Topic = (Topic ?? "").Trim() is { Length: > MaxTopic } t ? t[..MaxTopic] : (Topic ?? "").Trim()
     };
 }
 
@@ -102,6 +104,7 @@ public static class PhibyTestPrompt
         text.Append("Fabrique un TEST de révision de ").Append(spec.Questions).Append(" questions");
         text.Append(string.IsNullOrWhiteSpace(subject) ? "" : " en " + subject.Trim());
         text.Append(", ").Append(level).Append(". ");
+        if (spec.Topic.Length > 0) text.Append("THÈMES À COUVRIR (demandés par l'élève, répartis les questions entre eux, n'en oublie aucun) : ").Append(spec.Topic).Append(". ");
         text.Append(hasContext
             ? "Base-le sur ce que tu vois (écran, fichier ouvert, dossier, cours Nemo) : utilise d'abord tes outils pour lire le contenu, puis pose des questions sur CE contenu. "
             : "Base-le sur les cours Nemo de l'élève si tu peux les lire, sinon sur le programme de la matière. ");

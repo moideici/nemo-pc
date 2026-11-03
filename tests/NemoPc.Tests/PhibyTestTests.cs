@@ -174,3 +174,46 @@ public class PhibyTestPromptTests
         Assert.DoesNotContain("secret", hint);
     }
 }
+
+public class PhibyLancerTestTests
+{
+    private sealed class NoEnv : IPhibyEnvironment
+    {
+        public Task<ImagePart?> CaptureScreenAsync(CancellationToken ct) => Task.FromResult<ImagePart?>(null);
+        public string? ActiveWindowTitle() => null;
+        public string? ClipboardText() => null;
+        public OpenDocument? OpenDocument() => null;
+    }
+
+    [Fact]
+    public void Les_themes_demandes_sont_dans_la_consigne_du_test_et_tronques()
+    {
+        var text = PhibyTestPrompt.Build(new TestSpec(Topic: "SI : pont diviseur, SysML").Normalized(), "SI", false);
+        Assert.Contains("THÈMES À COUVRIR", text);
+        Assert.Contains("pont diviseur, SysML", text);
+        Assert.DoesNotContain("THÈMES À COUVRIR", PhibyTestPrompt.Build(new TestSpec().Normalized(), "SI", false));
+        Assert.Equal(TestSpec.MaxTopic, new TestSpec(Topic: new string('x', 900)).Normalized().Topic.Length);
+    }
+
+    [Fact]
+    public async Task L_outil_proposer_test_ouvre_le_reglage_sans_autorisation()
+    {
+        TestOffer? offer = null;
+        var tools = new PhibyTools(() => PhibyPermissions.None, () => "", new NoEnv(), onTestOffer: o => offer = o);
+        Assert.True(tools.Owns("proposer_test"));
+        var ok = await tools.CallAsync("proposer_test", """{"themes":"pont diviseur, SysML","matiere":"SI","questions":10,"forme":"mixte"}""", CancellationToken.None);
+        Assert.False(ok.IsError);
+        Assert.Equal("SI : pont diviseur, SysML", offer!.Topic);
+        Assert.Equal(10, offer.Questions);
+        Assert.Equal("mixte", offer.Form);
+        Assert.True((await tools.CallAsync("proposer_test", "{}", CancellationToken.None)).IsError);
+    }
+
+    [Fact]
+    public void La_consigne_de_phiby_connait_les_tests()
+    {
+        var text = PhibyPrompt.Build(TeachingStyle.Balanced, PhibyPermissions.None, false, null, DateTimeOffset.Now);
+        Assert.Contains("proposer_test", text);
+        Assert.Contains("/teste-moi", text);
+    }
+}

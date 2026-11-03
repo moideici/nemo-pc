@@ -19,6 +19,9 @@ public interface IPhibyEnvironment
 /// <summary>Une modification de fichier proposée par Phiby, montrée à l'élève dans la conversation (« Autoriser » ou « Refuser »).</summary>
 public sealed record FileEditRequest(string Path, string Kind, string Preview);
 
+/// <summary>Un test proposé par Phiby (outil « proposer_test ») : les thèmes et les réglages qu'il suggère ; l'élève vérifie puis lance.</summary>
+public sealed record TestOffer(string Topic, int? Questions, int? Minutes, string? Form, string? Level);
+
 /// <summary>Demande l'accord de l'élève, dans la conversation, AVANT toute écriture. Sans accord (ou sans réponse), rien n'est écrit.</summary>
 public interface IPhibyApprover
 {
@@ -67,11 +70,12 @@ public sealed class PhibyTools : IToolSource
     private readonly IPhibyApprover? _approver;
     private readonly Func<string>? _backupFolder;
     private readonly Action<bool>? _onSuggestions;
+    private readonly Action<TestOffer>? _onTestOffer;
 
     public PhibyTools(Func<PhibyPermissions> permissions, Func<string> coursesFolder, IPhibyEnvironment env,
         Func<IReadOnlyList<string>>? sensitiveTitles = null, Action<string>? onActivity = null, Func<string>? extraFolder = null,
         IPhibyControl? control = null, Func<int, int, bool>? isOwnWindow = null, IPhibyApprover? approver = null, Func<string>? backupFolder = null,
-        Action<bool>? onSuggestions = null)
+        Action<bool>? onSuggestions = null, Action<TestOffer>? onTestOffer = null)
     {
         _permissions = permissions;
         _folder = coursesFolder;
@@ -80,6 +84,7 @@ public sealed class PhibyTools : IToolSource
         _approver = approver;
         _backupFolder = backupFolder;
         _onSuggestions = onSuggestions;
+        _onTestOffer = onTestOffer;
         _extraFolder = extraFolder ?? (() => "");
         _env = env;
         _sensitiveTitles = sensitiveTitles ?? (() => DefaultSensitiveTitles);
@@ -92,6 +97,9 @@ public sealed class PhibyTools : IToolSource
     [
         new("suggestions", "Affiche ou masque les trois boutons de suite (« Un indice », « Étape par étape », « Donne-moi la solution ») sous tes réponses. Masque-les dès ton premier message si la conversation n'est pas un exercice (culture, discussion, conseil) ; réaffiche-les quand l'élève travaille un exercice. Tu peux changer à tout moment. Aucune autorisation nécessaire.",
             """{"type":"object","properties":{"afficher":{"type":"boolean","description":"true = afficher les boutons, false = les masquer"}},"required":["afficher"]}"""),
+        new("proposer_test", "Ouvre chez l'élève l'écran de réglage d'un TEST dans le panneau (questions en haut, conversation en bas), déjà rempli avec les thèmes demandés ; l'élève n'a plus qu'à cliquer sur « Lancer le test », et le panneau fabrique puis corrige le test lui-même. " +
+            "Appelle-le dès que l'élève veut un test, un contrôle, un quiz ou s'entraîner sur plusieurs thèmes. N'écris JAMAIS le test dans la conversation. Aucune autorisation nécessaire.",
+            """{"type":"object","properties":{"themes":{"type":"string","description":"Tout ce que le test doit couvrir, ex. « diagrammes SysML, chaînes d'énergie et d'information, pont diviseur de tension »"},"matiere":{"type":"string","description":"La matière, ex. SI"},"questions":{"type":"integer","description":"Nombre de questions (3 à 15)"},"minutes":{"type":"integer","description":"Durée en minutes (0 = sans minuteur, 60 au plus)"},"forme":{"type":"string","enum":["qcm","libre","mixte"]},"niveau":{"type":"string","enum":["facile","controle","difficile"]}},"required":["themes"]}"""),
         new("capture_ecran", "Capture l'écran de l'élève (ce qu'il regarde en ce moment : exercice, cours, code, page web). Nécessite l'autorisation « Écran ».", NoArgs),
         new("fenetre_active", "Donne le titre de la fenêtre que l'élève utilise en ce moment. Nécessite l'autorisation « Écran ».", NoArgs),
         new("presse_papiers", "Lit le texte que l'élève a copié (énoncé, extrait de cours…). Nécessite l'autorisation « Presse-papiers ».", NoArgs),
@@ -130,6 +138,17 @@ public sealed class PhibyTools : IToolSource
                     return new ToolOutcome("« afficher » doit valoir true ou false.", IsError: true);
                 _onSuggestions?.Invoke(show.GetBoolean());
                 return new ToolOutcome(show.GetBoolean() ? "Boutons de suite affichés." : "Boutons de suite masqués.");
+
+            case "proposer_test":
+            {
+                var themes = Arg("themes")?.Trim();
+                if (string.IsNullOrEmpty(themes)) return new ToolOutcome("« themes » est obligatoire : ce que le test doit couvrir.", IsError: true);
+                int? Int(string name) => args.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
+                var subject = Arg("matiere")?.Trim();
+                var topic = string.IsNullOrEmpty(subject) ? themes : subject + " : " + themes;
+                _onTestOffer?.Invoke(new TestOffer(topic, Int("questions"), Int("minutes"), Arg("forme"), Arg("niveau")));
+                return new ToolOutcome("L'écran de réglage du test est ouvert chez l'élève, rempli avec ces thèmes. Dis-lui en une phrase de vérifier le réglage puis de cliquer sur « Lancer le test ». N'écris pas le test toi-même.");
+            }
 
             case "capture_ecran":
                 if (!permissions.Screen) return Refused("l'accès à son écran", "Écran");

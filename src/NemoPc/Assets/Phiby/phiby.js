@@ -652,7 +652,7 @@
 
   // ------------------------------------------------------------------ /teste-moi : un test dans le panneau
 
-  const T = { spec: { minutes: 10, questions: 8, form: "mixed", level: "controle", hints: true }, run: null, timer: 0 };
+  const T = { spec: { minutes: 10, questions: 8, form: "mixed", level: "controle", hints: true, topic: "" }, run: null, timer: 0 };
   const test = $("test");
   const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ","));
   const store = {
@@ -673,6 +673,8 @@
   function closeTest() {
     stopTimer();
     T.run = null;
+    T.spec.topic = "";
+    $("t-topic").value = "";
     setTestState(null);
     post({ type: "testEnd" });
     input.focus();
@@ -693,6 +695,32 @@
       T.spec[key] = key === "minutes" || key === "questions" ? Number(b.dataset.v) : b.dataset.v;
     });
   });
+  $("t-topic").addEventListener("input", (e) => { T.spec.topic = e.target.value; });
+
+  // Phiby propose un test (outil « proposer_test ») : le réglage s'ouvre rempli, l'élève vérifie puis lance.
+  function applyTestOffer(m) {
+    const pick = (key, value, numeric) => {
+      const seg = document.querySelector('.tseg[data-key="' + key + '"]');
+      const buttons = [...seg.querySelectorAll("button")];
+      let best = null;
+      if (numeric) {
+        if (!Number.isFinite(value)) return;
+        best = buttons.reduce((a, b) => (Math.abs(Number(b.dataset.v) - value) < Math.abs(Number(a.dataset.v) - value) ? b : a));
+      } else best = buttons.find((b) => b.dataset.v === value);
+      if (!best) return;
+      buttons.forEach((x) => x.classList.toggle("on", x === best));
+      T.spec[key] = numeric ? Number(best.dataset.v) : best.dataset.v;
+    };
+    T.spec.topic = String(m.topic || "").slice(0, 400);
+    $("t-topic").value = T.spec.topic;
+    if (m.questions != null) pick("questions", Number(m.questions), true);
+    if (m.minutes != null) pick("minutes", Number(m.minutes), true);
+    const form = { qcm: "qcm", libre: "free", mixte: "mixed" }[m.form];
+    if (form) pick("form", form, false);
+    if (m.level) pick("level", m.level, false);
+    openTestConfig();
+  }
+
   $("t-hints").addEventListener("click", (e) => {
     T.spec.hints = !T.spec.hints;
     e.currentTarget.classList.toggle("on", T.spec.hints);
@@ -1024,6 +1052,7 @@
           else { input.value = m.text || ""; grow(); input.focus(); }
           break;
         }
+        case "testConfig": applyTestOffer(m); break;
         case "suggestions": {
           state.quickOn = !!m.visible;
           if (!state.quickOn) clearQuick();
