@@ -611,12 +611,42 @@
     if (kind) el.classList.add("work", "w-" + kind);
   }
   /** Le panneau glisse du bord droit : la page garde sa largeur finale pendant que la fenêtre grandit. */
-  function slideStart(width) {
+  function slideStart(width, side) {
     const root = document.documentElement;
+    root.classList.toggle("side-left", side === "left");
     root.style.setProperty("--panel-w", width + "px");
     root.classList.add("slide");
   }
   function slideEnd() { document.documentElement.classList.remove("slide"); }
+
+  /** Réglages de la fenêtre poussés par l'application : taille du texte, mode compact, côté, déplacement libre, animations coupées. */
+  function applyAppearance(m) {
+    const root = document.documentElement;
+    root.style.setProperty("--fs", String((m.fontScale || 100) / 100));
+    root.classList.toggle("compact", !!m.compact);
+    root.classList.toggle("side-left", m.side === "left");
+    root.classList.toggle("floating", !!m.floating);
+    root.classList.toggle("focus-mode", !!m.focus);
+    root.classList.toggle("calm", !!m.calm);
+  }
+
+  /** Poignées : la page ne fait que capturer le pointeur ; l'application lit le curseur à l'écran et place la fenêtre (voir PhibyWindow.BeginDrag). */
+  function dragHandle(el, kind) {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      el.classList.add("on");
+      post({ type: "dragStart", kind });
+    });
+    const stop = () => { if (el.classList.contains("on")) { el.classList.remove("on"); post({ type: "dragEnd" }); } };
+    el.addEventListener("pointerup", stop);
+    el.addEventListener("pointercancel", stop);
+    el.addEventListener("lostpointercapture", stop);
+  }
+  dragHandle($("rz"), "resize");
+  dragHandle($("grip"), "move");
+  $("rz").addEventListener("dblclick", () => post({ type: "resetWidth" }));
 
   function setBusy(busy) {
     state.busy = busy;
@@ -1327,7 +1357,8 @@
         case "stepDetail": stepDetail(m); break;
         case "stepDone": stepDone(m); break;
         case "working": setWorking(m.kind); break;
-        case "slide": slideStart(m.width); break;
+        case "slide": slideStart(m.width, m.side); break;
+        case "appearance": applyAppearance(m); break;
         case "slideDone": slideEnd(); break;
         case "approve": showApproval(m); break;
         case "approveDone": { const card = document.getElementById("ap-" + m.id); if (card) card.remove(); break; }

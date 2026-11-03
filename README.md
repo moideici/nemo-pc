@@ -253,11 +253,21 @@ historique reste le défaut, et sert de repli.
     **Historique des tests** montre le score moyen par matière en mini-barres et les derniers tests (`PhibyTestStore.cs`, testé sans fenêtre).
   - **Exports du bilan** (bouton **Exporter**) : JSON, CSV (séparateur « ; », ouvert directement par Excel), Markdown, PDF et **fiche d'erreurs** (seulement ce qui était faux, avec la bonne
     réponse et l'explication). Le PDF est une impression du bilan HTML par WebView2 (`PrintToPdfAsync`) : aucune bibliothèque de plus.
-- **Calculatrice** : `Ctrl+K` ou `Alt+K` quand le panneau a le focus ouvre une petite calculatrice posée **à gauche du panneau**, dans l'espace libre de l'écran. Elle se ferme au clic
+- **Calculatrice** : `Ctrl+K` ou `Alt+K` quand le panneau a le focus ouvre une petite calculatrice posée **à côté du panneau**, dans l'espace libre de l'écran. Elle se ferme au clic
   ailleurs (perte de focus) ou sur Échap. + − × ÷, parenthèses, puissance (`^`), racine (`√`), π, e, sin / cos / tan et réciproques en **degrés ou radians**, ln, log, exp, `n!`, pourcentage
   (« 200+10% » = 220), `ans`, multiplication implicite (« 2π », « 3(4+1) »), mémoire (MC / MR / M+ / M−), historique court, copie du résultat, saisie au clavier (Entrée = calculer).
   Le calcul est fait par un analyseur écrit à la main, jamais par un `eval` (`Core/Ai/PhibyCalculator.cs`, testé) ; les erreurs sont en français (« Division par zéro »…).
   Fenêtre WPF au premier plan (`CalculatorWindow.cs`), exclue des captures d'écran comme le panneau.
+- **Réglages de la fenêtre de Phiby** (section Phiby des réglages, fichier `phiby-fenetre.json`, tout s'applique à chaud, sans redémarrage ; aperçu schématique
+  de la place du panneau) : côté (droite / gauche) et marges, largeur normale (1/6) ou large (1/4), hauteur (plein écran ou part en %), écran (celui de la fenêtre
+  utilisée, de la souris, principal, ou un écran précis), position libre (poignée du haut, position retenue par écran), opacité (40-100 %), taille du texte
+  (80-140 %), mode compact, animation (aucune / douce / vive ; les animations coupées dans Windows l'emportent), toujours au premier plan ou non, masquage
+  automatique à la perte de focus (délai réglable, jamais pendant une réponse), ouverture au survol du bord de l'écran, comportement quand une séance est
+  ouverte (rien / se réduire / rester caché / mode focus ; jamais d'ouverture pendant un verrou), côté d'ouverture de la calculatrice. Le **bord du panneau se tire
+  à la souris** (largeur retenue par écran, double-clic = largeur par défaut). **Raccourci global** : on clique dans le champ et on tape la combinaison, qui est
+  refusée si Windows la réserve (Alt+F4, Ctrl+C…), si Nemo l'utilise (Ctrl+K / Alt+K de la calculatrice) ou si une autre application la tient (essai
+  d'enregistrement). Logique pure et testée : `Core/Ai/PhibyWindowPrefs.cs` (`PhibyWindowPrefs`, `PhibyLayout`, `HotkeyRules`) ; application :
+  `PhibyWindow`, `PhibyWindowSettings`, `PhibyWindowSettingsUi`. L'opacité utilise le style « en couches » de Windows sur toute la fenêtre.
 - **Contrôler mon PC** : autorisation du menu +, désactivée par défaut ; demande aussi l'accès à l'écran et une capture préalable.
   Phiby peut déplacer la souris, cliquer, faire glisser, défiler, taper et utiliser des raccourcis, par enchaînements de **20 actions maximum**.
   Échap ou un mouvement de souris de l'élève permet de l'arrêter. Les fenêtres sensibles, le panneau de Phiby et les raccourcis dangereux

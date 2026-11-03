@@ -20,6 +20,11 @@ internal sealed class PhibyController : IDisposable
     private readonly Func<Task<string?>> _studentName;
     private readonly Action<string> _openSection;
     private readonly string? _serverUrl;
+    private readonly Func<bool> _sessionOpen;
+    private readonly DispatcherTimer _watchTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    private DateTime? _edgeSince;
+    private bool _edgeArmed = true;
+    private bool _pickingFolder;
     private readonly Action<string>? _openNemoLink;
     private readonly GlobalHotkey _hotkey = new();
     private readonly PhibyEnvironment _env = new();
@@ -51,8 +56,9 @@ internal sealed class PhibyController : IDisposable
     private bool _actedThisTurn;
 
     public PhibyController(TrayController tray, Func<bool> isLocked, Func<Task<string?>> studentName, Action<string> openSection,
-        string? serverUrl = null, Action<string>? openNemoLink = null)
+        string? serverUrl = null, Action<string>? openNemoLink = null, Func<bool>? sessionOpen = null)
     {
+        _sessionOpen = sessionOpen ?? (() => false);
         _serverUrl = serverUrl;
         _openNemoLink = openNemoLink;
         _tray = tray;
@@ -83,10 +89,38 @@ internal sealed class PhibyController : IDisposable
     public void Start()
     {
         ApplyHotkey(notify: true);
+        _watchTimer.Tick += (_, _) => Watch();
+        _watchTimer.Start();
         // Préchauffage : la page se charge hors de l'écran pendant que Nemo démarre, pour que le raccourci ouvre le panneau instantanément.
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         timer.Tick += (_, _) => { timer.Stop(); if (AiRuntime.Prefs.Phiby.Enabled) _ = EnsureWindowAsync(); };
         timer.Start();
+    }
+
+    /// <summary>
+    /// Surveille deux choses, 6 fois par seconde (très léger) : le curseur collé au bord de l'écran (option « s'ouvrir au survol », après 0,4 s) et
+    /// l'ouverture d'une séance (réglage « quand une séance est ouverte » : se réduire, se cacher, mode focus).
+    /// </summary>
+    private void Watch()
+    {
+        var prefs = PhibyWindowSettings.Current;
+        if (!AiRuntime.Prefs.Phiby.Enabled || _isLocked()) return;
+        var busyMode = PhibyLayout.WhenBusy(prefs, _sessionOpen());
+        if (_window is not null)
+        {
+            _window.SetBusyMode(shrink: busyMode == "shrink", focus: busyMode == "focus");
+            if (busyMode == "hide" && _window.IsVisible) _ = _window.SlideOutAsync();
+        }
+        if (!prefs.EdgeHover || busyMode == "hide" || (_window?.IsVisible ?? false)) { _edgeSince = null; return; }
+        var cursor = Forms.Cursor.Position;
+        var b = Forms.Screen.FromPoint(cursor).Bounds;
+        if (!PhibyLayout.AtHotEdge(prefs, new PixelRect(b.X, b.Y, b.Width, b.Height), cursor.X, cursor.Y)) { _edgeSince = null; _edgeArmed = true; return; }
+        if (!_edgeArmed) return;
+        _edgeSince ??= DateTime.UtcNow;
+        if (DateTime.UtcNow - _edgeSince < TimeSpan.FromMilliseconds(400)) return;
+        _edgeSince = null;
+        _edgeArmed = false; // ne se rouvre pas tant que le curseur n'a pas quitté le bord
+        Open();
     }
 
     private void OnPrefsChanged() => Application.Current.Dispatcher.BeginInvoke(() =>
@@ -134,6 +168,7 @@ internal sealed class PhibyController : IDisposable
         var window = new PhibyWindow();
         _window = window;
         window.NemoServerUrl = _serverUrl;
+        window.IsBusyForAutoHide = () => _running is not null || _pickingFolder || _calc is { IsVisible: true };
         if (_openNemoLink is not null) window.NemoLinkRequested += _openNemoLink;
         window.SendRequested += (text, choice) => _ = AskAsync(text, choice);
         window.ForceRequested += choice => _ = AskAsync(ForcePrompt, choice);
@@ -196,6 +231,11 @@ internal sealed class PhibyController : IDisposable
             return;
         }
         if (!AiRuntime.Prefs.Phiby.Enabled) return;
+        if (PhibyLayout.WhenBusy(PhibyWindowSettings.Current, _sessionOpen()) == "hide")
+        {
+            _tray.Notify("Phiby", "Phiby reste caché pendant une séance (réglage « Fenêtre de Phiby »).");
+            return;
+        }
 
         // La fenêtre que l'élève utilisait AVANT d'ouvrir Phiby : c'est elle (et son écran) que Phiby regardera.
         var foreground = NativeMethods.GetForegroundWindow();
@@ -212,7 +252,7 @@ internal sealed class PhibyController : IDisposable
             return;
         }
         var window = _window!;
-        var screen = _env.Target != IntPtr.Zero ? Forms.Screen.FromHandle(_env.Target) : Forms.Screen.FromPoint(Forms.Cursor.Position);
+        var screen = ChooseScreen();
         AiRuntime.RefreshStaleModelsInBackground(); // la liste des modèles peut avoir changé depuis hier : relue pendant que l'élève tape
         window.PushProviders();
         window.PushOpenDocument(_env.OpenDocument()); // le fichier ouvert dans la fenêtre d'avant : proposé dans le menu « + »
@@ -226,6 +266,20 @@ internal sealed class PhibyController : IDisposable
         window.FocusInput();
         if (!string.IsNullOrWhiteSpace(question)) window.PushPrefill(question.Trim(), send: true);
         _ = WarmUpAsync();
+    }
+
+    /// <summary>L'écran où s'ouvre le panneau, selon le réglage : celui de la fenêtre utilisée (défaut), de la souris, l'écran principal ou un écran précis (introuvable = comme le défaut).</summary>
+    private Forms.Screen ChooseScreen()
+    {
+        Forms.Screen Active() => _env.Target != IntPtr.Zero ? Forms.Screen.FromHandle(_env.Target) : Forms.Screen.FromPoint(Forms.Cursor.Position);
+        var wanted = PhibyWindowSettings.Current.Monitor;
+        return wanted switch
+        {
+            "active" => Active(),
+            "cursor" => Forms.Screen.FromPoint(Forms.Cursor.Position),
+            "primary" => Forms.Screen.PrimaryScreen ?? Active(),
+            _ => Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == wanted) ?? Active()
+        };
     }
 
     private void NewConversation()
@@ -247,13 +301,14 @@ internal sealed class PhibyController : IDisposable
             SelectedPath = _extraFolder
         };
         // La boîte s'ouvre devant le panneau (toujours au premier plan) : sans propriétaire, elle passerait dessous.
+        _pickingFolder = true; // la boîte prend le focus : le masquage automatique attend
         var owner = _window is null ? null : new System.Windows.Forms.NativeWindow();
         if (owner is not null) owner.AssignHandle(new System.Windows.Interop.WindowInteropHelper(_window!).Handle);
         try
         {
             if (dialog.ShowDialog(owner) != Forms.DialogResult.OK) return;
         }
-        finally { owner?.ReleaseHandle(); }
+        finally { owner?.ReleaseHandle(); _pickingFolder = false; }
         _extraFolder = dialog.SelectedPath;
         _window?.PushExtraFolder(_extraFolder);
     }

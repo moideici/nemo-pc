@@ -57,7 +57,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
 [hidden] { display: none !important; }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 
-#app { display: flex; flex-direction: column; height: 100vh; border-left: 3px solid var(--line); }
+#app { display: flex; flex-direction: column; height: calc(100vh / var(--fs, 1)); zoom: var(--fs, 1); border-left: 3px solid var(--line); }
+
+/* réglages de la fenêtre (appliqués à chaud par « appearance ») : côté gauche, poignée de largeur, poignée de déplacement libre, mode compact */
+html.side-left #app { border-left: 0; border-right: 3px solid var(--line); }
+.rz { position: fixed; top: 0; bottom: 0; left: 0; width: 7px; z-index: 60; cursor: ew-resize; touch-action: none; }
+html.side-left .rz { left: auto; right: 0; }
+.rz:hover, .rz.on { background: linear-gradient(90deg, var(--rose-400), transparent); }
+html.side-left .rz:hover, html.side-left .rz.on { background: linear-gradient(270deg, var(--rose-400), transparent); }
+.grip { display: none; position: fixed; top: 0; left: 18px; right: 18px; height: 9px; z-index: 60; cursor: move; touch-action: none; border-radius: 0 0 9px 9px; }
+html.floating .grip { display: block; background: repeating-linear-gradient(90deg, var(--rose-300) 0 6px, transparent 6px 12px); opacity: .55; }
+html.floating .grip:hover { opacity: 1; }
+html.compact .chat { padding: 8px 8px 4px; }
+html.compact .msg { margin-bottom: 6px; }
+html.compact .msg .bubble { padding-top: 6px; padding-bottom: 6px; }
+html.compact .hdr { padding-top: 6px; padding-bottom: 6px; }
+html.focus-mode #app { filter: saturate(.75); }
 
 /* ---------- En-tête ---------- */
 .hdr {
@@ -461,6 +476,7 @@ button.tpill:disabled { opacity: .5; cursor: default; }
 /* Glissement depuis le bord droit : la page garde sa largeur finale pendant que la fenêtre grandit (voir PhibyWindow.SlideInAsync) */
 html.slide, html.slide body { overflow: hidden; }
 html.slide #app { position: fixed; top: 0; bottom: 0; right: 0; width: var(--panel-w); height: auto; }
+html.slide.side-left #app { right: auto; left: 0; }
 @media (prefers-reduced-motion: reduce) { .mascot.work::before, .mascot.work i, .step.run .st-s { animation-duration: .001ms !important; } }
 
 /* nombre de questions : 4 boutons + un champ libre (3 à 30) */

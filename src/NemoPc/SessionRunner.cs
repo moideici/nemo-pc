@@ -133,6 +133,9 @@ internal sealed class SessionRunner
 
     public bool IsLocked => _lock.IsLocked;
 
+    /// <summary>Une séance libre (exercice, assistant) est ouverte : le réglage « quand une séance est ouverte » de la fenêtre de Phiby s'applique.</summary>
+    public bool HasSessionWindow => _freeWindows > 0 || _starting;
+
     private bool _scanningExams;
     private static readonly TimeSpan ExamScanEvery = TimeSpan.FromHours(22);
     private static readonly TimeSpan ExamScanRetry = TimeSpan.FromHours(3);

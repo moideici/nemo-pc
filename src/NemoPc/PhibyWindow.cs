@@ -92,6 +92,10 @@ internal sealed class PhibyWindow : Window
         SourceInitialized += (_, _) => SetWindowDisplayAffinity(new WindowInteropHelper(this).Handle, ExcludeFromCapture);
         // Fermer = cacher : la conversation et les choix restent là pour la prochaine ouverture.
         Closing += (_, e) => { if (!AllowClose) { e.Cancel = true; Hide(); } };
+        Topmost = Prefs.AlwaysOnTop;
+        WatchFocus();
+        // Un réglage changé dans la fenêtre principale s'applique tout de suite, sans redémarrage.
+        PhibyWindowSettings.Changed += () => Dispatcher.BeginInvoke(ApplyPrefs);
     }
 
     public bool AllowClose { get; set; }
@@ -187,6 +191,9 @@ internal sealed class PhibyWindow : Window
                 case "pickFolder": PickFolderRequested?.Invoke(); break;
                 case "clearFolder": ClearFolderRequested?.Invoke(); break;
                 case "hide": Hide(); break;
+                case "dragStart": BeginDrag(Str(root, "kind")); break;
+                case "dragEnd": EndDrag(); break;
+                case "resetWidth": ResetWidth(); break;
                 case "action": ActionRequested?.Invoke(root.GetProperty("id").GetString() ?? ""); break;
                 case "copy":
                     try { Clipboard.SetText(root.GetProperty("text").GetString() ?? ""); } catch (COMException) { /* presse-papiers tenu par une autre application */ }
@@ -272,12 +279,13 @@ internal sealed class PhibyWindow : Window
     /// <summary>Envoie à la page tout ce dont elle a besoin au départ : thème, fournisseurs, valeurs par défaut des réglages, profs.</summary>
     public void PushInit(PhibyPrefs defaults, string hotkey)
     {
+        PushAppearance();
         var info = AiProviders.Find(defaults.Provider) ?? AiProviders.OpenAiInfo;
         Send(new
         {
             type = "init",
             theme = Charte.IsDark ? "dark" : "light",
-            calm = !Motion.Enabled,
+            calm = !Motion.Enabled || Prefs.Animation == "none",
             hotkey,
             subjects = PhibyPrompt.Subjects,
             providers = Providers(),
@@ -359,13 +367,252 @@ internal sealed class PhibyWindow : Window
 
     private Forms.Screen? _screen;
     private bool _wide;
+    private bool _shrink;
+    private bool _focusMode;
+    private string _side = "right";
+
+    private static PhibyWindowPrefs Prefs => PhibyWindowSettings.Current;
+    private static IntPtr ZOrder => Prefs.AlwaysOnTop ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST;
 
     /// <summary>Élargit le panneau pour un test (énoncé et réponse côte à côte), ou le remet à sa largeur normale.</summary>
     public void SetWide(bool wide)
     {
         if (_wide == wide || _screen is null) return;
         _wide = wide;
+        if (IsVisible) _ = PlaceOnAsync(_screen);
+    }
+
+    /// <summary>Réglage « quand une séance est ouverte » : panneau plus étroit (<paramref name="shrink"/>) ou mode focus (compact et discret).</summary>
+    public void SetBusyMode(bool shrink, bool focus)
+    {
+        if (_shrink == shrink && _focusMode == focus) return;
+        _shrink = shrink;
+        _focusMode = focus;
+        ApplyPrefs();
+    }
+
+    /// <summary>La zone utile de <paramref name="screen"/> et le rectangle voulu du panneau, en pixels.</summary>
+    private (PixelRect Work, PixelRect Target, double Scale) Layout(Forms.Screen screen)
+    {
+        var w = screen.WorkingArea;
+        var scale = ScaleOf(screen);
+        var work = new PixelRect(w.X, w.Y, w.Width, w.Height);
+        return (work, PhibyLayout.Compute(Prefs, work, scale, Prefs.MemoryFor(screen.DeviceName), _wide, _shrink), scale);
+    }
+
+    /// <summary>
+    /// Le panneau apparaît en glissant depuis son bord (droit ou gauche) : la fenêtre grandit depuis le bord, et la page garde sa largeur FINALE (elle se découvre au lieu de se
+    /// serrer : voir « slide » dans phiby.js). Sans mouvement (réglage Windows ou animation « aucune »), il se place directement.
+    /// </summary>
+    public async Task SlideInAsync(Forms.Screen screen)
+    {
+        var duration = PhibyLayout.SlideMilliseconds(Prefs, Motion.Enabled);
+        if (duration == 0) { await PlaceOnAsync(screen); return; }
+        _screen = screen;
+        var (work, target, scale) = Layout(screen);
+        _side = PhibyLayout.SlideSide(Prefs, work, target);
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
+        const int start = 24;
+        Send(new { type = "slide", width = target.Width / scale / (Prefs.FontScale / 100.0), side = _side });
+        int XFor(int w) => _side == "left" ? target.X : target.Right - w;
+        NativeMethods.SetWindowPos(handle, ZOrder, XFor(start), target.Y, start, target.Height, flags);   // arrive sur le bon écran, collé au bord
+        ApplyOpacity();
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var vivid = Prefs.Animation == "vivid";
+        while (clock.Elapsed.TotalMilliseconds < duration)
+        {
+            var t = clock.Elapsed.TotalMilliseconds / duration;
+            // « douce » : ralentit en arrivant ; « vive » : dépasse un peu sa place avant de se caler.
+            var eased = vivid ? 1 + 2.70158 * Math.Pow(t - 1, 3) + 1.70158 * Math.Pow(t - 1, 2) : 1 - Math.Pow(1 - t, 3);
+            var w = Math.Max(start, (int)(start + (target.Width - start) * eased));
+            NativeMethods.SetWindowPos(handle, ZOrder, XFor(w), target.Y, w, target.Height, flags);
+            await Task.Delay(8);
+        }
+        NativeMethods.SetWindowPos(handle, ZOrder, target.X, target.Y, target.Width, target.Height, flags);
+        Send(new { type = "slideDone" });
+    }
+
+    /// <summary>Le panneau repart vers son bord en rétrécissant (l'inverse de <see cref="SlideInAsync"/>), puis se cache. Sans mouvement : il se cache directement.</summary>
+    public async Task SlideOutAsync()
+    {
+        if (!IsVisible) return;
+        var duration = PhibyLayout.SlideMilliseconds(Prefs, Motion.Enabled, leaving: true);
+        if (duration == 0 || _screen is null) { Hide(); return; }
+        var handle = new WindowInteropHelper(this).Handle;
+        var current = ActualRect();
+        var width = Math.Max(current.Right - current.Left, 60);
+        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
+        const int end = 24;
+        var right = _side != "left";
+        var edge = right ? current.Right : current.Left;
+        Send(new { type = "slide", width = width / ScaleOf(_screen) / (Prefs.FontScale / 100.0), side = _side });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed.TotalMilliseconds < duration)
+        {
+            var t = clock.Elapsed.TotalMilliseconds / duration;
+            var eased = t * t;
+            var w = (int)(width - (width - end) * eased);
+            NativeMethods.SetWindowPos(handle, ZOrder, right ? edge - w : edge, current.Top, w, current.Bottom - current.Top, flags);
+            await Task.Delay(8);
+        }
+        Hide();
+        Send(new { type = "slideDone" });
+    }
+
+    public async Task PlaceOnAsync(Forms.Screen screen)
+    {
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        _screen = screen;
+        var (work, target, _) = Layout(screen);
+        _side = PhibyLayout.SlideSide(Prefs, work, target);
+        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
+        NativeMethods.SetWindowPos(handle, ZOrder, target.X, target.Y, 260, 260, flags);   // arrive sur le bon écran
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);                 // l'échelle de l'écran est prise en compte
+        var (_, final, _) = Layout(screen);                                                                                       // recalculé avec l'échelle à jour
+        NativeMethods.SetWindowPos(handle, ZOrder, final.X, final.Y, final.Width, final.Height, flags);
+        ApplyOpacity();
+    }
+
+    // ------------------------------------------------------------------ réglages appliqués à chaud
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hWnd, int index);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowLong(IntPtr hWnd, int index, int value);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetLayeredWindowAttributes(IntPtr hWnd, uint colorKey, byte alpha, uint flags);
+
+    private const int GwlExStyle = -20, WsExLayered = 0x80000;
+
+    /// <summary>L'opacité de toute la fenêtre (page comprise) : style « en couches » de Windows, retiré à 100 % pour ne rien coûter au rendu normal.</summary>
+    private void ApplyOpacity()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero) return;
+        var percent = _focusMode ? Math.Min(Prefs.Opacity, 70) : Prefs.Opacity;
+        var style = GetWindowLong(handle, GwlExStyle);
+        if (percent >= 100)
+        {
+            if ((style & WsExLayered) != 0) SetWindowLong(handle, GwlExStyle, style & ~WsExLayered);
+            return;
+        }
+        if ((style & WsExLayered) == 0) SetWindowLong(handle, GwlExStyle, style | WsExLayered);
+        SetLayeredWindowAttributes(handle, 0, (byte)(255 * percent / 100), 0x2 /* LWA_ALPHA */);
+    }
+
+    /// <summary>Taille de police, mode compact, côté, animation : la page les applique en direct.</summary>
+    private void PushAppearance()
+    {
+        var p = Prefs;
+        Send(new { type = "appearance", fontScale = p.FontScale, compact = p.Compact || _focusMode, side = p.Side, floating = p.Floating, calm = !Motion.Enabled || p.Animation == "none", focus = _focusMode });
+    }
+
+    /// <summary>Réglages changés (ou séance ouverte) : tout se met à jour sans redémarrage, et le panneau visible se replace.</summary>
+    public void ApplyPrefs()
+    {
+        Topmost = Prefs.AlwaysOnTop;
+        PushAppearance();
+        ApplyOpacity();
+        if (IsVisible && _screen is not null && !_dragging) _ = PlaceOnAsync(_screen);
+    }
+
+    // ------------------------------------------------------------------ poignées (largeur à la souris, déplacement libre) et masquage automatique
+
+    private System.Windows.Threading.DispatcherTimer? _dragTimer;
+    private bool _dragging;
+    private string _dragKind = "";
+    private System.Drawing.Point _dragOffset;
+
+    /// <summary>Le pointeur est tenu par la page (capture) : on lit sa position à l'écran tant que le bouton est enfoncé.</summary>
+    private void BeginDrag(string kind)
+    {
+        if (_screen is null || (kind == "move" && !Prefs.Floating)) return;
+        _dragging = true;
+        _dragKind = kind;
+        var rect = ActualRect();
+        var cursor = Forms.Cursor.Position;
+        _dragOffset = new System.Drawing.Point(cursor.X - rect.Left, cursor.Y - rect.Top);
+        _dragTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
+        _dragTimer.Tick -= DragTick;
+        _dragTimer.Tick += DragTick;
+        _dragTimer.Start();
+    }
+
+    private void DragTick(object? sender, EventArgs e)
+    {
+        if (!_dragging || _screen is null) return;
+        var handle = new WindowInteropHelper(this).Handle;
+        var cursor = Forms.Cursor.Position;
+        var current = ActualRect();
+        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
+        if (_dragKind == "resize")
+        {
+            var (work, _, scale) = Layout(_screen);
+            var width = PhibyLayout.WidthForDrag(Prefs, work, scale, new PixelRect(current.Left, current.Top, current.Right - current.Left, current.Bottom - current.Top), cursor.X, _side == "left");
+            var x = _side == "left" ? current.Left : current.Right - width;
+            NativeMethods.SetWindowPos(handle, ZOrder, x, current.Top, width, current.Bottom - current.Top, flags);
+        }
+        else
+        {
+            var screen = Forms.Screen.FromPoint(cursor);
+            var w = screen.WorkingArea;
+            var width = current.Right - current.Left;
+            var height = current.Bottom - current.Top;
+            var x = Math.Clamp(cursor.X - _dragOffset.X, w.Left, Math.Max(w.Left, w.Right - width));
+            var y = Math.Clamp(cursor.Y - _dragOffset.Y, w.Top, Math.Max(w.Top, w.Bottom - height));
+            _screen = screen;
+            NativeMethods.SetWindowPos(handle, ZOrder, x, y, width, height, flags);
+        }
+    }
+
+    /// <summary>Fin du geste : la largeur (ou la position) est retenue pour cet écran, sans replacer la fenêtre.</summary>
+    private void EndDrag()
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        _dragTimer?.Stop();
+        if (_screen is null) return;
+        var r = ActualRect();
+        var name = _screen.DeviceName;
+        if (_dragKind == "resize") { if (!_wide) PhibyWindowSettings.Update(p => p.Remember(name, width: r.Right - r.Left), notify: false); }
+        else PhibyWindowSettings.Update(p => p.Remember(name, x: r.Left, y: r.Top), notify: false);
+    }
+
+    /// <summary>Double-clic sur la poignée : retour à la largeur des réglages pour cet écran.</summary>
+    private void ResetWidth()
+    {
+        if (_screen is null) return;
+        var name = _screen.DeviceName;
+        PhibyWindowSettings.Update(p => p with { Memory = p.Memory.Where(kv => kv.Key != name).ToDictionary(kv => kv.Key, kv => kv.Value) }, notify: false);
         _ = PlaceOnAsync(_screen);
+    }
+
+    private DateTime? _lostFocusAt;
+    private System.Windows.Threading.DispatcherTimer? _hideTimer;
+
+    /// <summary>Quelque chose en cours que le masquage automatique ne doit pas interrompre (réponse, boîte de dialogue, calculatrice) ; branché par le contrôleur.</summary>
+    public Func<bool>? IsBusyForAutoHide { get; set; }
+
+    /// <summary>Surveille la perte de focus : après le délai choisi sans retour, le panneau se range (voir <see cref="PhibyLayout.ShouldAutoHide"/>).</summary>
+    private void WatchFocus()
+    {
+        Deactivated += (_, _) => _lostFocusAt = DateTime.UtcNow;
+        Activated += (_, _) => _lostFocusAt = null;
+        _hideTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _hideTimer.Tick += (_, _) =>
+        {
+            if (!IsVisible || _lostFocusAt is null || _dragging) return;
+            if (PhibyLayout.ShouldAutoHide(Prefs, IsActive, IsBusyForAutoHide?.Invoke() ?? false, DateTime.UtcNow - _lostFocusAt.Value))
+            {
+                _lostFocusAt = null;
+                _ = SlideOutAsync();
+            }
+        };
+        _hideTimer.Start();
     }
 
     /// <summary>Met du texte dans la saisie (et l'envoie si <paramref name="send"/>) : la question tapée sur l'accueil.</summary>
@@ -433,88 +680,6 @@ internal sealed class PhibyWindow : Window
             // Windows trop ancien : échelle de la fenêtre, faute de mieux
         }
         return 1.0;
-    }
-
-    /// <summary>
-    /// Colle le panneau au bord droit de la zone utile de <paramref name="screen"/>, sur toute sa hauteur — EN PIXELS, par Windows lui-même. Avant, la largeur
-    /// et la position étaient converties en unités WPF avec l'échelle de la fenêtre (celle de l'ancien écran) : sur deux écrans de résolutions différentes, le
-    /// panneau dépassait à droite et sa page se retrouvait toute comprimée. Ici : on lit l'échelle de l'écran visé, la largeur vaut 1/6 de l'écran sans jamais
-    /// descendre sous 400 pixels LOGIQUES (la page web a toujours de quoi s'afficher), et la fenêtre passe d'abord sur le bon écran (Windows en ajuste alors
-    /// l'échelle) avant de recevoir sa taille finale.
-    /// </summary>
-    private int PanelWidth(System.Drawing.Rectangle work, double scale) => _wide
-        ? (int)Math.Min(work.Width * 0.6, Math.Max(work.Width * 0.34, 720 * scale))
-        : (int)Math.Min(work.Width * 0.5, Math.Max(work.Width / 6.0, 400 * scale));
-
-    /// <summary>
-    /// Le panneau apparaît en glissant du bord droit vers la gauche : la fenêtre grandit depuis le bord, et la page garde sa largeur FINALE (elle se découvre au lieu de se
-    /// serrer : voir « slide » dans phiby.js). Sans mouvement (réglage Windows), il se place directement.
-    /// </summary>
-    public async Task SlideInAsync(Forms.Screen screen)
-    {
-        if (!Motion.Enabled) { await PlaceOnAsync(screen); return; }
-        _screen = screen;
-        var work = screen.WorkingArea;
-        var handle = new WindowInteropHelper(this).EnsureHandle();
-        var scale = ScaleOf(screen);
-        var width = PanelWidth(work, scale);
-        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
-        const int start = 24;
-        Send(new { type = "slide", width = width / scale });
-        NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, work.Right - start, work.Top, start, work.Height, flags);   // arrive sur le bon écran, collé au bord
-        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        const double duration = 300;
-        while (clock.Elapsed.TotalMilliseconds < duration)
-        {
-            var t = clock.Elapsed.TotalMilliseconds / duration;
-            var eased = 1 - Math.Pow(1 - t, 3);
-            var w = (int)(start + (width - start) * eased);
-            NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, work.Right - w, work.Top, w, work.Height, flags);
-            await Task.Delay(8);
-        }
-        NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, work.Right - width, work.Top, width, work.Height, flags);
-        Send(new { type = "slideDone" });
-    }
-
-    /// <summary>Le panneau repart vers le bord droit en rétrécissant (l'inverse de <see cref="SlideInAsync"/>), puis se cache. Sans mouvement : il se cache directement.</summary>
-    public async Task SlideOutAsync()
-    {
-        if (!IsVisible) return;
-        if (!Motion.Enabled || _screen is null) { Hide(); return; }
-        var work = _screen.WorkingArea;
-        var handle = new WindowInteropHelper(this).Handle;
-        var current = ActualRect();
-        var width = Math.Max(current.Right - current.Left, 60);
-        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
-        const int end = 24;
-        Send(new { type = "slide", width = width / ScaleOf(_screen) });
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        const double duration = 220;
-        while (clock.Elapsed.TotalMilliseconds < duration)
-        {
-            var t = clock.Elapsed.TotalMilliseconds / duration;
-            var eased = t * t;
-            var w = (int)(width - (width - end) * eased);
-            NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, work.Right - w, work.Top, w, work.Height, flags);
-            await Task.Delay(8);
-        }
-        Hide();
-        Send(new { type = "slideDone" });
-    }
-
-    public async Task PlaceOnAsync(Forms.Screen screen)
-    {
-        var work = screen.WorkingArea;
-        var handle = new WindowInteropHelper(this).EnsureHandle();
-        var scale = ScaleOf(screen);
-        _screen = screen;
-        var width = PanelWidth(work, scale);
-        var x = work.Right - width;
-        const uint flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
-        NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, x, work.Top, 260, 260, flags);   // arrive sur le bon écran
-        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);                 // l'échelle de l'écran est prise en compte
-        NativeMethods.SetWindowPos(handle, NativeMethods.HWND_TOPMOST, x, work.Top, width, work.Height, flags);
     }
 
     [DllImport("user32.dll")]
