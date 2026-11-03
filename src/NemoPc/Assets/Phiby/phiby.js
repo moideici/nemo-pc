@@ -212,7 +212,8 @@
   document.addEventListener("keydown", (e) => {
     // Ctrl+K ou Alt+K : la calculatrice s'ouvre à gauche du panneau (voir CalculatorWindow)
     if ((e.ctrlKey || e.altKey) && !e.shiftKey && !e.metaKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); closePopover(); closeSlash(); post({ type: "calc" }); return; }
-    if (e.key === "Escape") { if (!pop.hidden) closePopover(); else if (!slash.hidden) closeSlash(); else post({ type: "hide" }); }
+    if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "0")) { e.preventDefault(); if (L.loupe) post({ type: "zoom", direction: e.key === "-" ? "out" : e.key === "0" ? "reset" : "in" }); return; }
+    if (e.key === "Escape") { if (!layMenu.hidden) { closeLayMenu(); return; } if (!pop.hidden) closePopover(); else if (!slash.hidden) closeSlash(); else post({ type: "hide" }); }
     testKeys(e);
   });
 
@@ -647,6 +648,10 @@
     root.classList.toggle("floating", !!m.floating);
     root.classList.toggle("focus-mode", !!m.focus);
     root.classList.toggle("calm", !!m.calm);
+    root.classList.toggle("locked", !!m.locked);
+    L.locked = !!m.locked; L.pinned = !!m.pinned; L.loupe = !!m.loupe; L.zoom = m.zoom || 100;
+    L.focusOn = !!m.focusOn; L.focusAllowed = m.focusAllowed !== false;
+    if (!layMenu.hidden) renderLayMenu();
   }
 
   /** Poignées : la page ne fait que capturer le pointeur ; l'application lit le curseur à l'écran et place la fenêtre (voir PhibyWindow.BeginDrag). */
@@ -663,9 +668,56 @@
     el.addEventListener("pointercancel", stop);
     el.addEventListener("lostpointercapture", stop);
   }
-  dragHandle($("rz"), "resize");
-  dragHandle($("grip"), "move");
-  $("rz").addEventListener("dblclick", () => post({ type: "resetWidth" }));
+  document.querySelectorAll(".eh").forEach((el) => {
+    dragHandle(el, "resize:" + el.dataset.edge);
+    // double-clic sur un bord latéral : retour à la taille par défaut
+    if (el.dataset.edge === "e" || el.dataset.edge === "w") el.addEventListener("dblclick", () => post({ type: "resetWidth" }));
+  });
+  dragHandle($("titlebar"), "move");
+
+  /** Menu de disposition (bouton du haut) : tailles prédéfinies, verrou, premier plan, focus, loupe, réinitialisation. */
+  const layMenu = $("lay-menu");
+  const L = { locked: false, pinned: true, loupe: false, zoom: 100, focusOn: false, focusAllowed: true };
+  function layAct(action) { post({ type: "layout", action }); }
+  function renderLayMenu() {
+    layMenu.textContent = "";
+    const title = document.createElement("div"); title.className = "lay-title"; title.textContent = "Taille de la fenêtre"; layMenu.appendChild(title);
+    const sizes = document.createElement("div"); sizes.className = "lay-sizes";
+    [["narrow", "Étroit"], ["medium", "Moyen"], ["wide", "Large"], ["full", "Plein écran"]].forEach(([id, label]) => {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.disabled = L.locked; b.title = L.locked ? "Disposition verrouillée" : "";
+      b.addEventListener("click", () => { layAct("preset:" + id); closeLayMenu(); });
+      sizes.appendChild(b);
+    });
+    layMenu.appendChild(sizes);
+    const item = (label, hint, on, fn, disabled) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "menu-item" + (on ? " on" : ""); b.disabled = !!disabled;
+      b.innerHTML = '<span class="t"></span><span class="check"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>';
+      b.querySelector(".t").textContent = label;
+      if (hint) { const s = document.createElement("small"); s.textContent = hint; b.querySelector(".t").appendChild(s); }
+      b.addEventListener("click", () => { fn(); closeLayMenu(); });
+      layMenu.appendChild(b);
+    };
+    const sep = () => { const s = document.createElement("div"); s.className = "lay-sep"; layMenu.appendChild(s); };
+    sep();
+    item("Verrouiller la disposition", "Plus de déplacement ni de redimensionnement par erreur", L.locked, () => layAct("lock"));
+    item("Rester au premier plan", "Décoché : Phiby passe derrière les autres fenêtres", L.pinned, () => layAct("pin"));
+    item(L.focusOn ? "Quitter le mode focus" : "Mode focus", "Floute ou assombrit le reste de l’écran", L.focusOn, () => layAct("focus"), !L.focusAllowed && !L.focusOn);
+    if (L.loupe) {
+      sep();
+      const z = document.createElement("div"); z.className = "lay-zoom";
+      z.innerHTML = '<span>Loupe : <b></b></span><button type="button" data-z="out" aria-label="Réduire">−</button><button type="button" data-z="in" aria-label="Agrandir">+</button><button type="button" data-z="reset" aria-label="100 %">1:1</button>';
+      z.querySelector("b").textContent = L.zoom + " %";
+      z.addEventListener("click", (e) => { const t = e.target.closest("button"); if (t) post({ type: "zoom", direction: t.dataset.z }); });
+      layMenu.appendChild(z);
+    }
+    sep();
+    item("Réinitialiser la disposition", "Taille et place d’origine", false, () => layAct("reset"));
+  }
+  function closeLayMenu() { layMenu.hidden = true; }
+  $("btn-layout").addEventListener("click", () => { if (layMenu.hidden) { renderLayMenu(); layMenu.hidden = false; } else closeLayMenu(); });
+  document.addEventListener("mousedown", (e) => { if (!layMenu.hidden && !layMenu.contains(e.target) && !e.target.closest("#btn-layout")) closeLayMenu(); });
+  // Loupe : Ctrl + molette, Ctrl + / − / 0 (ignorés par l’application tant que la loupe est coupée dans les réglages)
+  document.addEventListener("wheel", (e) => { if (e.ctrlKey) { e.preventDefault(); if (L.loupe) post({ type: "zoom", direction: e.deltaY < 0 ? "in" : "out" }); } }, { passive: false });
 
   function setBusy(busy) {
     state.busy = busy;

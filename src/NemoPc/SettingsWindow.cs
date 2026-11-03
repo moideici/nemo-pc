@@ -61,7 +61,7 @@ internal sealed class SettingsWindow : Window
         _link.Margin = new Thickness(0, 8, 0, 0);
         _link.HorizontalAlignment = HorizontalAlignment.Left;
         codeBox.Children.Add(_link);
-        form.Children.Add(new Border { Background = Charte.B(Charte.Jaune), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(0, 0, 0, 14), Child = StyleOnFluo(codeBox) });
+        form.Children.Add(new Border { Background = Charte.B(Charte.Jaune), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(0, 0, 0, 14), Child = StyleOnFluo(codeBox) });
         form.Children.Add(Charte.Caption("Adresse du serveur"));
         _url.Margin = new Thickness(0, 4, 0, 0);
         form.Children.Add(_url);

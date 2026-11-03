@@ -112,21 +112,21 @@ internal sealed class MigrationWindow : Window
                 step.Icon.Text = "◐";
                 step.Icon.Foreground = Charte.ActionBrush;
                 step.Row.Background = Charte.B(Charte.Ciel);
-                step.Row.BorderBrush = Charte.InkBrush;
+                step.Row.BorderBrush = Charte.LineBrush;
                 if (Motion.Enabled) step.Spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever });
                 break;
             case StepState.Done:
                 step.Icon.Text = "✓";
                 step.Icon.Foreground = Charte.FixedInkBrush;
                 step.Row.Background = Charte.B(Charte.Vert);
-                step.Row.BorderBrush = Charte.InkBrush;
+                step.Row.BorderBrush = Charte.LineBrush;
                 Motion.Pop(step.Row, 1.025, 300);
                 break;
             default:
                 step.Icon.Text = "✕";
                 step.Icon.Foreground = Charte.FixedInkBrush;
                 step.Row.Background = Charte.B(Charte.Rose);
-                step.Row.BorderBrush = Charte.InkBrush;
+                step.Row.BorderBrush = Charte.LineBrush;
                 break;
         }
         if (state is StepState.Done or StepState.Failed or StepState.Running)

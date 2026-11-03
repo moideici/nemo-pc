@@ -3,8 +3,8 @@ using System.Text.Json.Serialization;
 
 namespace NemoPc.Core.Ai;
 
-/// <summary>Ce qui est retenu pour UN écran : la largeur tirée à la souris, et la position du panneau quand il est libre (pixels d'écran).</summary>
-public sealed record MonitorMemory(int? Width = null, int? X = null, int? Y = null);
+/// <summary>Ce qui est retenu pour UN écran (et une activité) : la taille tirée à la souris, et la position du panneau quand il est libre (pixels d'écran).</summary>
+public sealed record MonitorMemory(int? Width = null, int? X = null, int? Y = null, int? Height = null);
 
 /// <summary>
 /// Les réglages de la FENÊTRE de Phiby (côté, marges, taille, écran, opacité, comportements…), à part des réglages de l'IA : fichier propre
@@ -14,7 +14,7 @@ public sealed record MonitorMemory(int? Width = null, int? X = null, int? Y = nu
 public sealed record PhibyWindowPrefs
 {
     public const int MinOpacity = 40, MinFont = 80, MaxFont = 140, MinHeightPercent = 30, MaxMargin = 200;
-    public const int MinWidth = 320, MaxWidthPercent = 70;
+    public const int MinWidth = 320, MaxWidthPercent = 70, MinPanelHeight = 300, MaxSnap = 60, MinZoom = 100, MaxZoom = 200, MinGhost = 10, MaxGhost = 80;
 
     /// <summary>« right » (défaut) ou « left » : le bord de l'écran où le panneau est collé.</summary>
     public string Side { get; init; } = "right";
@@ -43,13 +43,49 @@ public sealed record PhibyWindowPrefs
     public bool Compact { get; init; }
     /// <summary>De quel côté s'ouvre la calculatrice : « auto » (à l'opposé du bord du panneau), « left » ou « right » du panneau.</summary>
     public string CalcSide { get; init; } = "auto";
-    /// <summary>Mémoire par écran (clé = nom de l'écran).</summary>
+    /// <summary>Mémoire par écran (clé = nom de l'écran, suivi de « | » et de l'activité si <see cref="MemoryByContext"/> : voir <see cref="PhibyLayout.MemoryKey"/>).</summary>
     public Dictionary<string, MonitorMemory> Memory { get; init; } = new();
+
+    // ---- Disposition : aimantation, verrou, mémoire par activité
+    /// <summary>Aimantation aux bords et aux coins de l'écran quand on déplace ou redimensionne à la souris.</summary>
+    public bool Snap { get; init; } = true;
+    /// <summary>Distance d'aimantation en pixels logiques (0 = aucune).</summary>
+    public int SnapDistance { get; init; } = 18;
+    /// <summary>Disposition verrouillée : ni déplacement ni redimensionnement à la souris (les réglages restent libres).</summary>
+    public bool Locked { get; init; }
+    /// <summary>Retient une taille et une place par activité (normal / séance / test / devoirs) au lieu d'une seule.</summary>
+    public bool MemoryByContext { get; init; } = true;
+
+    // ---- Loupe
+    /// <summary>Loupe facultative : zoom du contenu du panneau (<see cref="Zoom"/>), Ctrl+molette et Ctrl + / − dans le panneau.</summary>
+    public bool Loupe { get; init; }
+    public int Zoom { get; init; } = 100;
+
+    // ---- S'effacer quand la souris n'est pas dessus
+    public bool Ghost { get; init; }
+    public int GhostOpacity { get; init; } = 25;
+    public int GhostDelaySeconds { get; init; } = 3;
+
+    // ---- Mode focus (voile sur le reste de l'écran)
+    /// <summary>Faux : le mode focus est coupé (ni raccourci, ni bouton, ni déclenchement automatique).</summary>
+    public bool FocusEnabled { get; init; } = true;
+    /// <summary>« dim » (assombri) ou « blur » (flou du bureau, repli sur assombri si Windows ne sait pas).</summary>
+    public string FocusStyle { get; init; } = "dim";
+    public int FocusIntensity { get; init; } = 60;
+    /// <summary>Écrans voilés : « all », « phiby » (celui de Phiby) ou « others » (tous sauf celui de Phiby).</summary>
+    public string FocusMonitors { get; init; } = "all";
+    /// <summary>Déclenchement automatique : « off », « session », « test » ou « both ». Le déclenchement manuel reste possible.</summary>
+    public string FocusAuto { get; init; } = "off";
+    /// <summary>Un clic sur le voile quitte le focus (sinon le voile laisse passer la souris).</summary>
+    public bool FocusClickExit { get; init; }
+    /// <summary>Raccourci global (« Ctrl+Alt+F ») qui entre ou sort du focus ; vide = aucun.</summary>
+    public string FocusShortcut { get; init; } = "Ctrl+Alt+F";
 
     public static readonly PhibyWindowPrefs Default = new();
 
     private static readonly string[] Sides = ["right", "left"], Widths = ["normal", "large"], Heights = ["full", "percent"],
-        Busy = ["nothing", "shrink", "hide", "focus"], Animations = ["none", "soft", "vivid"], CalcSides = ["auto", "left", "right"];
+        Busy = ["nothing", "shrink", "hide", "focus"], Animations = ["none", "soft", "vivid"], CalcSides = ["auto", "left", "right"],
+        FocusStyles = ["dim", "blur"], FocusMonitorModes = ["all", "phiby", "others"], FocusAutos = ["off", "session", "test", "both"];
 
     private static string Pick(string? value, string[] allowed, string fallback) => allowed.Contains(value) ? value! : fallback;
 
@@ -69,21 +105,51 @@ public sealed record PhibyWindowPrefs
         WhenBusy = Pick(WhenBusy, Busy, "nothing"),
         Animation = Pick(Animation, Animations, "soft"),
         CalcSide = Pick(CalcSide, CalcSides, "auto"),
-        Memory = Memory ?? new()
+        SnapDistance = Math.Clamp(SnapDistance, 0, MaxSnap),
+        Zoom = Math.Clamp(Zoom, MinZoom, MaxZoom),
+        GhostOpacity = Math.Clamp(GhostOpacity, MinGhost, MaxGhost),
+        GhostDelaySeconds = Math.Clamp(GhostDelaySeconds, 1, 30),
+        FocusStyle = Pick(FocusStyle, FocusStyles, "dim"),
+        FocusIntensity = Math.Clamp(FocusIntensity, 0, 100),
+        FocusMonitors = Pick(FocusMonitors, FocusMonitorModes, "all"),
+        FocusAuto = Pick(FocusAuto, FocusAutos, "off"),
+        FocusShortcut = FocusShortcut ?? "",
+        Memory = SaneMemory(Memory)
     };
+
+    /// <summary>Un fichier modifié à la main ne doit pas pouvoir cacher le panneau : les tailles absurdes sont oubliées (les positions sont recadrées à l'affichage).</summary>
+    private static Dictionary<string, MonitorMemory> SaneMemory(Dictionary<string, MonitorMemory>? memory)
+    {
+        var clean = new Dictionary<string, MonitorMemory>();
+        if (memory is null) return clean;
+        foreach (var (key, m) in memory)
+        {
+            if (string.IsNullOrWhiteSpace(key) || m is null) continue;
+            clean[key] = new MonitorMemory(m.Width is >= 100 and <= 20000 ? m.Width : null, m.X, m.Y, m.Height is >= 100 and <= 20000 ? m.Height : null);
+        }
+        return clean;
+    }
+
+    /// <summary>La loupe réellement appliquée (100 % tant que la loupe est coupée).</summary>
+    public int EffectiveZoom => Loupe ? Math.Clamp(Zoom, MinZoom, MaxZoom) : 100;
 
     public MonitorMemory MemoryFor(string monitorName) => Memory.TryGetValue(monitorName, out var m) ? m : new MonitorMemory();
 
-    /// <summary>Retient la largeur et/ou la position pour cet écran (les valeurs absentes gardent l'ancienne).</summary>
-    public PhibyWindowPrefs Remember(string monitorName, int? width = null, int? x = null, int? y = null)
+    /// <summary>Retient la taille et/ou la position pour cette clé (les valeurs absentes gardent l'ancienne).</summary>
+    public PhibyWindowPrefs Remember(string monitorName, int? width = null, int? x = null, int? y = null, int? height = null)
     {
         var old = MemoryFor(monitorName);
-        var copy = new Dictionary<string, MonitorMemory>(Memory)
-        {
-            [monitorName] = new MonitorMemory(width ?? old.Width, x ?? old.X, y ?? old.Y)
-        };
-        return this with { Memory = copy };
+        return WithMemory(monitorName, new MonitorMemory(width ?? old.Width, x ?? old.X, y ?? old.Y, height ?? old.Height));
     }
+
+    /// <summary>Remplace tout ce qui est retenu pour cette clé.</summary>
+    public PhibyWindowPrefs WithMemory(string key, MonitorMemory memory) => this with { Memory = new Dictionary<string, MonitorMemory>(Memory) { [key] = memory } };
+
+    /// <summary>Remet la place par défaut : mémoire oubliée, bord choisi, marges nulles, largeur normale, hauteur pleine, pas de zoom. Garde le côté, l'écran et tout le reste.</summary>
+    public PhibyWindowPrefs ResetLayout() => this with
+    {
+        Memory = new(), Floating = false, MarginX = 0, MarginY = 0, Width = "normal", HeightMode = "full", HeightPercent = 80, Zoom = 100
+    };
 
     /// <summary>Oublie la largeur retenue (retour à la largeur choisie dans les réglages) et la position libre, pour tous les écrans.</summary>
     public PhibyWindowPrefs ForgetMemory() => this with { Memory = new() };
@@ -124,9 +190,11 @@ public static class PhibyLayout
     public static int Width(PhibyWindowPrefs prefs, PixelRect work, double scale, MonitorMemory memory, bool wide = false, bool shrink = false)
     {
         var min = (int)(PhibyWindowPrefs.MinWidth * scale);
-        var max = (int)(work.Width * PhibyWindowPrefs.MaxWidthPercent / 100.0);
+        // Une fenêtre détachée peut aller jusqu'au plein écran (taille « Plein écran ») ; collée au bord, elle reste à 70 % au plus.
+        var max = prefs.Floating && memory.Width is not null ? work.Width : (int)(work.Width * PhibyWindowPrefs.MaxWidthPercent / 100.0);
         int width;
-        if (wide)
+        // En test, une largeur retenue pour l’activité « test » l’emporte sur la largeur automatique.
+        if (wide && !(prefs.MemoryByContext && memory.Width is not null))
             width = (int)Math.Min(work.Width * 0.6, Math.Max(work.Width * 0.34, 720 * scale));
         else if (memory.Width is { } dragged)
             width = dragged;
@@ -147,6 +215,9 @@ public static class PhibyLayout
         var availableHeight = Math.Max(200, work.Height - 2 * marginY);
         var height = prefs.HeightMode == "percent" ? Math.Max(200, availableHeight * prefs.HeightPercent / 100) : availableHeight;
         height = Math.Min(height, work.Height);
+        // Détachée, la hauteur tirée à la souris l'emporte (dans les bornes).
+        if (prefs.Floating && memory.Height is { } dragged)
+            height = Math.Clamp(dragged, Math.Min((int)(PhibyWindowPrefs.MinPanelHeight * scale), work.Height), work.Height);
         var y = work.Y + (prefs.HeightMode == "percent" ? (work.Height - height) / 2 : marginY);
         int x;
         if (prefs.Floating && memory.X is { } fx && memory.Y is { } fy)
@@ -167,6 +238,113 @@ public static class PhibyLayout
         var max = (int)(work.Width * PhibyWindowPrefs.MaxWidthPercent / 100.0);
         return Math.Clamp(raw, Math.Min(min, max), Math.Max(min, max));
     }
+
+    // ------------------------------------------------------------------ activité, mémoire, redimensionnement, aimantation, tailles prédéfinies
+
+    public static readonly string[] Contexts = ["normal", "session", "test", "homework"];
+
+    /// <summary>L'activité en cours : un test l'emporte sur la séance, la séance sur les devoirs, sinon « normal ».</summary>
+    public static string Context(bool testRunning, bool sessionOpen, bool homeworkOpen) =>
+        testRunning ? "test" : sessionOpen ? "session" : homeworkOpen ? "homework" : "normal";
+
+    /// <summary>
+    /// La clé de la mémoire : l'écran seul pour l'activité « normal » (comme avant : les anciens fichiers restent lisibles), sinon « écran|activité » ;
+    /// toujours l'écran seul si la mémoire par activité est coupée.
+    /// </summary>
+    public static string MemoryKey(PhibyWindowPrefs prefs, string monitorName, string context) =>
+        !prefs.MemoryByContext || context is "normal" or "" ? monitorName : monitorName + "|" + context;
+
+    /// <summary>Distance d'aimantation en pixels d'écran (0 si l'aimantation est coupée).</summary>
+    public static int SnapPixels(PhibyWindowPrefs prefs, double scale) => prefs.Snap ? (int)(prefs.SnapDistance * scale) : 0;
+
+    private static int SnapPos(int pos, int size, int min, int max, int distance)
+    {
+        if (distance <= 0) return pos;
+        if (Math.Abs(pos - min) <= distance) return min;
+        if (Math.Abs(pos + size - max) <= distance) return max - size;
+        return pos;
+    }
+
+    /// <summary>
+    /// Le rectangle quand on TIRE la barre du haut : le point attrapé suit le curseur (<paramref name="grabX"/>, <paramref name="grabY"/> = écart entre le coin du panneau et
+    /// le curseur au début), le panneau reste dans la zone utile et s'aimante aux bords et aux coins (les deux axes sont indépendants : bord + bord = coin).
+    /// </summary>
+    public static PixelRect Move(PixelRect start, int cursorX, int cursorY, int grabX, int grabY, PixelRect work, int snap)
+    {
+        var width = Math.Min(start.Width, work.Width);
+        var height = Math.Min(start.Height, work.Height);
+        var x = Math.Clamp(cursorX - grabX, work.X, Math.Max(work.X, work.Right - width));
+        var y = Math.Clamp(cursorY - grabY, work.Y, Math.Max(work.Y, work.Bottom - height));
+        return new PixelRect(SnapPos(x, width, work.X, work.Right, snap), SnapPos(y, height, work.Y, work.Bottom, snap), width, height);
+    }
+
+    /// <summary>
+    /// Le rectangle quand on tire un bord ou un coin (<paramref name="edge"/> : lettres n, s, e, w, ex. « se », « w »). Les bords tirés suivent le curseur, les autres ne bougent pas ;
+    /// bornes minimales (largeur / hauteur) et maximales (zone utile), aimantation aux bords de l'écran.
+    /// </summary>
+    public static PixelRect Resize(string edge, PixelRect start, int cursorX, int cursorY, PixelRect work, double scale, int snap)
+    {
+        int left = start.X, top = start.Y, right = start.Right, bottom = start.Bottom;
+        var minW = Math.Min((int)(PhibyWindowPrefs.MinWidth * scale), work.Width);
+        var minH = Math.Min((int)(PhibyWindowPrefs.MinPanelHeight * scale), work.Height);
+        static int Cl(int v, int lo, int hi) => Math.Clamp(v, lo, Math.Max(lo, hi));
+        int Snap(int v, int lo, int hi) => snap > 0 && Math.Abs(v - lo) <= snap ? lo : snap > 0 && Math.Abs(v - hi) <= snap ? hi : v;
+        if (edge.Contains('w')) left = Cl(Snap(cursorX, work.X, work.Right), work.X, right - minW);
+        if (edge.Contains('e')) right = Cl(Snap(cursorX, work.X, work.Right), left + minW, work.Right);
+        if (edge.Contains('n')) top = Cl(Snap(cursorY, work.Y, work.Bottom), work.Y, bottom - minH);
+        if (edge.Contains('s')) bottom = Cl(Snap(cursorY, work.Y, work.Bottom), top + minH, work.Bottom);
+        return new PixelRect(left, top, right - left, bottom - top);
+    }
+
+    public static readonly string[] Presets = ["narrow", "medium", "wide", "full"];
+
+    public static string PresetLabel(string preset) => preset switch { "narrow" => "Étroit", "medium" => "Moyen", "wide" => "Large", "full" => "Plein écran", _ => preset };
+
+    /// <summary>La largeur d'une taille prédéfinie : étroit 1/8 de l'écran, moyen 1/5, large 1/3 (jamais sous le minimum) ; plein écran = toute la zone utile.</summary>
+    public static int PresetWidth(string preset, PixelRect work, double scale)
+    {
+        var min = (int)(PhibyWindowPrefs.MinWidth * scale);
+        var width = preset switch
+        {
+            "narrow" => work.Width / 8,
+            "medium" => work.Width / 5,
+            "wide" => work.Width / 3,
+            _ => work.Width
+        };
+        return Math.Clamp(width, Math.Min(min, work.Width), work.Width);
+    }
+
+    /// <summary>
+    /// Applique une taille prédéfinie pour cette mémoire. « Plein écran » : détachée, toute la zone utile. Étroit / moyen / large : collée au bord, la largeur change
+    /// (détachée, elle garde sa hauteur et son côté d'ancrage, recadrée dans l'écran). <paramref name="current"/> = où est le panneau maintenant.
+    /// </summary>
+    public static PhibyWindowPrefs ApplyPreset(PhibyWindowPrefs prefs, string key, string preset, PixelRect work, double scale, PixelRect current)
+    {
+        if (preset == "full")
+            return (prefs with { Floating = true }).WithMemory(key, new MonitorMemory(work.Width, work.X, work.Y, work.Height));
+        var width = PresetWidth(preset, work, scale);
+        if (!prefs.Floating) return prefs.WithMemory(key, new MonitorMemory(width));
+        var rightSide = current.X + current.Width / 2 >= work.X + work.Width / 2;
+        var x = Math.Clamp(rightSide ? current.Right - width : current.X, work.X, Math.Max(work.X, work.Right - width));
+        var height = Math.Clamp(current.Height, Math.Min((int)(PhibyWindowPrefs.MinPanelHeight * scale), work.Height), work.Height);
+        var y = Math.Clamp(current.Y, work.Y, Math.Max(work.Y, work.Bottom - height));
+        return prefs.WithMemory(key, new MonitorMemory(width, x, y, height));
+    }
+
+    /// <summary>Le zoom après un pas de loupe (± 10 %), dans les bornes.</summary>
+    public static int ZoomStep(int zoom, int direction) =>
+        Math.Clamp((int)Math.Round((zoom + Math.Sign(direction) * 10) / 10.0) * 10, PhibyWindowPrefs.MinZoom, PhibyWindowPrefs.MaxZoom);
+
+    /// <summary>L'opacité réelle de la fenêtre : celle des réglages (plafonnée en mode focus de séance), puis le plafond « effacé » quand la souris est partie depuis assez longtemps.</summary>
+    public static int EffectiveOpacity(PhibyWindowPrefs prefs, bool focusMode, bool ghosted)
+    {
+        var percent = focusMode ? Math.Min(prefs.Opacity, 70) : prefs.Opacity;
+        return ghosted ? Math.Min(percent, prefs.GhostOpacity) : percent;
+    }
+
+    /// <summary>Faut-il s'effacer ? Réglage actif, souris hors du panneau depuis le délai choisi, et panneau pas en cours d'utilisation (pas la fenêtre active).</summary>
+    public static bool ShouldGhost(PhibyWindowPrefs prefs, bool mouseOver, bool active, TimeSpan awayFor) =>
+        prefs.Ghost && !mouseOver && !active && awayFor >= TimeSpan.FromSeconds(prefs.GhostDelaySeconds);
 
     /// <summary>Le rectangle du panneau en fraction de l'écran (0..1), pour l'aperçu des réglages.</summary>
     public static (double X, double Y, double W, double H) Preview(PhibyWindowPrefs prefs, double screenW = 1920, double screenH = 1040, bool wide = false)

@@ -119,7 +119,7 @@ internal sealed class LockWindow : Window
         _countdown.VerticalAlignment = VerticalAlignment.Center;
         _countdownPill = new Border
         {
-            Background = Charte.CardBrush, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(Charte.Stroke),
+            Background = Charte.CardBrush, BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(Charte.Stroke),
             CornerRadius = new CornerRadius(Charte.Radius), Padding = new Thickness(12, 3, 12, 4), Margin = new Thickness(8, 0, 4, 0),
             Child = _countdown
         };
@@ -148,7 +148,7 @@ internal sealed class LockWindow : Window
         _notice.FontWeight = FontWeights.Bold;
         _notice.TextTrimming = TextTrimming.CharacterEllipsis;
         _noticeHost.Background = Charte.B(Charte.Jaune);
-        _noticeHost.BorderBrush = Charte.InkBrush;
+        _noticeHost.BorderBrush = Charte.LineBrush;
         _noticeHost.BorderThickness = new Thickness(Charte.Stroke);
         _noticeHost.CornerRadius = new CornerRadius(Charte.Radius);
         _noticeHost.Padding = new Thickness(12, 3, 12, 4);
@@ -173,7 +173,7 @@ internal sealed class LockWindow : Window
         barLayers.Children.Add(bar);
         _barFrame = new Border
         {
-            Background = Charte.CardBrush, BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(0, 0, 0, Charte.Stroke), Child = barLayers
+            Background = Charte.CardBrush, BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(0, 0, 0, Charte.Stroke), Child = barLayers
         };
         if (!locked && !previewBar) _barFrame.Visibility = Visibility.Collapsed;
 
@@ -247,7 +247,7 @@ internal sealed class LockWindow : Window
         text.TextTrimming = TextTrimming.CharacterEllipsis;
         return new Border
         {
-            Background = Charte.B(fill), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(Charte.Stroke),
+            Background = Charte.B(fill), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(Charte.Stroke),
             CornerRadius = new CornerRadius(Charte.Radius), Padding = new Thickness(12, 3, 12, 4), Margin = new Thickness(8, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center, MaxWidth = 420, Child = text, Visibility = Visibility.Collapsed,
             RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1)

@@ -1,0 +1,151 @@
+using NemoPc.Core.Startup;
+
+namespace NemoPc.Tests;
+
+public class NativeThemesTests
+{
+    [Fact]
+    public void Le_catalogue_a_les_17_themes_du_site_dans_l_ordre_des_paliers()
+    {
+        Assert.Equal(17, NativeThemes.Catalog.Count);
+        Assert.Equal("", NativeThemes.Catalog[0].Id);
+        Assert.Equal(0, NativeThemes.Catalog[0].Days);
+        Assert.Equal(NativeThemes.Catalog.Select(t => t.Days).OrderBy(d => d), NativeThemes.Catalog.Select(t => t.Days));
+        Assert.Equal(NativeThemes.Catalog.Count, NativeThemes.Catalog.Select(t => t.Id).Distinct().Count());
+        Assert.Equal(200, NativeThemes.Catalog[^1].Days);
+        Assert.Equal(["epure", "pastel", "cahier", "tableau", "blueprint", "terminal", "arcade", "sable", "neon", "foret", "ocean", "crepuscule", "or", "cosmos", "glace", "encre"],
+            NativeThemes.Catalog.Skip(1).Select(t => t.Id));
+    }
+
+    [Fact]
+    public void Chaque_theme_a_un_nom_une_note_et_des_couleurs_lisibles()
+    {
+        foreach (var t in NativeThemes.Catalog)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(t.Name));
+            Assert.False(string.IsNullOrWhiteSpace(t.Note));
+            Assert.Equal(3, t.Swatch.Count);
+            Assert.All(t.Swatch, c => Assert.NotNull(Rgba.Parse(c)));
+            foreach (var (key, value) in t.Vars.Where(kv => kv.Key is "--bg" or "--bg-card" or "--text" or "--accent" or "--line"))
+                Assert.True(Rgba.Parse(value) is not null, $"{t.Id} {key} = {value}");
+        }
+    }
+
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(2, "epure")]
+    [InlineData(3, "pastel")]
+    [InlineData(9, "tableau")]
+    [InlineData(10, "blueprint")]
+    [InlineData(200, "encre")]
+    [InlineData(5000, "encre")]
+    [InlineData(-4, "")]
+    public void Auto_donne_le_dernier_theme_debloque(int days, string expected) => Assert.Equal(expected, NativeThemes.Resolve("auto", days).Id);
+
+    [Fact]
+    public void Un_theme_choisi_reste_applique_tant_qu_il_est_debloque_sinon_auto()
+    {
+        Assert.Equal("pastel", NativeThemes.Resolve("pastel", 30).Id);
+        Assert.Equal("", NativeThemes.Resolve("", 30).Id); // la charte d'origine reste un choix valable
+        Assert.Equal("epure", NativeThemes.Resolve("neon", 2).Id); // série perdue : retombe sur le dernier débloqué
+        Assert.Equal("epure", NativeThemes.Resolve("n'importe quoi", 2).Id);
+        Assert.Equal("epure", NativeThemes.Resolve(null, 2).Id);
+        Assert.Equal("auto", NativeThemes.NormalizeChoice("zzz"));
+        Assert.Equal("neon", NativeThemes.NormalizeChoice("neon"));
+    }
+
+    [Fact]
+    public void Le_prochain_theme_et_le_verrou_disent_combien_de_jours_il_reste()
+    {
+        var next = NativeThemes.Next(1)!.Value;
+        Assert.Equal("pastel", next.Theme.Id);
+        Assert.Equal(2, next.Remaining);
+        Assert.Null(NativeThemes.Next(200));
+        Assert.Equal("encore 2 jours", NativeThemes.LockText(NativeThemes.ById("pastel"), 1));
+        Assert.Equal("encore 1 jour", NativeThemes.LockText(NativeThemes.ById("pastel"), 2));
+        Assert.Equal("débloqué", NativeThemes.LockText(NativeThemes.ById("pastel"), 3));
+        Assert.Equal(2, NativeThemes.Unlocked(1).Count);
+    }
+
+    [Fact]
+    public void Les_couleurs_css_sont_lues()
+    {
+        Assert.Equal(new Rgba(255, 0x11, 0x16, 0x1F), Rgba.Parse("#11161F"));
+        Assert.Equal(new Rgba(255, 0xFF, 0xAA, 0x00), Rgba.Parse("#fa0"));
+        Assert.Equal(new Rgba(0, 0, 0, 0), Rgba.Parse("transparent"));
+        Assert.Equal(new Rgba(255, 1, 2, 3), Rgba.Parse("rgb(1, 2, 3)"));
+        Assert.Equal(new Rgba(46, 138, 92, 246), Rgba.Parse("rgba(138, 92, 246, 0.18)"));
+        Assert.Null(Rgba.Parse("var(--line)"));
+        Assert.Null(Rgba.Parse("#12"));
+        Assert.Null(Rgba.Parse(""));
+    }
+
+    [Fact]
+    public void Les_ombres_dures_sont_lues_et_les_ombres_floues_ou_absentes_donnent_aucune()
+    {
+        var line = Rgba.Parse("#000000")!.Value;
+        var hard = NativeThemes.ParseShadow("5px 5px 0 #000000", line);
+        Assert.Equal((5.0, 5.0), (hard.X, hard.Y));
+        Assert.Equal(Rgba.Parse("#000000"), hard.Color);
+        var soft = NativeThemes.ParseShadow("0 6px 0 rgba(138, 92, 246, 0.18)", line);
+        Assert.Equal((0.0, 6.0), (soft.X, soft.Y));
+        Assert.Equal((byte)46, soft.Color!.Value.A);
+        Assert.Null(NativeThemes.ParseShadow("none", line).Color);
+        Assert.Null(NativeThemes.ParseShadow("0 0 14px rgba(255, 46, 151, 0.55)", line).Color); // lueur : pas reproduite
+        Assert.Null(NativeThemes.ParseShadow("n'importe quoi", line).Color);
+    }
+
+    [Fact]
+    public void La_charte_d_origine_suit_le_theme_windows_et_les_autres_imposent_le_leur()
+    {
+        var charte = NativeThemes.ById("");
+        Assert.False(NativeThemes.Style(charte, false).Dark);
+        Assert.True(NativeThemes.Style(charte, true).Dark);
+        Assert.Equal(14, NativeThemes.Style(charte, false).Radius);
+        Assert.Equal(2, NativeThemes.Style(charte, false).Stroke);
+        Assert.True(NativeThemes.Style(NativeThemes.ById("tableau"), false).Dark);
+        Assert.False(NativeThemes.Style(NativeThemes.ById("ocean"), true).Dark);
+    }
+
+    [Fact]
+    public void Un_theme_garde_les_valeurs_de_la_charte_qu_il_ne_surcharge_pas()
+    {
+        var epure = NativeThemes.Style(NativeThemes.ById("epure"), false);
+        Assert.Equal(10, epure.Radius);
+        Assert.Equal(1.5, epure.Stroke);
+        Assert.Null(epure.ShadowColor);
+        Assert.Equal(Rgba.Parse("#11161F"), epure.Text);
+        var encre = NativeThemes.Style(NativeThemes.ById("encre"), false);
+        Assert.Equal(0, encre.Radius);
+        Assert.Equal((5.0, 5.0, 3.0), (encre.ShadowX, encre.ShadowY, encre.Stroke));
+        Assert.Equal("impact", encre.DisplayFont);
+        Assert.Equal("default", encre.BodyFont);
+        var terminal = NativeThemes.Style(NativeThemes.ById("terminal"), false);
+        Assert.Equal("mono", terminal.BodyFont);
+        Assert.Equal(Rgba.Parse("#7BE595"), terminal.Accent);
+        var cahier = NativeThemes.Style(NativeThemes.ById("cahier"), true);
+        Assert.False(cahier.Dark);
+        Assert.Equal("hand", cahier.BodyFont);
+    }
+
+    [Fact]
+    public void Les_ombres_des_themes_suivent_leur_declaration()
+    {
+        Assert.Null(NativeThemes.Style(NativeThemes.ById("blueprint"), false).ShadowColor); // « none »
+        var arcade = NativeThemes.Style(NativeThemes.ById("arcade"), false);
+        Assert.Equal((4.0, 4.0), (arcade.ShadowX, arcade.ShadowY));
+        Assert.Equal(Rgba.Parse("#F5EA4D"), arcade.ShadowColor);
+        Assert.Null(NativeThemes.Style(NativeThemes.ById("neon"), false).ShadowColor); // lueur floue : aucune ombre dure
+    }
+
+    [Fact]
+    public void Les_preferences_locales_gardent_le_theme_et_la_serie_et_les_anciens_fichiers_restent_lisibles()
+    {
+        var back = LocalPrefsData.Parse(new LocalPrefsData { ThemeChoice = "neon", StreakDays = 31 }.Serialize());
+        Assert.Equal("neon", back.ThemeChoice);
+        Assert.Equal(31, back.StreakDays);
+        var old = LocalPrefsData.Parse("{\"reduceMotion\":true}");
+        Assert.Equal("auto", old.ThemeChoice);
+        Assert.Equal(0, old.StreakDays);
+    }
+}

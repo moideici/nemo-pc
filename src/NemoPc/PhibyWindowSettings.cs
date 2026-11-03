@@ -14,6 +14,11 @@ internal static class PhibyWindowSettings
 
     public static event Action? Changed;
 
+    /// <summary>Une commande des réglages (« preset:wide », « reset », « focus-test ») : le contrôleur de Phiby l'exécute.</summary>
+    public static event Action<string>? CommandRequested;
+
+    public static void Command(string command) => CommandRequested?.Invoke(command);
+
     public static PhibyWindowPrefs Current
     {
         get

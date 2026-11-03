@@ -53,7 +53,7 @@ internal sealed class CoverWindow : Window
         _spec = new TextBlock { Foreground = Charte.FixedInkBrush, FontFamily = Charte.Body, FontSize = 18, FontWeight = FontWeights.Bold };
         _specPill = new Border
         {
-            Background = Charte.B(Charte.Ciel), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(Charte.Stroke),
+            Background = Charte.B(Charte.Ciel), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(Charte.Stroke),
             CornerRadius = new CornerRadius(18), Padding = new Thickness(16, 5, 16, 6), Margin = new Thickness(0, 12, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Center, Child = _spec, Visibility = Visibility.Collapsed
         };

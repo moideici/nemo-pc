@@ -48,7 +48,7 @@ internal sealed class DeviceCodeWindow : Window
 
         panel.Children.Add(new Border
         {
-            Background = Charte.B(Charte.Jaune), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 16, 14, 16),
+            Background = Charte.B(Charte.Jaune), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 16, 14, 16),
             Child = _code
         });
         _code.Text = "…";

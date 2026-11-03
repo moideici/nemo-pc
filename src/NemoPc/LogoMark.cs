@@ -49,7 +49,7 @@ internal sealed class LogoMark : Grid
 
         var bubble = new Ellipse
         {
-            Width = _d, Height = _d, Fill = _fill, Stroke = Charte.InkBrush, StrokeThickness = stroke,
+            Width = _d, Height = _d, Fill = _fill, Stroke = Charte.LineBrush, StrokeThickness = stroke,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(left, centerY - _d / 2, 0, 0),
             RenderTransformOrigin = new Point(0.5, 0.5),
@@ -60,7 +60,7 @@ internal sealed class LogoMark : Grid
         _streakText = new TextBlock { Foreground = Charte.FixedInkBrush, FontFamily = Charte.Mono, FontSize = Math.Max(10, fontSize * 0.42), VerticalAlignment = VerticalAlignment.Center };
         _streak = new Border
         {
-            Background = Charte.B(Charte.Corail), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(Math.Max(1.5, stroke * 0.8)),
+            Background = Charte.B(Charte.Corail), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(Math.Max(1.5, stroke * 0.8)),
             CornerRadius = new CornerRadius(Math.Max(8, fontSize * 0.36)), Padding = new Thickness(fontSize * 0.22, 0, fontSize * 0.22, fontSize * 0.04),
             Child = _streakText, Visibility = Visibility.Collapsed,
             RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1)

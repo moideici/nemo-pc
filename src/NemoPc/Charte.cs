@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Markup;
 using System.Windows.Media;
 using Microsoft.Win32;
+using NemoPc.Core.Startup;
 
 namespace NemoPc;
 
@@ -17,9 +18,38 @@ internal enum StatusKind { Info, Ok, Error, Highlight }
 /// </summary>
 internal static class Charte
 {
-    public const double Radius = 14;
-    public const double Stroke = 2;
-    public const double Shadow = 3;
+    // Rayon, trait et ombre dure : ceux de la charte, ou ceux du thème choisi (voir ApplyTheme).
+    public static double Radius => _style?.Radius ?? 14;
+    public static double Stroke => _style?.Stroke ?? 2;
+    /// <summary>Décalage de l'ombre dure (horizontal, vertical) ; 0 = pas d'ombre.</summary>
+    public static double ShadowX => _style is { } st ? (st.ShadowColor is null ? 0 : st.ShadowX) : 3;
+    public static double ShadowY => _style is { } st ? (st.ShadowColor is null ? 0 : st.ShadowY) : 3;
+    public static double Shadow => Math.Max(ShadowX, ShadowY);
+    public static bool HasShadow => ShadowX != 0 || ShadowY != 0;
+
+    private static ThemeStyle? _style;
+    private static string _themeId = "";
+    public static string ThemeId => _themeId;
+
+    /// <summary>Un thème a été appliqué : les fenêtres ouvertes se redessinent (l'accueil le fait ; les autres le prennent à leur prochaine ouverture).</summary>
+    public static event Action? ThemeChanged;
+
+    /// <summary>
+    /// Applique un thème d'écran (voir <see cref="NativeThemes"/>) : couleurs, rayon, trait, ombre, polices. Le thème d'origine (id vide) remet la charte et le thème de Windows.
+    /// Les pinceaux sont relus à chaque construction : on ne touche pas aux fenêtres ici, on prévient (<see cref="ThemeChanged"/>).
+    /// </summary>
+    public static void ApplyTheme(NativeTheme theme)
+    {
+        var systemDark = _baseDark ?? Detect();
+        var style = theme.Id.Length == 0 ? null : NativeThemes.Style(theme, systemDark);
+        if (_themeId == theme.Id && _style == style) return;
+        _themeId = theme.Id;
+        _style = style;
+        _dark = style?.Dark ?? systemDark;
+        _display = _body = null;
+        _buttonTemplate = null;
+        ThemeChanged?.Invoke();
+    }
 
     private static Color Hex(string h) => (Color)ColorConverter.ConvertFromString(h);
 
@@ -32,11 +62,13 @@ internal static class Charte
     public static readonly Color EncreFixe = Hex("#11161F");
 
     private static bool? _dark;
+    /// <summary>Clair/sombre de la charte d'origine (Windows, ou forcé par le mode confort / un aperçu) : un thème d'écran peut imposer le sien, le thème d'origine le retrouve.</summary>
+    private static bool? _baseDark;
     /// <summary>Forçable avant le premier usage (aperçus / captures) ; sinon NEMO_THEME puis le thème Windows.</summary>
     public static bool IsDark
     {
         get => _dark ??= Detect();
-        set => _dark = value;
+        set => _dark = _baseDark = value;
     }
 
     private static bool Detect()
@@ -56,12 +88,17 @@ internal static class Charte
     }
 
     // Paires du thème.
-    public static Color Bg => IsDark ? Hex("#0E141F") : Hex("#FCFAF4");          // Nuit / Papier
-    public static Color Card => IsDark ? Hex("#1A2230") : Hex("#FFFFFF");        // Ardoise / Feuille
-    public static Color Ink => IsDark ? Hex("#F3F2EC") : Hex("#11161F");         // Craie / Encre : texte ET traits
-    public static Color Muted => IsDark ? Hex("#B8BCC6") : Hex("#4B5361");       // texte atténué (>= 4.5:1 sur fond et carte)
-    public static Color Action => IsDark ? Hex("#7DAAFD") : Hex("#1D54C1");      // Bleu nuit / Bleu Nemo
-    public static Color OnAction => IsDark ? Hex("#11161F") : Hex("#FFFFFF");    // texte sur le bouton d'action
+    public static Color From(Rgba c) => Of(c);
+    private static Color Of(Rgba c) => Color.FromArgb(c.A, c.R, c.G, c.B);
+    public static Color Bg => _style is { } st ? Of(st.Bg) : IsDark ? Hex("#0E141F") : Hex("#FCFAF4");          // Nuit / Papier
+    public static Color Card => _style is { } st ? Of(st.Card) : IsDark ? Hex("#1A2230") : Hex("#FFFFFF");        // Ardoise / Feuille
+    public static Color Ink => _style is { } st ? Of(st.Text) : IsDark ? Hex("#F3F2EC") : Hex("#11161F");         // Craie / Encre : le TEXTE
+    /// <summary>La couleur des TRAITS (contours, ombre) : l'encre dans la charte, mais un thème peut avoir un trait d'une autre couleur que son texte.</summary>
+    public static Color Line => _style is { } st ? Of(st.Line) : Ink;
+    public static Color Muted => _style is { } st ? Of(st.Muted) : IsDark ? Hex("#B8BCC6") : Hex("#4B5361");       // texte atténué (>= 4.5:1 sur fond et carte)
+    public static Color Action => _style is { } st ? Of(st.Accent) : IsDark ? Hex("#7DAAFD") : Hex("#1D54C1");      // Bleu nuit / Bleu Nemo
+    public static Color OnAction => _style is { } st ? Of(st.OnAccent) : IsDark ? Hex("#11161F") : Hex("#FFFFFF");    // texte sur le bouton d'action
+    public static Color ShadowColor => _style?.ShadowColor is { } sc ? Of(sc) : Line;
 
     public static Brush B(Color c)
     {
@@ -73,6 +110,7 @@ internal static class Charte
     public static Brush BgBrush => B(Bg);
     public static Brush CardBrush => B(Card);
     public static Brush InkBrush => B(Ink);
+    public static Brush LineBrush => B(Line);
     public static Brush MutedBrush => B(Muted);
     public static Brush ActionBrush => B(Action);
     public static Brush FixedInkBrush => B(EncreFixe);
@@ -94,8 +132,18 @@ internal static class Charte
     }
 
     private static FontFamily? _display, _body, _mono;
-    public static FontFamily Display => _display ??= Family("Bricolage Grotesque ExtraBold 14pt", "Segoe UI Black");
-    public static FontFamily Body => _body ??= Family("Atkinson Hyperlegible", "Segoe UI");
+    /// <summary>La police d'un thème : « hand » (écriture à la main), « serif », « impact », « mono » (DM Mono) ou « default » (celle de la charte).</summary>
+    private static FontFamily? Themed(string key) => key switch
+    {
+        "mono" => Mono,
+        "hand" => new FontFamily("Segoe Print, Bradley Hand ITC, Comic Sans MS"),
+        "serif" => new FontFamily("Georgia, Times New Roman"),
+        "impact" => new FontFamily("Impact, Arial Black"),
+        _ => null
+    };
+
+    public static FontFamily Display => _display ??= (_style is { } st ? Themed(st.DisplayFont) : null) ?? Family("Bricolage Grotesque ExtraBold 14pt", "Segoe UI Black");
+    public static FontFamily Body => _body ??= (_style is { } st ? Themed(st.BodyFont) : null) ?? Family("Atkinson Hyperlegible", "Segoe UI");
     public static FontFamily Mono => _mono ??= Family("DM Mono", "Consolas");
 
     // ---- Texte ---------------------------------------------------------------------------------------------------
@@ -127,7 +175,7 @@ internal static class Charte
     /// <summary>Pastille : fond fluo + texte encre fixe (jamais la couleur du thème), trait 2 px.</summary>
     public static Border Pill(string text, Color fill, bool mono = false) => new Border
     {
-        Background = B(fill), BorderBrush = InkBrush, BorderThickness = new Thickness(Stroke),
+        Background = B(fill), BorderBrush = LineBrush, BorderThickness = new Thickness(Stroke),
         Padding = new Thickness(12, 3, 12, 4),
         Child = new TextBlock
         {
@@ -140,10 +188,10 @@ internal static class Charte
     public static Grid Card3(UIElement content, Color? shadow = null, double padding = 16, Color? fill = null)
     {
         var g = new Grid();
-        g.Children.Add(new Border { Margin = new Thickness(Shadow, Shadow, 0, 0), Background = B(shadow ?? Ink), CornerRadius = new CornerRadius(Radius) });
+        if (HasShadow) g.Children.Add(new Border { Margin = new Thickness(ShadowX, ShadowY, 0, 0), Background = B(shadow ?? ShadowColor), CornerRadius = new CornerRadius(Radius) });
         g.Children.Add(new Border
         {
-            Margin = new Thickness(0, 0, Shadow, Shadow), Background = fill is { } f ? B(f) : CardBrush, BorderBrush = InkBrush,
+            Margin = new Thickness(0, 0, ShadowX, ShadowY), Background = fill is { } f ? B(f) : CardBrush, BorderBrush = LineBrush,
             BorderThickness = new Thickness(Stroke), CornerRadius = new CornerRadius(Radius), Padding = new Thickness(padding), Child = content
         });
         return g;
@@ -152,7 +200,7 @@ internal static class Charte
     /// <summary>Petit trait de couleur sous un titre : donne à chaque section sa couleur de la palette (trait encre 2 px, aucun texte dessus).</summary>
     public static Border AccentBar(Color fill, double width = 64) => new()
     {
-        Width = width, Height = 8, HorizontalAlignment = HorizontalAlignment.Left, Background = B(fill), BorderBrush = InkBrush,
+        Width = width, Height = 8, HorizontalAlignment = HorizontalAlignment.Left, Background = B(fill), BorderBrush = LineBrush,
         BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(4)
     };
 
@@ -167,7 +215,7 @@ internal static class Charte
             _ => (Ciel, "")
         };
         host.Background = B(fill);
-        host.BorderBrush = InkBrush;
+        host.BorderBrush = LineBrush;
         host.BorderThickness = new Thickness(Stroke);
         host.CornerRadius = new CornerRadius(Radius);
         host.Padding = new Thickness(12, 8, 12, 8);
@@ -177,19 +225,20 @@ internal static class Charte
 
     // ---- Contrôles -----------------------------------------------------------------------------------------------
 
-    private static string X(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+    private static string X(Color c) => $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
+    private static string I(double d) => d.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static ControlTemplate? _buttonTemplate;
     private static ControlTemplate ButtonTemplate => _buttonTemplate ??= (ControlTemplate)XamlReader.Parse(
         "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>" +
         "<Grid>" +
-        $"<Border x:Name='sh' Margin='3,3,0,0' Background='{X(Ink)}' CornerRadius='14'/>" +
-        $"<Border x:Name='bd' Margin='0,0,3,3' Background='{{TemplateBinding Background}}' BorderBrush='{X(Ink)}' BorderThickness='2' CornerRadius='14' Padding='{{TemplateBinding Padding}}'>" +
+        $"<Border x:Name='sh' Margin='{I(ShadowX)},{I(ShadowY)},0,0' Background='{X(ShadowColor)}' CornerRadius='{I(Radius)}' Visibility='{(HasShadow ? "Visible" : "Collapsed")}'/>" +
+        $"<Border x:Name='bd' Margin='0,0,{I(ShadowX)},{I(ShadowY)}' Background='{{TemplateBinding Background}}' BorderBrush='{X(Line)}' BorderThickness='{I(Stroke)}' CornerRadius='{I(Radius)}' Padding='{{TemplateBinding Padding}}'>" +
         "<ContentPresenter x:Name='cp' HorizontalAlignment='Center' VerticalAlignment='Center' TextElement.Foreground='{TemplateBinding Foreground}'/></Border>" +
-        $"<Rectangle x:Name='dash' Margin='0,0,3,3' RadiusX='14' RadiusY='14' Stroke='{X(Muted)}' StrokeThickness='2' StrokeDashArray='3 2' Visibility='Collapsed'/>" +
+        $"<Rectangle x:Name='dash' Margin='0,0,{I(ShadowX)},{I(ShadowY)}' RadiusX='{I(Radius)}' RadiusY='{I(Radius)}' Stroke='{X(Muted)}' StrokeThickness='2' StrokeDashArray='3 2' Visibility='Collapsed'/>" +
         "</Grid>" +
         "<ControlTemplate.Triggers>" +
-        "<Trigger Property='IsPressed' Value='True'><Setter TargetName='sh' Property='Visibility' Value='Collapsed'/><Setter TargetName='bd' Property='Margin' Value='3,3,0,0'/></Trigger>" +
+        $"<Trigger Property='IsPressed' Value='True'><Setter TargetName='sh' Property='Visibility' Value='Collapsed'/><Setter TargetName='bd' Property='Margin' Value='{I(ShadowX)},{I(ShadowY)},0,0'/></Trigger>" +
         "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='sh' Property='Visibility' Value='Collapsed'/><Setter TargetName='bd' Property='Background' Value='Transparent'/><Setter TargetName='bd' Property='BorderBrush' Value='Transparent'/><Setter TargetName='cp' Property='TextElement.Foreground' Value='"+X(Muted)+"'/><Setter TargetName='dash' Property='Visibility' Value='Visible'/></Trigger>" +
         "</ControlTemplate.Triggers></ControlTemplate>");
 
@@ -211,7 +260,7 @@ internal static class Charte
 
     private static ControlTemplate FieldTemplate(string target) => (ControlTemplate)XamlReader.Parse(
         $"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{target}'>" +
-        $"<Border x:Name='bd' Background='{X(Card)}' BorderBrush='{X(Ink)}' BorderThickness='2' CornerRadius='14' Padding='10,7,10,8'>" +
+        $"<Border x:Name='bd' Background='{X(Card)}' BorderBrush='{X(Line)}' BorderThickness='{I(Stroke)}' CornerRadius='{I(Radius)}' Padding='10,7,10,8'>" +
         "<ScrollViewer x:Name='PART_ContentHost' Focusable='False' HorizontalScrollBarVisibility='Hidden' VerticalScrollBarVisibility='Hidden'/></Border>" +
         $"<ControlTemplate.Triggers><Trigger Property='IsKeyboardFocusWithin' Value='True'><Setter TargetName='bd' Property='BorderBrush' Value='{X(Action)}'/></Trigger></ControlTemplate.Triggers>" +
         "</ControlTemplate>");

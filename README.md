@@ -84,7 +84,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   (`LockSetupCheck`, testé) : planning jamais lu (serveur injoignable ou jeton refusé → clic : Paramètres), Nemo ne
   démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
   en cache trop vieux, aucun créneau à venir (clic : page Planning). Une pause n'en est pas une : elle a une fin.
-- **Fenêtre principale Nemo** : Accueil, Ma session, Phiby, Planning, Protection et Réglages. Lancement normal :
+- **Fenêtre principale Nemo** : en-tête avec le logo « nem● », la navigation en **pastilles** (la page courante en jaune, ombre dure) et l'état de l'IA et de la connexion ; pages Accueil, Ma session, Phiby, Planning, Protection et Réglages. Lancement normal :
   l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Double-cliquer l'icône système ou
   relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives.
 - **Bouton « Ouvrir l'app Nemo » du site = lancer ce que le lien demande** : le petit serveur local (127.0.0.1:58734) répond `/ping` avec
@@ -133,6 +133,18 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   (`/nemo-prompt-scan-exams`) : il déclare lui-même les contrôles à **date sûre** sur la page Contrôles (outils `declare_exam` / `finish_exam_scan` du serveur) et l'app
   te le dit par une notification. Avec un fournisseur natif configuré, il est essayé d'abord ; le site reste le repli.
   Case « Détecter mes contrôles… » dans Réglages → Assistant du site. Code : `ExamScanner.cs`, `SessionRunner.MaybeScanExamsAsync`.
+- **Refonte de l'accueil et des réglages (d'après le canvas de référence)** : l'accueil est une grille à 4 colonnes — grande carte rose **Prochaine session** (2 x 2 : légende en DM Mono avec l'heure
+  et le compte à rebours, titre, durée ; durée / matière / « ce qu'on a vu » ; bouton jaune **Démarrer** ; trois barres = temps écoulé, seulement pendant une session en cours), carte **Cette semaine**
+  (barres lundi-dimanche tirées de `activity` : jour courant jaune, jours sans exercice ou à venir en pointillés), carte **Matières** (barres colorées = dernier score, clic = matière de la session),
+  carte bleue **Demander à Phiby** (champ + raccourci) ; en dessous les chiffres de la semaine et « aujourd'hui ». Aucune valeur inventée : sans chiffres, les cartes le disent. Contours 2 px, rayon 14,
+  ombre dure 3 px, polices embarquées (repli système). **Réglages** : quatre sections (Profil, Sessions et IA, Apparence, Système) en cartes à contour franc, avec des liens vers les pages Phiby et Protection (blocage).
+  Aperçus : `NemoPc.exe --preview home|apparence --shot f.png` (`NEMO_PREVIEW_THEME=neon` pour un thème).
+- **Thèmes d'écran natifs** : le catalogue du site (`nemo-https/src/themes.js`, 17 thèmes, paliers de **série de jours** : 0, 1, 3, 5, 7, 10, 14, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200) porté en C# pur et testé
+  (`Core/Startup/NativeThemes.cs` : `Resolve(choix, série)` = « auto » (dernier débloqué) ou un thème précis tant qu'il est débloqué, `Style` traduit les variables CSS --bg --bg-card --text --text-secondary --line
+  --border --accent --on-accent --accent-bg --radius --stroke --shadow et les polices). `Charte` applique couleurs, rayon, trait, ombre dure et polices (`Charte.ApplyTheme`, `AppThemes`) ; l'accueil et les
+  réglages se redessinent à chaud, les autres fenêtres (séance, verrou…) prennent le thème à leur prochaine ouverture. La série vient de `streakDays` (/api/me/overview), gardée dans
+  `local-prefs.json` (`streakDays`, `themeChoice`) pour s'appliquer dès le lancement. **Réglages → Apparence** : Auto ou un thème (aperçu peint, verrou « encore N jours »). Limites : une ombre floue
+  (néon, cosmos) devient « sans ombre », les fonds quadrillés ou dégradés ne sont pas repris, Phiby (page web) garde ses couleurs.
 - **Accueil « Mon espace » (15/10/2026, disposition revue depuis)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/40 min,
   matière facultative, « Lancer ma session », « Revoir aujourd'hui », « Approfondir »), les **chiffres de la semaine** (note sur 20, série, exercices,
   questions) et l'**activité sur 14 jours** à droite de la session. En dessous : les **matières en liste** (score, tendance, bouton « Réviser »)
@@ -291,6 +303,29 @@ historique reste le défaut, et sert de repli.
   refusée si Windows la réserve (Alt+F4, Ctrl+C…), si Nemo l'utilise (Ctrl+K / Alt+K de la calculatrice) ou si une autre application la tient (essai
   d'enregistrement). Logique pure et testée : `Core/Ai/PhibyWindowPrefs.cs` (`PhibyWindowPrefs`, `PhibyLayout`, `HotkeyRules`) ; application :
   `PhibyWindow`, `PhibyWindowSettings`, `PhibyWindowSettingsUi`. L'opacité utilise le style « en couches » de Windows sur toute la fenêtre.
+- **Fenêtre de Phiby : redimensionner, déplacer, disposition** (Réglages → Phiby, tout à chaud ; logique pure testée dans `Core/Ai/PhibyWindowPrefs.cs` : `PhibyLayout.Resize / Move /
+  ApplyPreset / MemoryKey`) :
+  - **Redimensionner par les 8 bords et coins** (curseurs adaptés, hachures visibles dans les deux coins du bas), **déplacer** en tirant la **barre fine du haut** (sans gêner le chat). Minimums
+    (320 × 300 px logiques) et maximums (zone utile de l'écran) ; **aimantation** aux bords et aux coins de l'écran (réglable : active ou non, distance 4-60 px). Tirer le bord intérieur d'un panneau
+    collé change seulement la largeur (comportement d'avant) ; tout autre geste **détache** la fenêtre (non ancrée, déplaçable librement ; « toujours au premier plan » reste réglable).
+  - **Mémoire par écran ET par activité** (normal / séance / test / devoirs) : taille et place retenues séparément (`phiby-fenetre.json`, clé `écran` ou `écran|activité` ; les anciens fichiers restent lus).
+    « Devoirs » = la page Planning de Nemo est ouverte ; « test » = un /teste-moi est en cours ; « séance » = une séance ou un exercice est ouvert.
+  - **Tailles prédéfinies** étroit (1/8 de l'écran) / moyen (1/5) / large (1/3) / plein écran, depuis le bouton de l'en-tête de Phiby (menu : tailles, verrou, premier plan, focus, loupe, réinitialiser) et les réglages.
+    **Réinitialiser la disposition**, **verrouiller la disposition** (plus de déplacement ni de redimensionnement à la souris), **épingler / passer derrière** les autres fenêtres.
+  - **Export / import** de la disposition en JSON (place, taille, mémoire, aimantation, loupe, transparence ; jamais le raccourci, les comptes ni un secret) : `PhibyLayoutShare`, fichier refusé avec un message s'il n'est pas valide.
+  - **Mode loupe** (facultatif) : zoom du contenu du panneau de 100 à 200 %, Ctrl + molette, Ctrl + / Ctrl − (Ctrl 0 : 100 %) dans le panneau, ou menu de l'en-tête.
+  - **S'effacer** : très transparent (10-80 %) quand la souris n'est pas dessus depuis un délai réglable (1-30 s) ; jamais tant que le panneau est la fenêtre active.
+  - L'ouverture « depuis le bord » est l'animation d'arrivée existante (douce / vive / aucune ; coupée par « Réduire les animations »).
+- **Mode focus** (`FocusMode.cs`, décisions pures dans `Core/Ai/PhibyFocus.cs`) : un voile qui assombrit ou **floute** tout l'écran sauf Phiby et les fenêtres de Nemo (séance, exercice, réglages, bouton de sortie).
+  - Technique : **une fenêtre plein écran par moniteur** (sans bordure, toujours au-dessus, jamais activée, exclue des captures d'écran pour que Phiby ne voie pas un écran assombri). Flou : `SetWindowCompositionAttribute`
+    avec `ACCENT_ENABLE_BLURBEHIND` (l'acrylique n'est pas retenu : il passe en couleur pleine sur une fenêtre inactive) ; si l'appel échoue, **repli automatique sur le voile sombre**.
+  - Réglages : intensité 0-100 % (le voile ne dépasse jamais 85 % de noir), assombri ou flou, écrans voilés (tous / celui de Phiby / les autres), déclenchement **manuel** (raccourci global configurable,
+    `Ctrl+Alt+F` par défaut, vérifié comme celui de Phiby ; bouton dans le menu de l'en-tête de Phiby), **automatique** pendant une séance, un test ou les deux, ou **jamais**, clic sur le voile pour quitter (option),
+    bouton « Essayer le voile » (4 s).
+  - Sorties : **Échap** (sondé, la touche reste à l'application active), bouton **« Quitter le focus »** toujours visible en haut de l'écran, raccourci, clic sur le voile (option), fermeture de Phiby (focus lancé à la main).
+    Quitté à la main pendant une séance, il ne se relance pas avant la séance suivante.
+  - Le voile **laisse passer la souris** (sauf option clic) et n'est jamais activé : Alt+Tab, barre des tâches et clavier restent libres. Les fenêtres de Nemo sont remontées au-dessus (ordre revérifié 2 fois par seconde)
+    puis retrouvent leur état ; **jamais de voile pendant un verrou de révision** (il s'arrête s'il commence) ; le blocage de sites (réseau) n'est pas concerné. Avec « Réduire les animations », fondu supprimé.
 - **Contrôler mon PC** : autorisation du menu +, désactivée par défaut ; demande aussi l'accès à l'écran et une capture préalable.
   Phiby peut déplacer la souris, cliquer, faire glisser, défiler, taper et utiliser des raccourcis, par enchaînements de **20 actions maximum**.
   Échap ou un mouvement de souris de l'élève permet de l'arrêter. Les fenêtres sensibles, le panneau de Phiby et les raccourcis dangereux

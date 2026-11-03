@@ -21,6 +21,11 @@ internal sealed class PhibyController : IDisposable
     private readonly Action<string> _openSection;
     private readonly string? _serverUrl;
     private readonly Func<bool> _sessionOpen;
+    private readonly Func<bool> _homeworkOpen;
+    private readonly GlobalHotkey _focusHotkey = new();
+    private string _focusHotkeyText = "";
+    private string _focusSignature = "";
+    private bool _focusDismissed;
     private readonly DispatcherTimer _watchTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private DateTime? _edgeSince;
     private bool _edgeArmed = true;
@@ -60,9 +65,10 @@ internal sealed class PhibyController : IDisposable
     private bool _actedThisTurn;
 
     public PhibyController(TrayController tray, Func<bool> isLocked, Func<Task<string?>> studentName, Action<string> openSection,
-        string? serverUrl = null, Action<string>? openNemoLink = null, Func<bool>? sessionOpen = null)
+        string? serverUrl = null, Action<string>? openNemoLink = null, Func<bool>? sessionOpen = null, Func<bool>? homeworkOpen = null)
     {
         _sessionOpen = sessionOpen ?? (() => false);
+        _homeworkOpen = homeworkOpen ?? (() => false);
         _serverUrl = serverUrl;
         _openNemoLink = openNemoLink;
         _tray = tray;
@@ -78,6 +84,11 @@ internal sealed class PhibyController : IDisposable
         _hands.ActionStarting += (action, index, total) => Application.Current.Dispatcher.BeginInvoke(() => OnHands(action, index, total));
         _hands.Finished += () => Application.Current.Dispatcher.BeginInvoke(() => { _overlay?.Done(); _overlay = null; });
         _hotkey.Pressed += () => Application.Current.Dispatcher.BeginInvoke(Toggle);
+        _focusHotkey.Pressed += () => Application.Current.Dispatcher.BeginInvoke(ToggleFocus);
+        PhibyWindowSettings.Changed += () => Application.Current.Dispatcher.BeginInvoke(OnWindowPrefsChanged);
+        PhibyWindowSettings.CommandRequested += OnWindowCommand;
+        FocusMode.ExitedByUser += () => _focusDismissed = true;
+        ApplyFocusHotkey();
         AiRuntime.Changed += OnPrefsChanged;
         AiRuntime.AccountSwitched += OnAccountSwitched;
         AiRuntime.ModelsChanged += OnModelsChanged;
@@ -108,7 +119,9 @@ internal sealed class PhibyController : IDisposable
     private void Watch()
     {
         var prefs = PhibyWindowSettings.Current;
+        WatchFocus(prefs);
         if (!AiRuntime.Prefs.Phiby.Enabled || _isLocked()) return;
+        _window?.SetContextFlags(_sessionOpen(), _homeworkOpen());
         var busyMode = PhibyLayout.WhenBusy(prefs, _sessionOpen());
         if (_window is not null)
         {
@@ -125,6 +138,86 @@ internal sealed class PhibyController : IDisposable
         _edgeSince = null;
         _edgeArmed = false; // ne se rouvre pas tant que le curseur n'a pas quitté le bord
         Open();
+    }
+
+    // ------------------------------------------------------------------ mode focus (voile sur le reste de l'écran) et commandes des réglages
+
+    /// <summary>Déclenchement automatique (séance ouverte, test en cours), arrêt à la fermeture de Phiby, jamais pendant un verrou.</summary>
+    private void WatchFocus(PhibyWindowPrefs prefs)
+    {
+        if (FocusMode.Previewing) return;
+        var wanted = PhibyFocus.AutoWanted(prefs, _sessionOpen(), _window?.IsWide ?? false);
+        if (!wanted) _focusDismissed = false; // la condition est finie : le prochain test / la prochaine séance relancera le focus
+        switch (PhibyFocus.Decide(prefs, wanted, FocusMode.Active, FocusMode.StartedAuto, _focusDismissed, _isLocked()))
+        {
+            case PhibyFocus.AutoAction.Start: FocusMode.Start(prefs, _window?.Screen ?? ChooseScreen(), auto: true); _window?.PushAppearance(); break;
+            case PhibyFocus.AutoAction.Stop: FocusMode.Stop(); _window?.PushAppearance(); break;
+        }
+        // Lancé à la main : il vit autant que le panneau. Fermer Phiby (Échap, croix, raccourci) quitte le focus.
+        if (FocusMode.Active && !FocusMode.StartedAuto && _window is not { IsVisible: true }) { FocusMode.Stop(); _window?.PushAppearance(); }
+    }
+
+    /// <summary>Raccourci du focus, ou bouton du menu de la page : entre dans le focus (en ouvrant Phiby s'il est caché) ou en sort.</summary>
+    public void ToggleFocus()
+    {
+        if (FocusMode.Active) { FocusMode.Stop(byUser: true); _window?.PushAppearance(); return; }
+        _ = StartFocusAsync();
+    }
+
+    private async Task StartFocusAsync()
+    {
+        var prefs = PhibyWindowSettings.Current;
+        if (!prefs.FocusEnabled || _isLocked() || !AiRuntime.Prefs.Phiby.Enabled) return;
+        if (!(_window?.IsVisible ?? false)) await OpenAsync();
+        if (_window is not { IsVisible: true } window) return; // Phiby n'a pas pu s'ouvrir (séance et réglage « rester caché »)
+        FocusMode.Start(prefs, window.Screen, auto: false);
+        window.PushAppearance();
+    }
+
+    /// <summary>Les réglages de la fenêtre ont changé : le raccourci du focus et le voile (style, intensité, écrans) suivent à chaud.</summary>
+    private void OnWindowPrefsChanged()
+    {
+        ApplyFocusHotkey();
+        var p = PhibyWindowSettings.Current;
+        var signature = $"{p.FocusStyle}|{p.FocusIntensity}|{p.FocusMonitors}|{p.FocusClickExit}|{p.FocusEnabled}";
+        if (signature == _focusSignature) return;
+        _focusSignature = signature;
+        if (!FocusMode.Active || FocusMode.Previewing) return;
+        if (!p.FocusEnabled) FocusMode.Stop(); else FocusMode.Refresh(p, _window?.Screen);
+        _window?.PushAppearance();
+    }
+
+    private void ApplyFocusHotkey()
+    {
+        var p = PhibyWindowSettings.Current;
+        var text = p.FocusEnabled ? p.FocusShortcut : "";
+        if (text == _focusHotkeyText) return;
+        _focusHotkeyText = text;
+        _focusHotkey.Unregister();
+        if (!Hotkey.TryParse(text, out var hotkey)) return;
+        if (Hotkey.TryParse(AiRuntime.Prefs.Phiby.Shortcut, out var phiby) && phiby == hotkey) { Log.Warn("Focus : le raccourci est le même que celui de Phiby, il n'est pas enregistré."); return; }
+        if (_focusHotkey.Register(hotkey)) Log.Info($"Focus : raccourci {hotkey.Display()} actif.");
+        else Log.Warn($"Focus : raccourci {hotkey.Display()} refusé par Windows (déjà utilisé par une autre application).");
+    }
+
+    /// <summary>Commandes venues des réglages : taille prédéfinie, réinitialisation, essai du voile.</summary>
+    private void OnWindowCommand(string command)
+    {
+        if (command.StartsWith("preset:", StringComparison.Ordinal))
+        {
+            var preset = command["preset:".Length..];
+            if (_window?.Screen is not null) { _window.ApplyPreset(preset); return; }
+            // Phiby n'a pas encore été ouvert : la taille est calculée sur l'écran qu'il choisirait.
+            var screen = ChooseScreen();
+            var w = screen.WorkingArea;
+            var work = new PixelRect(w.X, w.Y, w.Width, w.Height);
+            var scale = PhibyWindow.ScaleOf(screen);
+            var key = PhibyLayout.MemoryKey(PhibyWindowSettings.Current, screen.DeviceName, "normal");
+            var current = PhibyLayout.Compute(PhibyWindowSettings.Current, work, scale, PhibyWindowSettings.Current.MemoryFor(key));
+            PhibyWindowSettings.Update(p => PhibyLayout.ApplyPreset(p, key, preset, work, scale, current));
+        }
+        else if (command == "reset") PhibyWindowSettings.Update(p => p.ResetLayout());
+        else if (command == "focus-test") FocusMode.Preview(PhibyWindowSettings.Current, _window?.Screen ?? ChooseScreen());
     }
 
     private void OnPrefsChanged() => Application.Current.Dispatcher.BeginInvoke(() =>
@@ -192,6 +285,7 @@ internal sealed class PhibyController : IDisposable
         window.TestHistoryRequested += () => _window?.PushTestHistory(_history.BySubject(), _history.All);
         window.TestExportRequested += name => _ = ExportAsync(name);
         window.CalculatorRequested += OpenCalculator;
+        window.FocusToggleRequested += ToggleFocus;
         window.ClearFolderRequested += () => { _extraFolder = ""; _window?.PushExtraFolder(null); };
         window.ChoiceChanged += choice => _permissions = choice.Permissions;
         window.ActionRequested += id => _openSection(id == "settings" ? "Réglages:ia" : "Phiby");
@@ -807,6 +901,8 @@ internal sealed class PhibyController : IDisposable
         AiRuntime.ModelsChanged -= OnModelsChanged;
         _running?.Cancel();
         _hotkey.Dispose();
+        _focusHotkey.Dispose();
+        FocusMode.Stop();
         _calc?.Close();
         if (_window is not null)
         {

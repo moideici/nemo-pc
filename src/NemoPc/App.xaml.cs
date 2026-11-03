@@ -133,6 +133,7 @@ public partial class App : System.Windows.Application
         config = config with { Assistant = AssistantSite.Current.Id };
         Log.Info("Assistant : " + AssistantSite.Current.Label);
         PrefsState.LoadCached(); // mode confort (thème forcé) appliqué AVANT la première fenêtre
+        AppThemes.Apply();       // thème d'écran (série de jours connue) appliqué AVANT la première fenêtre
         _tray = new TrayController();
         _runner = new SessionRunner(config, _tray, options.Dev);
         _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
@@ -153,6 +154,7 @@ public partial class App : System.Windows.Application
             }),
             serverUrl: config.ServerUrl,
             sessionOpen: () => _runner.HasSessionWindow,
+            homeworkOpen: () => _home?.VisibleSection == "Planning",
             openNemoLink: url => Dispatcher.BeginInvoke(() => _runner.OpenNemoLink(url)));
         _tray.OnOpenPhiby = _phiby.Open;
         _tray.OnAskPhiby = _phiby.Ask;

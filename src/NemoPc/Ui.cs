@@ -40,7 +40,7 @@ internal static class Ui
             var text = new TextBlock { Text = labels[i], FontFamily = Charte.Body, FontSize = fontSize, VerticalAlignment = VerticalAlignment.Center };
             var box = new Border
             {
-                Child = text, Padding = new Thickness(15, 6, 15, 7), BorderBrush = Charte.InkBrush, Cursor = Cursors.Hand,
+                Child = text, Padding = new Thickness(15, 6, 15, 7), BorderBrush = Charte.LineBrush, Cursor = Cursors.Hand,
                 BorderThickness = new Thickness(Charte.Stroke, Charte.Stroke, i == labels.Count - 1 ? Charte.Stroke : 0, Charte.Stroke),
                 CornerRadius = new CornerRadius(i == 0 ? Charte.Radius : 0, i == labels.Count - 1 ? Charte.Radius : 0, i == labels.Count - 1 ? Charte.Radius : 0, i == 0 ? Charte.Radius : 0)
             };
@@ -72,7 +72,7 @@ internal static class Ui
     /// <summary>Une pastille de texte (« par défaut », « en pause »…), sur une couleur de la palette, texte à l'encre fixe.</summary>
     public static Border Tag(string text, Color fill, double fontSize = 12) => new Border
     {
-        Background = Charte.B(fill), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2),
+        Background = Charte.B(fill), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2),
         Padding = new Thickness(11, 2, 11, 3), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock { Text = text, FontFamily = Charte.Body, FontSize = fontSize, FontWeight = FontWeights.Bold, Foreground = Charte.FixedInkBrush, VerticalAlignment = VerticalAlignment.Center }
     }.Round();
@@ -80,7 +80,7 @@ internal static class Ui
     /// <summary>Un point d'état plein (connecté = vert) ou creux (pas connecté).</summary>
     public static Ellipse Dot(bool on, double size = 12) => new()
     {
-        Width = size, Height = size, Stroke = Charte.InkBrush, StrokeThickness = 2, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
+        Width = size, Height = size, Stroke = Charte.LineBrush, StrokeThickness = 2, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
         Fill = on ? Charte.B(Charte.Vert) : Brushes.Transparent
     };
 
@@ -94,7 +94,7 @@ internal static class Ui
     public static UIElement GroupTitle(string text, Color accent)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 10) };
-        row.Children.Add(new Border { Width = 26, Height = 8, CornerRadius = new CornerRadius(4), Background = Charte.B(accent), BorderBrush = Charte.InkBrush, BorderThickness = new Thickness(2), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new Border { Width = 26, Height = 8, CornerRadius = new CornerRadius(4), Background = Charte.B(accent), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(Charte.Title(text, 19));
         return row;
     }
