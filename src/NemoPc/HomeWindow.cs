@@ -44,6 +44,9 @@ internal sealed class HomeWindow : Window
     private readonly List<(Button Button, Func<bool> Enabled)> _liveButtons = [];
     private readonly Dictionary<string, Border> _navItems = new();
     private string _section = "Accueil";
+
+    /// <summary>La section affichée si la fenêtre est visible (sinon null) : Phiby s'en sert pour retenir une disposition « devoirs » quand le planning est ouvert.</summary>
+    public string? VisibleSection => IsVisible && WindowState != WindowState.Minimized ? _section : null;
     private int _settingsTab;
     private readonly HomeState _home = new();
     private Overview? _overview;

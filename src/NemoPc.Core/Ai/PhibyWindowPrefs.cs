@@ -193,7 +193,8 @@ public static class PhibyLayout
         // Une fenêtre détachée peut aller jusqu'au plein écran (taille « Plein écran ») ; collée au bord, elle reste à 70 % au plus.
         var max = prefs.Floating && memory.Width is not null ? work.Width : (int)(work.Width * PhibyWindowPrefs.MaxWidthPercent / 100.0);
         int width;
-        if (wide)
+        // En test, une largeur retenue pour l’activité « test » l’emporte sur la largeur automatique.
+        if (wide && !(prefs.MemoryByContext && memory.Width is not null))
             width = (int)Math.Min(work.Width * 0.6, Math.Max(work.Width * 0.34, 720 * scale));
         else if (memory.Width is { } dragged)
             width = dragged;

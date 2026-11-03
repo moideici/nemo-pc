@@ -61,13 +61,41 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 
 /* réglages de la fenêtre (appliqués à chaud par « appearance ») : côté gauche, poignée de largeur, poignée de déplacement libre, mode compact */
 html.side-left #app { border-left: 0; border-right: 3px solid var(--line); }
-.rz { position: fixed; top: 0; bottom: 0; left: 0; width: 7px; z-index: 60; cursor: ew-resize; touch-action: none; }
-html.side-left .rz { left: auto; right: 0; }
-.rz:hover, .rz.on { background: linear-gradient(90deg, var(--rose-400), transparent); }
-html.side-left .rz:hover, html.side-left .rz.on { background: linear-gradient(270deg, var(--rose-400), transparent); }
-.grip { display: none; position: fixed; top: 0; left: 18px; right: 18px; height: 9px; z-index: 60; cursor: move; touch-action: none; border-radius: 0 0 9px 9px; }
-html.floating .grip { display: block; background: repeating-linear-gradient(90deg, var(--rose-300) 0 6px, transparent 6px 12px); opacity: .55; }
-html.floating .grip:hover { opacity: 1; }
+/* Bords et coins : on tire n’importe lequel pour redimensionner (l’application lit le curseur et place la fenêtre). Barre du haut : on la tire pour déplacer. */
+.edges .eh { position: fixed; z-index: 62; touch-action: none; }
+.eh-n { top: 0; left: 14px; right: 14px; height: 4px; cursor: ns-resize; }
+.eh-s { bottom: 0; left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
+.eh-e { top: 14px; bottom: 14px; right: 0; width: 6px; cursor: ew-resize; }
+.eh-w { top: 14px; bottom: 14px; left: 0; width: 6px; cursor: ew-resize; }
+.eh-nw { top: 0; left: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.eh-se { bottom: 0; right: 0; width: 16px; height: 16px; cursor: nwse-resize; }
+.eh-ne { top: 0; right: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.eh-sw { bottom: 0; left: 0; width: 16px; height: 16px; cursor: nesw-resize; }
+.eh-n:hover, .eh-n.on, .eh-s:hover, .eh-s.on { background: linear-gradient(180deg, var(--rose-400), transparent); }
+.eh-e:hover, .eh-e.on { background: linear-gradient(270deg, var(--rose-400), transparent); }
+.eh-w:hover, .eh-w.on { background: linear-gradient(90deg, var(--rose-400), transparent); }
+/* poignées d’angle visibles en bas : de petites hachures en diagonale */
+.eh-se, .eh-sw { opacity: .45; }
+.eh-se { background: linear-gradient(135deg, transparent 0 52%, var(--ink) 52% 60%, transparent 60% 72%, var(--ink) 72% 80%, transparent 80%); }
+.eh-sw { background: linear-gradient(225deg, transparent 0 52%, var(--ink) 52% 60%, transparent 60% 72%, var(--ink) 72% 80%, transparent 80%); }
+.eh-se:hover, .eh-se.on, .eh-sw:hover, .eh-sw.on { opacity: 1; }
+.titlebar { position: fixed; top: 0; left: 18px; right: 18px; height: 10px; z-index: 61; cursor: move; touch-action: none; border-radius: 0 0 9px 9px; display: grid; place-items: center; }
+.titlebar i { width: 44px; height: 4px; border-radius: 4px; background: var(--ink); opacity: .22; margin-top: 2px; transition: opacity .15s, width .15s; }
+.titlebar:hover i, .titlebar.on i { opacity: .6; width: 64px; }
+html.locked .edges, html.locked .titlebar { display: none; }
+html.locked .titlebar { cursor: default; }
+/* menu de disposition (bouton du haut) */
+.lay-menu { position: fixed; z-index: 70; top: 60px; left: 12px; right: 12px; padding: 8px; border: 3px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: 5px 5px 0 var(--rose-400); animation: drop .14s ease-out; max-height: calc(100vh - 80px); overflow: auto; }
+.lay-menu .lay-title { margin: 4px 6px 6px; font: 700 12px var(--font-body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.lay-sizes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0 4px 8px; }
+.lay-sizes button { padding: 7px 4px; border: 2.5px solid var(--line); border-radius: 11px; background: var(--card); font-weight: 700; font-size: 13px; box-shadow: 2px 2px 0 var(--line); }
+.lay-sizes button:hover:not(:disabled) { background: var(--rose-200); }
+.lay-sizes button:disabled { opacity: .45; cursor: default; }
+.lay-sep { height: 2px; background: var(--line); opacity: .15; margin: 6px 4px; border-radius: 2px; }
+.lay-zoom { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-weight: 700; font-size: 14px; }
+.lay-zoom span { flex: 1; }
+.lay-zoom button { width: 32px; height: 32px; border: 2.5px solid var(--line); border-radius: 10px; background: var(--card); font-weight: 800; }
+.lay-zoom button:hover { background: var(--rose-200); }
 html.compact .chat { padding: 8px 8px 4px; }
 html.compact .msg { margin-bottom: 6px; }
 html.compact .msg .bubble { padding-top: 6px; padding-bottom: 6px; }

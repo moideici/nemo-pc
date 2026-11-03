@@ -291,6 +291,29 @@ historique reste le défaut, et sert de repli.
   refusée si Windows la réserve (Alt+F4, Ctrl+C…), si Nemo l'utilise (Ctrl+K / Alt+K de la calculatrice) ou si une autre application la tient (essai
   d'enregistrement). Logique pure et testée : `Core/Ai/PhibyWindowPrefs.cs` (`PhibyWindowPrefs`, `PhibyLayout`, `HotkeyRules`) ; application :
   `PhibyWindow`, `PhibyWindowSettings`, `PhibyWindowSettingsUi`. L'opacité utilise le style « en couches » de Windows sur toute la fenêtre.
+- **Fenêtre de Phiby : redimensionner, déplacer, disposition** (Réglages → Phiby, tout à chaud ; logique pure testée dans `Core/Ai/PhibyWindowPrefs.cs` : `PhibyLayout.Resize / Move /
+  ApplyPreset / MemoryKey`) :
+  - **Redimensionner par les 8 bords et coins** (curseurs adaptés, hachures visibles dans les deux coins du bas), **déplacer** en tirant la **barre fine du haut** (sans gêner le chat). Minimums
+    (320 × 300 px logiques) et maximums (zone utile de l'écran) ; **aimantation** aux bords et aux coins de l'écran (réglable : active ou non, distance 4-60 px). Tirer le bord intérieur d'un panneau
+    collé change seulement la largeur (comportement d'avant) ; tout autre geste **détache** la fenêtre (non ancrée, déplaçable librement ; « toujours au premier plan » reste réglable).
+  - **Mémoire par écran ET par activité** (normal / séance / test / devoirs) : taille et place retenues séparément (`phiby-fenetre.json`, clé `écran` ou `écran|activité` ; les anciens fichiers restent lus).
+    « Devoirs » = la page Planning de Nemo est ouverte ; « test » = un /teste-moi est en cours ; « séance » = une séance ou un exercice est ouvert.
+  - **Tailles prédéfinies** étroit (1/8 de l'écran) / moyen (1/5) / large (1/3) / plein écran, depuis le bouton de l'en-tête de Phiby (menu : tailles, verrou, premier plan, focus, loupe, réinitialiser) et les réglages.
+    **Réinitialiser la disposition**, **verrouiller la disposition** (plus de déplacement ni de redimensionnement à la souris), **épingler / passer derrière** les autres fenêtres.
+  - **Export / import** de la disposition en JSON (place, taille, mémoire, aimantation, loupe, transparence ; jamais le raccourci, les comptes ni un secret) : `PhibyLayoutShare`, fichier refusé avec un message s'il n'est pas valide.
+  - **Mode loupe** (facultatif) : zoom du contenu du panneau de 100 à 200 %, Ctrl + molette, Ctrl + / Ctrl − (Ctrl 0 : 100 %) dans le panneau, ou menu de l'en-tête.
+  - **S'effacer** : très transparent (10-80 %) quand la souris n'est pas dessus depuis un délai réglable (1-30 s) ; jamais tant que le panneau est la fenêtre active.
+  - L'ouverture « depuis le bord » est l'animation d'arrivée existante (douce / vive / aucune ; coupée par « Réduire les animations »).
+- **Mode focus** (`FocusMode.cs`, décisions pures dans `Core/Ai/PhibyFocus.cs`) : un voile qui assombrit ou **floute** tout l'écran sauf Phiby et les fenêtres de Nemo (séance, exercice, réglages, bouton de sortie).
+  - Technique : **une fenêtre plein écran par moniteur** (sans bordure, toujours au-dessus, jamais activée, exclue des captures d'écran pour que Phiby ne voie pas un écran assombri). Flou : `SetWindowCompositionAttribute`
+    avec `ACCENT_ENABLE_BLURBEHIND` (l'acrylique n'est pas retenu : il passe en couleur pleine sur une fenêtre inactive) ; si l'appel échoue, **repli automatique sur le voile sombre**.
+  - Réglages : intensité 0-100 % (le voile ne dépasse jamais 85 % de noir), assombri ou flou, écrans voilés (tous / celui de Phiby / les autres), déclenchement **manuel** (raccourci global configurable,
+    `Ctrl+Alt+F` par défaut, vérifié comme celui de Phiby ; bouton dans le menu de l'en-tête de Phiby), **automatique** pendant une séance, un test ou les deux, ou **jamais**, clic sur le voile pour quitter (option),
+    bouton « Essayer le voile » (4 s).
+  - Sorties : **Échap** (sondé, la touche reste à l'application active), bouton **« Quitter le focus »** toujours visible en haut de l'écran, raccourci, clic sur le voile (option), fermeture de Phiby (focus lancé à la main).
+    Quitté à la main pendant une séance, il ne se relance pas avant la séance suivante.
+  - Le voile **laisse passer la souris** (sauf option clic) et n'est jamais activé : Alt+Tab, barre des tâches et clavier restent libres. Les fenêtres de Nemo sont remontées au-dessus (ordre revérifié 2 fois par seconde)
+    puis retrouvent leur état ; **jamais de voile pendant un verrou de révision** (il s'arrête s'il commence) ; le blocage de sites (réseau) n'est pas concerné. Avec « Réduire les animations », fondu supprimé.
 - **Contrôler mon PC** : autorisation du menu +, désactivée par défaut ; demande aussi l'accès à l'écran et une capture préalable.
   Phiby peut déplacer la souris, cliquer, faire glisser, défiler, taper et utiliser des raccourcis, par enchaînements de **20 actions maximum**.
   Échap ou un mouvement de souris de l'élève permet de l'arrêter. Les fenêtres sensibles, le panneau de Phiby et les raccourcis dangereux

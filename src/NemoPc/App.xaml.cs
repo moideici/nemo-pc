@@ -153,6 +153,7 @@ public partial class App : System.Windows.Application
             }),
             serverUrl: config.ServerUrl,
             sessionOpen: () => _runner.HasSessionWindow,
+            homeworkOpen: () => _home?.VisibleSection == "Planning",
             openNemoLink: url => Dispatcher.BeginInvoke(() => _runner.OpenNemoLink(url)));
         _tray.OnOpenPhiby = _phiby.Open;
         _tray.OnAskPhiby = _phiby.Ask;

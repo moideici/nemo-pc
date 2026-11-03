@@ -1,5 +1,16 @@
 [
   {
+    "id": "2026-11-04-phiby-fenetre",
+    "date": "2026-11-04",
+    "title": "La fenêtre de Phiby se redimensionne, se déplace et peut te laisser te concentrer",
+    "highlights": [
+      { "icon": "↔️", "title": "Tire n'importe quel bord ou coin", "text": "Redimensionne Phiby par tous les bords et les coins, déplace-le avec la barre fine du haut. Il s'aimante aux bords et aux coins de l'écran, et retient sa taille et sa place par écran." },
+      { "icon": "📐", "title": "Étroit, moyen, large, plein écran", "text": "Un bouton dans l'en-tête de Phiby (et les réglages) change la taille en un clic, verrouille la disposition ou la remet à zéro." },
+      { "icon": "🎯", "title": "Mode focus", "text": "Un voile assombrit ou floute tout l'écran sauf Phiby et ta séance. Raccourci Ctrl+Alt+F, bouton dans Phiby, ou automatique pendant une séance ou un test. Échap ou le bouton « Quitter le focus » le coupent toujours." },
+      { "icon": "🔍", "title": "Loupe, transparence, une disposition par activité", "text": "Zoom du contenu (Ctrl + molette), panneau qui s'efface quand la souris s'en va, taille et place retenues pour les séances, les tests et les devoirs, export et import de ta disposition. Tout est dans Réglages, section Phiby." }
+    ]
+  },
+  {
     "id": "2026-11-03-phiby-tests",
     "date": "2026-11-03",
     "title": "Phiby te teste, le lien Nemo lance ta séance",
