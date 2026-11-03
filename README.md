@@ -145,6 +145,13 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   réglages se redessinent à chaud, les autres fenêtres (séance, verrou…) prennent le thème à leur prochaine ouverture. La série vient de `streakDays` (/api/me/overview), gardée dans
   `local-prefs.json` (`streakDays`, `themeChoice`) pour s'appliquer dès le lancement. **Réglages → Apparence** : Auto ou un thème (aperçu peint, verrou « encore N jours »). Limites : une ombre floue
   (néon, cosmos) devient « sans ombre », les fonds quadrillés ou dégradés ne sont pas repris, Phiby (page web) garde ses couleurs.
+- **Thèmes de fête automatiques** : les 21 fêtes du site (`nemo-https/src/themeEvents.js` : Nouvel an, Épiphanie, Nouvel an chinois, Saint-Valentin, Mardi gras, Pi Day, Saint-Patrick, Printemps,
+  Poisson d'avril, Pâques, Jour de la Terre, Journée du livre, 1er mai, 4 mai, Fête de la musique, 14 juillet, Rentrée, Automne, Halloween, Fête des lumières, Noël) portées en C# pur et testé
+  (`Core/Startup/NativeThemeEvents.cs` : `ActiveEvent(date)`, `Windows(année)`, `Style`, Pâques calculé, Nouvel an chinois en table jusqu'en 2040 — hors table, pas de fête cette année-là).
+  Pendant la fenêtre [jour J − avant, jour J + après] (date de **Paris** ; 1 jour de chaque côté, plus pour Noël 22-26 déc., Halloween 28 oct.-1er nov., Nouvel an chinois +2, Rentrée +2), le thème de la fête
+  **remplace** le thème de la série (même un thème choisi) dans les fenêtres natives, avec le même redessin à chaud (`AppThemes.Current`). Appliqué au lancement et à minuit : `AppThemes.StartDayWatcher`
+  compare la date de Paris chaque minute (résiste à la mise en veille). Préférence locale `festiveThemes` (`local-prefs.json`, **activée par défaut**). **Réglages → Apparence** : interrupteur
+  « Thèmes de fête automatiques » + liste des 21 fêtes avec leurs dates de l'année et leurs pastilles de couleurs, la fête en cours en évidence. Mêmes limites que les thèmes de série (ombre floue ignorée).
 - **Accueil « Mon espace » (15/10/2026, disposition revue depuis)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/40 min,
   matière facultative, « Lancer ma session », « Revoir aujourd'hui », « Approfondir »), les **chiffres de la semaine** (note sur 20, série, exercices,
   questions) et l'**activité sur 14 jours** à droite de la session. En dessous : les **matières en liste** (score, tendance, bouton « Réviser »)
