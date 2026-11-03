@@ -486,6 +486,11 @@ html.slide.side-left #app { right: auto; left: 0; }
 .tfoot .tlink { align-self: center; }
 .tcourse { display: block; margin-top: 4px; padding: 4px 0 0; min-height: 0; color: #11161F; }
 
+/* accessibilité : un anneau de focus bien visible partout (clavier), contraste suffisant en clair comme en sombre */
+:root { --focus-ring: #7A1F4A; }
+:root.dark { --focus-ring: #FFAACD; }
+:focus-visible { outline: 3px solid var(--focus-ring) !important; outline-offset: 2px; }
+
 /* schéma électrique d'une question (copie navigateur de circuit.js du site : vendor/circuit.js) */
 .tcircuit { --text: var(--ink); --accent: var(--rose-600); margin: 4px 0 10px; padding: 8px 10px; border: 2.5px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); overflow-x: auto; }
 .tcircuit svg.nemo-circuit { display: block; margin: 0 auto; }

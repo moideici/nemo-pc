@@ -213,7 +213,26 @@
     // Ctrl+K ou Alt+K : la calculatrice s'ouvre à gauche du panneau (voir CalculatorWindow)
     if ((e.ctrlKey || e.altKey) && !e.shiftKey && !e.metaKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); closePopover(); closeSlash(); post({ type: "calc" }); return; }
     if (e.key === "Escape") { if (!pop.hidden) closePopover(); else if (!slash.hidden) closeSlash(); else post({ type: "hide" }); }
+    testKeys(e);
   });
+
+  /**
+   * Test au clavier : 1 à 6 choisissent la réponse d'un QCM, Entrée valide (sur la réponse choisie, ou n'importe où hors d'un champ). Sans effet pendant la frappe d'une
+   * valeur ou d'une rédaction (le champ garde ses touches) ; Entrée dans un champ numérique valide déjà.
+   */
+  function testKeys(e) {
+    if (e.ctrlKey || e.altKey || e.metaKey || test.hidden || test.dataset.state !== "run" || !T.run) return;
+    const tag = (e.target.tagName || "").toLowerCase();
+    const typing = tag === "input" || tag === "textarea" || tag === "select";
+    const valid = document.querySelector("#t-answer .tvalid");
+    if (!typing && /^[1-6]$/.test(e.key)) {
+      const option = document.querySelectorAll("#t-answer .opt-q")[Number(e.key) - 1];
+      if (option && !option.disabled) { e.preventDefault(); option.click(); option.focus(); }
+    } else if (e.key === "Enter" && !typing && valid && !valid.disabled && (tag !== "button" || e.target.classList.contains("on"))) {
+      e.preventDefault();
+      valid.click();
+    }
+  }
 
   const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
 
@@ -958,7 +977,7 @@
     box.textContent = "";
     const cap = document.createElement("div");
     cap.className = "tcap";
-    cap.textContent = q.kind === "qcm" ? "Ta réponse · un choix" : q.kind === "numeric" ? "Ta réponse · valeur et unité" : "Ta réponse · rédige";
+    cap.textContent = q.kind === "qcm" ? "Ta réponse · un choix (touches 1 à " + Math.min(q.choices.length, 6) + ", Entrée pour valider)" : q.kind === "numeric" ? "Ta réponse · valeur et unité" : "Ta réponse · rédige";
     box.appendChild(cap);
     const valid = document.createElement("button");
     valid.type = "button";
@@ -973,9 +992,13 @@
         b.type = "button";
         b.className = "opt-q";
         b.innerHTML = "<b>" + String.fromCharCode(65 + k) + "</b><span>" + renderInline(c) + "</span>";
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", "false");
+        b.setAttribute("aria-keyshortcuts", String(k + 1));
+        b.title = "Touche " + (k + 1);
         b.addEventListener("click", () => {
           run.sel = k;
-          box.querySelectorAll(".opt-q").forEach((x, n) => x.classList.toggle("on", n === k));
+          box.querySelectorAll(".opt-q").forEach((x, n) => { x.classList.toggle("on", n === k); x.setAttribute("aria-checked", n === k ? "true" : "false"); });
           valid.disabled = false;
         });
         box.appendChild(b);

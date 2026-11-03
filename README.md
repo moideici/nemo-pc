@@ -103,6 +103,10 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   Réglages → Système → À propos : **« Revoir les nouveautés »**. Décision pure et testée : `Core/Startup/ReleaseNotes.cs`.
   **Règle : chaque version qui change quelque chose de visible ajoute une entrée en tête de `ReleaseNotes.json`.**
 - **Réduire les animations** : Réglages → Système (en plus des réglages Windows et du mode confort du profil) ; vaut pour Nemo et pour le panneau de Phiby (`local-prefs.json`).
+- **Diagnostic** (Réglages → Système) : version, dernière synchro du planning, erreur de synchro en cours et dernières erreurs rangées (Phiby / synchro / autres), avec un bouton
+  **Copier le diagnostic**. Les clés, jetons et paramètres `key=…` en sont retirés avant la copie (`Core/Startup/DiagnosticReport.cs`, testé). Les erreurs viennent d'un tampon en mémoire du journal (`Log.Recent`).
+- **Test au clavier** (Phiby) : touches **1 à 6** pour choisir la réponse d'un QCM, **Entrée** pour valider puis passer à la suite (Entrée dans un champ numérique valide déjà) ;
+  les choix sont annoncés comme des boutons radio (`role="radio"`, `aria-checked`), un anneau de focus épais et contrasté (clair et sombre) apparaît partout au clavier.
 - **Couleurs de la fenêtre principale** : une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre),
   des cartes colorées (session principale désormais rose ; ancien accueil : modèles jaune/vert/ciel), une couleur par JOUR dans le planning, l'assistant choisi en
   corail (Claude) ou vert (ChatGPT). Tout texte sur fluo est à l'encre fixe, lisible en clair comme en sombre.

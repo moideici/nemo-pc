@@ -133,6 +133,10 @@ internal sealed class SessionRunner
 
     public bool IsLocked => _lock.IsLocked;
 
+    /// <summary>Pour la page Diagnostic : quand le planning a été obtenu pour la dernière fois (null = jamais), et l'erreur de synchro en cours.</summary>
+    public string? LastSyncText => _plan is null ? null : _planObtainedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
+    public string LastSyncError => _lastPlanError;
+
     /// <summary>Une séance libre (exercice, assistant) est ouverte : le réglage « quand une séance est ouverte » de la fenêtre de Phiby s'applique.</summary>
     public bool HasSessionWindow => _freeWindows > 0 || _starting;
 
