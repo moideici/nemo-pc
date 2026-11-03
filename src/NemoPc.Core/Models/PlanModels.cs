@@ -13,6 +13,14 @@ public sealed record PlanSession
     public int Minutes { get; init; }
     public DateTimeOffset StartsAt { get; init; }
     public DateTimeOffset EndsAt { get; init; }
+    /// <summary>Session des vacances (mode vacances de /planning : la journée est définie à la main, sans lien avec les cours).</summary>
+    public bool Holiday { get; init; }
+    /// <summary>Placée à la main (ou par une règle récurrente) plutôt que par l'algorithme.</summary>
+    public bool Manual { get; init; }
+    /// <summary>Nom donné à la session (« Vacances » par défaut pour une session de vacances).</summary>
+    public string? Label { get; init; }
+    /// <summary>Pourquoi elle est là : "manual", "after-lesson", "window-start", "after-break"… (absent d'un ancien serveur).</summary>
+    public string? Reason { get; init; }
 }
 
 /// <summary>La fenêtre où des sessions peuvent avoir lieu ce jour-là (après le dernier cours + le trajet), "HH:mm" heure de Paris.</summary>
@@ -29,6 +37,8 @@ public sealed record PlanDay
     public bool SchoolDay { get; init; }
     public PlanWindow? Window { get; init; }
     public List<PlanSession> Sessions { get; init; } = new();
+    /// <summary>Jour de vacances : le serveur y met les sessions du mode vacances (<see cref="PlanSession.Holiday"/>). Le jour n'a alors pas de « fenêtre après les cours » qui compte.</summary>
+    public bool IsHoliday => Sessions.Any(s => s.Holiday);
 }
 
 public sealed record TimetableInfo

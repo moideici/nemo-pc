@@ -59,7 +59,7 @@ internal sealed class SessionRunner
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromMinutes(5) };
     /// <summary>« Sync » avec le serveur : témoin de présence, réglages du verrouillage à jour et demandes
     /// « Commencer sur le PC » (voir <see cref="PcSyncAsync"/>). Le PC ne peut pas être joint directement : il interroge.</summary>
-    private readonly DispatcherTimer _syncTimer = new() { Interval = TimeSpan.FromSeconds(10) };
+    private readonly DispatcherTimer _syncTimer = new() { Interval = SyncSchedule.Fast };
     private static readonly string AppVersion = typeof(SessionRunner).Assembly.GetName().Version?.ToString(3) ?? "?";
     private bool _syncing;
     /// <summary>Une panne de sync est déjà journalisée : pas une ligne toutes les 10 s, une seule par panne.</summary>
@@ -187,7 +187,7 @@ internal sealed class SessionRunner
         _ = RefreshPlanAsync();
         ReconcileAfterWake();
         // APRÈS ReconcileAfterWake (qui peut ouvrir une fenêtre de choix) : pas de demande à distance en même temps.
-        _syncTimer.Tick += (_, _) => _ = PcSyncAsync();
+        _syncTimer.Tick += (_, _) => { _syncTimer.Interval = NextSyncInterval(); _ = PcSyncAsync(); };
         _syncTimer.Start();
         _ = PcSyncAsync();
         Log.Info($"Démarré ({_config.ServerUrl}), planning en cache : {(_plan is null ? "aucun" : $"obtenu {_planObtainedAt.ToLocalTime():dd/MM HH:mm}")}.");
@@ -266,12 +266,12 @@ internal sealed class SessionRunner
     {
         try
         {
-            var plan = await _api.GetPlanAsync(3);
+            var plan = await _api.GetPlanAsync(14); // 14 jours : les vacances (sessions de la journée entière) se voient à l'avance
             _plan = plan;
             _planObtainedAt = DateTimeOffset.Now;
             _lastPlanError = "";
             _cache.Save(plan, _planObtainedAt);
-            Log.Info($"Planning reçu : fiable={plan.Reliable}, {plan.AllSessions.Count()} session(s) sur 3 jours.");
+            Log.Info($"Planning reçu : fiable={plan.Reliable}, {plan.AllSessions.Count()} session(s) sur 14 jours.");
             // Dire POURQUOI (une fois par changement de raison), pour que l'élève et le journal sachent qu'aucun verrou ne viendra.
             var unreliable = PlanReliability.Message(plan);
             if (unreliable != _lastUnreliableNote)
@@ -1375,6 +1375,9 @@ internal sealed class SessionRunner
         if (_lock.IsLocked) { _tray.Notify("Nemo", "Termine la révision en cours avant d'ouvrir ton assistant."); return Task.CompletedTask; }
         return RunFreeWindowAsync(BuildReason.FreeNormal, resumeUrl: null, openAssistantOnly: true);
     }
+
+    /// <summary>Cadence du prochain sync : 10 s pendant ou juste avant une séance, 30 s sinon (voir <see cref="SyncSchedule"/>).</summary>
+    private TimeSpan NextSyncInterval() => SyncSchedule.Next(DateTimeOffset.Now, _lock.IsLocked || _freeWindows > 0 || _starting, _plan?.AllSessions ?? []);
 
     public IReadOnlyList<PlanSession> UpcomingSessions => _plan?.AllSessions.Where(s => s.EndsAt > DateTimeOffset.Now).Take(12).ToList() ?? [];
 

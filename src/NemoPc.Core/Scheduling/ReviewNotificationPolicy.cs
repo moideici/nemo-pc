@@ -21,8 +21,9 @@ public static class ReviewNotificationPolicy
 
         var earliest = FreeDayStart;
         var today = plan?.Days.FirstOrDefault(d => d.Date == local.ToString("yyyy-MM-dd"));
-        if (today is { SchoolDay: true, Window: { } window } && TimeSpan.TryParse(window.Start, out var start))
-            earliest = start; // jour de cours : pas avant la fin des cours (+ trajet)
+        // Jour de cours : pas avant la fin des cours (+ trajet). En vacances, ni SchoolDay ni la fenêtre ne comptent (les sessions sont celles des vacances) : comme un jour libre.
+        if (today is { SchoolDay: true, IsHoliday: false, Window: { } window } && TimeSpan.TryParse(window.Start, out var start))
+            earliest = start;
 
         return local.TimeOfDay >= earliest && local.TimeOfDay <= LatestToday;
     }

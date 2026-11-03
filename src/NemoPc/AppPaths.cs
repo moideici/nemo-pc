@@ -23,6 +23,11 @@ internal static class AppPaths
     /// <summary>Les anciennes versions des fichiers que Phiby a modifiés (avec l'accord de l'élève).</summary>
     public static string PhibyBackups => Path.Combine(DataDir, "phiby-sauvegardes");
 
+    /// <summary>L'historique des tests de Phiby (« /teste-moi » : date, matière, score, durée, erreurs).</summary>
+    public static string TestHistory => Path.Combine(DataDir, "tests.json");
+    /// <summary>Le test en cours mis de côté (pause, ou sauvegarde automatique à chaque réponse) pour être repris à la réouverture.</summary>
+    public static string PhibyPausedTest => Path.Combine(DataDir, "phiby-test-en-cours.json");
+
     public static string ModelCatalog => Path.Combine(DataDir, "models-catalog.json");
     public static string Secrets => Path.Combine(DataDir, "secrets.json");
     public static string LogFile => Path.Combine(DataDir, "nemo-pc.log");

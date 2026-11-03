@@ -142,7 +142,7 @@ public class PhibyTestPromptTests
         var free = PhibyTestPrompt.Build(new TestSpec(Form: TestForm.Free, Level: "difficile"), null, hasContext: true);
         Assert.Contains("AUCUN qcm", free);
         Assert.Contains("utilise d'abord tes outils", free);
-        Assert.Equal(15, new TestSpec(Questions: 99).Normalized().Questions);
+        Assert.Equal(30, new TestSpec(Questions: 99).Normalized().Questions);
         Assert.Equal("controle", new TestSpec(Level: "n'importe quoi").Normalized().Level);
     }
 
@@ -215,5 +215,41 @@ public class PhibyLancerTestTests
         var text = PhibyPrompt.Build(TeachingStyle.Balanced, PhibyPermissions.None, false, null, DateTimeOffset.Now);
         Assert.Contains("proposer_test", text);
         Assert.Contains("/teste-moi", text);
+    }
+}
+
+public class PhibyTestLatexTests
+{
+    private static string Reply(string prompt, string choiceA, string choiceB) =>
+        "{\"title\":\"Maths\",\"questions\":[{\"kind\":\"qcm\",\"prompt\":\"" + prompt + "\",\"choices\":[\"" + choiceA + "\",\"" + choiceB + "\",\"x\",\"y\"],\"correctIndex\":0,\"explanation\":\"ok\"}]}";
+
+    [Fact]
+    public void Un_antislash_double_est_lu_tel_quel()
+    {
+        var (_, questions) = PhibyTestPrompt.Parse(Reply("Simplifie $\\\\frac{2}{4}$", "$\\\\frac{1}{2}$", "$\\\\beta$"));
+        var q = Assert.Single(questions);
+        Assert.Equal("Simplifie $\\frac{2}{4}$", q.Prompt);
+        Assert.Equal("$\\frac{1}{2}$", q.Choices[0]);
+        Assert.Equal("$\\beta$", q.Choices[1]);
+    }
+
+    [Fact]
+    public void Un_antislash_seul_est_rattrape_meme_pour_frac_et_beta()
+    {
+        // \f, \b, \t, \r sont des échappements JSON valides (saut de page, retour arrière…) : on rétablit la formule ; \( et \alpha sont refusés par JSON : on les double.
+        var (_, questions) = PhibyTestPrompt.Parse(Reply("Calcule $\\frac{2}{4}$ et \\(\\alpha\\)", "$\\frac{1}{2}$", "$\\beta + \\theta$"));
+        var q = Assert.Single(questions);
+        Assert.Equal("Calcule $\\frac{2}{4}$ et \\(\\alpha\\)", q.Prompt);
+        Assert.Equal("$\\frac{1}{2}$", q.Choices[0]);
+        Assert.Equal("$\\beta + \\theta$", q.Choices[1]);
+    }
+
+    [Fact]
+    public void Les_consignes_demandent_du_latex_entre_dollars()
+    {
+        var test = PhibyTestPrompt.Build(new TestSpec(), "Mathématiques", hasContext: false);
+        Assert.Contains("LaTeX entre dollars", test);
+        Assert.Contains("DOUBLE chaque antislash", test);
+        Assert.Contains("LaTeX entre dollars", PhibyPrompt.Build(TeachingStyle.Balanced, new PhibyPermissions(), false, null, DateTimeOffset.Now));
     }
 }

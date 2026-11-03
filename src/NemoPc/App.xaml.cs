@@ -206,6 +206,12 @@ public partial class App : System.Windows.Application
             Shutdown();
         };
 
+        _tray.OnUpdateNow = () =>
+        {
+            if (_runner.IsLocked) { _tray.Notify("Nemo", "Pas pendant une session verrouillée : finis ta révision d'abord."); return; }
+            if (SelfUpdater.Start()) _tray.OnQuit?.Invoke();
+        };
+
         _tray.OnAutostartChanged = enabled => _runner.SetAutostartOptOut(!enabled);
         _runner.Start();
         _focus.Start();
@@ -265,8 +271,8 @@ public partial class App : System.Windows.Application
         {
             var status = await UpdateState.CheckAsync(config.ServerUrl);
             Log.Info($"Version installée : {UpdateState.Installed ?? "inconnue"} ({status}).");
-            if (status == UpdateStatus.Update) _tray?.Notify("Nemo : nouvelle version", "Une version plus récente de Nemo PC existe. Lance scripts\\install.ps1 pour l'installer (tes réglages restent).");
-            else if (status == UpdateStatus.Required) _tray?.Notify("Nemo : mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Lance scripts\\install.ps1.");
+            if (status == UpdateStatus.Update) _tray?.NotifyActionable("Nemo : nouvelle version", "Une version plus récente de Nemo PC existe. Clique ici pour la télécharger et l'installer (tes réglages restent).", () => _tray?.OnUpdateNow?.Invoke());
+            else if (status == UpdateStatus.Required) _tray?.NotifyActionable("Nemo : mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Clique ici pour la mettre à jour.", () => _tray?.OnUpdateNow?.Invoke());
         }
         catch (Exception ex)
         {

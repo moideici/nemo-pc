@@ -36,6 +36,12 @@ internal sealed class PhibyController : IDisposable
     private IReadOnlyList<TestQuestion> _testQuestions = [];
     private CancellationTokenSource? _testRun;
     private int _testFocus = -1;
+    private readonly HashSet<int> _testGraded = [];
+    private readonly TestHistory _history = new(AppPaths.TestHistory);
+    private readonly PausedTestStore _pausedTest = new(AppPaths.PhibyPausedTest);
+    /// <summary>Le bilan du dernier test terminé : ce que les boutons « Exporter » écrivent (gardé après la fermeture du test).</summary>
+    private TestReport? _lastReport;
+    private CalculatorWindow? _calc;
     private readonly WindowsInputControl _hands = new();
     private ControlOverlay? _overlay;
     private int _stepSeq, _controlStep;
@@ -132,6 +138,13 @@ internal sealed class PhibyController : IDisposable
         window.TestHintRequested += (index, number) => _ = HintAsync(index, number);
         window.TestFocusChanged += index => _testFocus = index;
         window.TestEnded += EndTest;
+        window.TestFinished += OnTestFinished;
+        window.TestSaveRequested += request => _pausedTest.Save(new PausedTest(DateTimeOffset.Now, request.Title, request.Subject, _testQuestions, request.ProgressJson, request.Answered));
+        window.TestResumeRequested += ResumeTest;
+        window.TestDiscardRequested += () => { _pausedTest.Clear(); _window?.PushTestPaused(null); };
+        window.TestHistoryRequested += () => _window?.PushTestHistory(_history.BySubject(), _history.All);
+        window.TestExportRequested += name => _ = ExportAsync(name);
+        window.CalculatorRequested += OpenCalculator;
         window.ClearFolderRequested += () => { _extraFolder = ""; _window?.PushExtraFolder(null); };
         window.ChoiceChanged += choice => _permissions = choice.Permissions;
         window.ActionRequested += id => _openSection(id == "settings" ? "Réglages:ia" : "Phiby");
@@ -148,6 +161,7 @@ internal sealed class PhibyController : IDisposable
             await window.InitializeAsync();
             await window.Ready;
             window.PushInit(AiRuntime.Prefs.Phiby, HotkeyText);
+            window.PushTestPaused(_pausedTest.Load());
             _permissions = AiRuntime.Prefs.Phiby.Permissions;
             window.Hide();
             Log.Info("Phiby : panneau prêt.");
@@ -195,6 +209,7 @@ internal sealed class PhibyController : IDisposable
         AiRuntime.RefreshStaleModelsInBackground(); // la liste des modèles peut avoir changé depuis hier : relue pendant que l'élève tape
         window.PushProviders();
         window.PushOpenDocument(_env.OpenDocument()); // le fichier ouvert dans la fenêtre d'avant : proposé dans le menu « + »
+        window.PushTestPaused(_pausedTest.Load());     // un test laissé en route : proposé en haut du panneau (bouton Reprendre)
         var wasVisible = window.IsVisible;
         window.Show();
         if (wasVisible) await window.PlaceOnAsync(screen);
@@ -349,9 +364,27 @@ internal sealed class PhibyController : IDisposable
 
     /// <summary>Pendant un test, le prof sait quelle question l'élève a sous les yeux : il l'aide (méthode, indice) sans JAMAIS donner la réponse.</summary>
     private string TestContext() => _testQuestions.Count > 0 && _testFocus >= 0 && _testFocus < _testQuestions.Count
-        ? $"\n\nTEST EN COURS : l'élève passe un test et regarde la question {_testFocus + 1} sur {_testQuestions.Count} : « {_testQuestions[_testFocus].Prompt} ». " +
-          "Aide-le à comprendre (méthode, notion, indice) mais ne donne JAMAIS la réponse à cette question ni aux suivantes."
+        ? _testGraded.Contains(_testFocus)
+            ? $"\n\nTEST EN COURS : l'élève vient de répondre à la question {_testFocus + 1} sur {_testQuestions.Count} : « {_testQuestions[_testFocus].Prompt} ». " +
+              "Elle est corrigée : tu peux la lui expliquer en entier et reprendre le cours correspondant, mais ne donne JAMAIS la réponse aux questions suivantes."
+            : $"\n\nTEST EN COURS : l'élève passe un test et regarde la question {_testFocus + 1} sur {_testQuestions.Count} : « {_testQuestions[_testFocus].Prompt} ». " +
+              "Aide-le à comprendre (méthode, notion, indice) mais ne donne JAMAIS la réponse à cette question ni aux suivantes."
         : "";
+
+    /// <summary>Une notification quand le panneau n'est pas la fenêtre active (l'élève travaille ailleurs pendant que Phiby prépare ou corrige) ; le clic ramène le panneau devant.</summary>
+    private void NotifyAway(string title, string text)
+    {
+        if (_window is { IsVisible: true, IsActive: true }) return;
+        _tray.NotifyActionable(title, text, BringToFront);
+    }
+
+    private void BringToFront()
+    {
+        if (_window is not { IsVisible: true } window) { Open(); return; }
+        window.Activate();
+        NativeMethods.ForceForeground(new System.Windows.Interop.WindowInteropHelper(window).Handle);
+        window.FocusInput();
+    }
 
     private (string Model, string Effort)? Resolve(PhibyChoice choice, out ProviderInfo? info, out string? problem)
     {
@@ -392,19 +425,51 @@ internal sealed class PhibyController : IDisposable
             var hasContext = choice.Permissions.Screen || choice.Permissions.OpenFile || choice.Permissions.Folder;
             var system = PhibyPrompt.Build(TeachingStyle.Direct, choice.Permissions, !string.IsNullOrWhiteSpace(prefs.CoursesFolder), _name, DateTimeOffset.Now, choice.Subject) +
                 "\n\nTU PRÉPARES UN TEST : tu réponds uniquement par le JSON demandé, jamais par une conversation.";
-            var reply = await AskOnceAsync(choice, system, PhibyTestPrompt.Build(spec, choice.Subject, hasContext), withTools: true, cts.Token);
-            var (title, questions) = PhibyTestPrompt.Parse(reply);
-            if (cts.IsCancellationRequested) return;
-            if (questions.Count == 0)
+            // Génération PAR LOTS de TestSpec.BatchSize : le premier lot ouvre le test (l'élève commence tout de suite), les suivants arrivent pendant qu'il répond.
+            // Chaque lot reçoit les énoncés déjà posés pour ne pas se répéter.
+            spec = spec.Normalized();
+            var batches = TestSpec.Batches(spec.Questions);
+            var asked = new List<string>();
+            _testQuestions = [];
+            _testGraded.Clear();
+            _lastReport = null;
+            _pausedTest.Clear();
+            window.PushTestPaused(null);
+            for (var b = 0; b < batches.Count; b++)
             {
-                Log.Warn("Phiby : test illisible : " + (reply.Length > 200 ? reply[..200] : reply));
-                window.PushTest("failed", "Phiby n'a pas réussi à fabriquer le test. Réessaie, ou donne-lui plus de contexte avec le « + » (écran, fichier ouvert, dossier).");
-                return;
+                string reply;
+                try
+                {
+                    reply = await AskOnceAsync(choice, system, PhibyTestPrompt.Build(spec, choice.Subject, hasContext, batches.Count > 1 ? batches[b] : 0, asked), withTools: true, cts.Token);
+                }
+                catch (Exception ex) when (b > 0 && ex is LlmException or HttpRequestException or InvalidOperationException)
+                {
+                    Log.Warn("Phiby : suite du test impossible : " + ex.Message);
+                    window.PushTestMore([], done: true, error: ex.Message);
+                    return;
+                }
+                var (title, parsed) = PhibyTestPrompt.Parse(reply);
+                if (cts.IsCancellationRequested) return;
+                var questions = parsed.Where(q => !asked.Contains(q.Prompt, StringComparer.OrdinalIgnoreCase)).Take(batches[b]).ToList();
+                if (questions.Count == 0)
+                {
+                    Log.Warn("Phiby : test illisible : " + (reply.Length > 200 ? reply[..200] : reply));
+                    if (b == 0) window.PushTest("failed", "Phiby n'a pas réussi à fabriquer le test. Réessaie, ou donne-lui plus de contexte avec le « + » (écran, fichier ouvert, dossier).");
+                    else window.PushTestMore([], done: true, error: "Phiby n'a pas pu fabriquer la suite du test.");
+                    return;
+                }
+                asked.AddRange(questions.Select(q => q.Prompt));
+                _testQuestions = [.._testQuestions, ..questions];
+                if (b == 0)
+                {
+                    _testFocus = 0;
+                    window.SetWide(true);
+                    window.PushTestQuestions(string.IsNullOrWhiteSpace(title) ? "Test" : title, questions, spec.Questions);
+                    NotifyAway("Phiby : ton test est prêt", $"{spec.Questions} question{(spec.Questions > 1 ? "s" : "")} t'attendent. Clique pour commencer.");
+                }
+                else window.PushTestMore(questions, done: b == batches.Count - 1);
             }
-            _testQuestions = questions;
-            _testFocus = 0;
-            window.SetWide(true);
-            window.PushTestQuestions(string.IsNullOrWhiteSpace(title) ? "Test" : title, questions);
+            if (batches.Count == 1) window.PushTestMore([], done: true); // un seul lot : la page sait qu'il n'y a pas de suite à attendre
         }
         catch (OperationCanceledException) { /* l'élève a annulé */ }
         catch (Exception ex) when (ex is LlmException or HttpRequestException or InvalidOperationException)
@@ -419,6 +484,7 @@ internal sealed class PhibyController : IDisposable
         if (_window is null || answer.Index < 0 || answer.Index >= _testQuestions.Count) return;
         var window = _window;
         var q = _testQuestions[answer.Index];
+        _testGraded.Add(answer.Index);
         switch (q.Kind)
         {
             case "qcm":
@@ -441,6 +507,7 @@ internal sealed class PhibyController : IDisposable
                     var reply = await AskOnceAsync(_choiceForTest(), "Tu es le professeur qui corrige un test.", PhibyTestPrompt.GradeOpen(q, answer.Text ?? ""), withTools: false, cts.Token);
                     var grade = PhibyTestPrompt.ParseGrade(reply);
                     window.PushTestResult(answer.Index, grade?.Ok ?? false, q.Reference, grade is { } g && g.Comment.Length > 0 ? g.Comment : grade is null ? "Je n'ai pas pu corriger : compare avec la réponse attendue." : q.Explanation);
+                    NotifyAway("Phiby a corrigé ta réponse", grade is null ? "La correction est prête." : grade.Value.Ok ? "Bonne réponse ! Clique pour voir le commentaire." : "Pas tout à fait : clique pour voir la correction.");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -474,13 +541,97 @@ internal sealed class PhibyController : IDisposable
         finally { window.SetActivity(""); }
     }
 
-    private void EndTest()
+    private void EndTest(bool paused)
     {
         _testRun?.Cancel();
         _testRun = null;
         _testQuestions = [];
+        _testGraded.Clear();
         _testFocus = -1;
+        if (!paused) _pausedTest.Clear(); // fermer sans pause : plus rien à reprendre ; en pause, la sauvegarde (écrite juste avant par la page) reste
+        _window?.PushTestPaused(_pausedTest.Load());
         _window?.SetWide(false);
+    }
+
+    /// <summary>Reprend le test mis de côté : les questions (avec leurs réponses, que la page n'a jamais) reviennent côté application, la page retrouve son avancement.</summary>
+    private void ResumeTest()
+    {
+        if (_window is null) return;
+        if (_pausedTest.Load() is not { } paused) { _window.PushTestPaused(null); return; }
+        _testRun?.Cancel();
+        _testRun = new CancellationTokenSource();
+        _testQuestions = paused.Questions;
+        _testGraded.Clear();
+        _testFocus = 0;
+        _lastReport = null;
+        _window.SetWide(true);
+        _window.PushTestResume(paused);
+    }
+
+    /// <summary>Le test est fini : le bilan va dans l'historique (tests.json) et reste disponible pour l'export ; la sauvegarde de reprise disparaît.</summary>
+    private void OnTestFinished(TestFinishRequest request)
+    {
+        var items = request.Items.Where(i => i.Index >= 0 && i.Index < _testQuestions.Count).OrderBy(i => i.Index)
+            .Select((i, n) =>
+            {
+                var q = _testQuestions[i.Index];
+                var correct = i.Correct.Length > 0 ? i.Correct : q.Kind switch { "qcm" => q.Choices[q.CorrectIndex], "numeric" => NumericAnswer.Display(q), _ => q.Reference };
+                return new TestReportItem(n + 1, q.Kind, q.Prompt, q.Data, i.Given, correct, i.Answered, i.Ok, i.Comment, q.Explanation);
+            }).ToList();
+        if (items.Count == 0) return;
+        var report = new TestReport(DateTimeOffset.Now, request.Title, request.Subject, items.Count, items.Count(i => i.Ok), request.Points, request.Hints, request.BestStreak, request.Seconds, items);
+        _lastReport = report;
+        _history.Add(report);
+        _pausedTest.Clear();
+        _window?.PushTestPaused(null);
+        if (request.TimeUp) NotifyAway("Phiby : temps écoulé", $"Ton test est terminé : {report.Correct} / {report.Total}. Clique pour voir le bilan.");
+    }
+
+    private static readonly Dictionary<TestExportFormat, string> ExportLabels = new()
+    {
+        [TestExportFormat.Json] = "JSON", [TestExportFormat.Csv] = "CSV (Excel)", [TestExportFormat.Markdown] = "Markdown", [TestExportFormat.Pdf] = "PDF", [TestExportFormat.Errors] = "Fiche d'erreurs (Markdown)"
+    };
+
+    /// <summary>« Exporter » : choix du fichier puis écriture du bilan dans le format demandé (le PDF passe par l'impression de WebView2).</summary>
+    private async Task ExportAsync(string name)
+    {
+        if (_window is null) return;
+        var window = _window;
+        if (_lastReport is not { } report || TestExport.ParseFormat(name) is not { } format)
+        {
+            window.ShowNotice("Rien à exporter : termine d'abord un test.", error: false);
+            return;
+        }
+        var extension = TestExport.Extension(format);
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Exporter le résultat du test",
+            FileName = TestExport.FileName(report, format),
+            DefaultExt = "." + extension,
+            Filter = $"{ExportLabels[format]} (*.{extension})|*.{extension}",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+        };
+        if (dialog.ShowDialog(window) != true) return;
+        try
+        {
+            if (format == TestExportFormat.Pdf) await window.PrintPdfAsync(TestExport.ToHtml(report), dialog.FileName);
+            else await File.WriteAllTextAsync(dialog.FileName, TestExport.Render(report, format), new UTF8Encoding(encoderShouldEmitUTF8Identifier: format == TestExportFormat.Csv));
+            window.ShowNotice("Exporté : " + dialog.FileName, error: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            Log.Warn("Phiby : export impossible : " + ex.Message);
+            window.ShowNotice("Export impossible : " + ex.Message, error: true);
+        }
+    }
+
+    // ------------------------------------------------------------------ la calculatrice (Ctrl+K / Alt+K dans le panneau)
+
+    private void OpenCalculator()
+    {
+        if (_window is not { IsVisible: true } window || window.Screen is not { } screen) return;
+        _calc ??= new CalculatorWindow();
+        _ = _calc.ShowLeftOfAsync(window.ActualRect(), screen);
     }
 
     private void OnAgentEvent(AgentEvent evt)
@@ -544,6 +695,7 @@ internal sealed class PhibyController : IDisposable
         AiRuntime.ModelsChanged -= OnModelsChanged;
         _running?.Cancel();
         _hotkey.Dispose();
+        _calc?.Close();
         if (_window is not null)
         {
             _window.AllowClose = true;

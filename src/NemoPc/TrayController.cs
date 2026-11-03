@@ -50,6 +50,8 @@ internal sealed class TrayController : IDisposable
     public Action? OnLastExercise { get; set; }
     public Action? OnBypass { get; set; }
     public Action? OnQuit { get; set; }
+    /// <summary>« Mettre à jour » (carte de l'accueil, notification) : télécharge et installe la dernière version, puis quitte (voir SelfUpdater).</summary>
+    public Action? OnUpdateNow { get; set; }
     public Func<bool> LongPromptsState { get; set; } = () => false;
     public Action<bool>? OnLongPrompts { get; set; }
     /// <summary>Case « Démarrer avec Windows » modifiée par l'élève (true = activé).</summary>

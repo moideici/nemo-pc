@@ -82,8 +82,7 @@ $shortcut.Save()
 Write-Host "Raccourci menu Démarrer : $shortcutPath"
 
 Remove-Item (Join-Path $dataDir 'hosts-watch.stop') -ErrorAction SilentlyContinue
-& schtasks.exe /Query /TN NemoPcHostsHelper 2>$null | Out-Null
-if ($LASTEXITCODE -eq 0) {
+if (Get-ScheduledTask -TaskName NemoPcHostsHelper -ErrorAction SilentlyContinue) {
     & schtasks.exe /Run /TN NemoPcHostsHelper | Out-Null
     Write-Host 'Surveillant du blocage de sites relancé.'
 }
@@ -92,8 +91,7 @@ if (-not $NoStart) {
     # Par la tâche de démarrage quand elle existe : l'app tourne alors dans le contexte Windows normal, même si ce script
     # est lancé depuis une application « packagée » (Claude Desktop, par exemple) qui voit une copie privée de
     # %LOCALAPPDATA% — une instance lancée directement de là utiliserait une autre configuration et un autre journal.
-    & schtasks.exe /Query /TN NemoPc 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) { & schtasks.exe /Run /TN NemoPc | Out-Null }
+    if (Get-ScheduledTask -TaskName NemoPc -ErrorAction SilentlyContinue) { & schtasks.exe /Run /TN NemoPc | Out-Null }
     else { Start-Process -FilePath "$InstallDir\NemoPc.exe" }
     Write-Host "Lancé. Au premier démarrage, l'app demande l'adresse du serveur et ton jeton, puis active le démarrage avec Windows."
 }
