@@ -250,6 +250,11 @@ historique reste le défaut, et sert de repli.
   `proposer_test` qui ouvre ce réglage déjà rempli (thèmes, nombre de questions…), et tu n'as plus qu'à cliquer sur « Lancer le test ». Aucune autorisation du menu + n'est nécessaire.
   - **Génération par lots de 8** : le premier lot ouvre le test, les suivants arrivent pendant que tu réponds (le bouton « Question suivante » attend si besoin) ;
     chaque lot reçoit les énoncés déjà posés pour éviter les doublons (`PhibyTestPrompt.Build`, `TestSpec.Batches`).
+  - **Difficulté adaptative** : le lot N+1 n'est fabriqué que lorsque l'élève entame la seconde moitié du lot N (ou s'il attend la suite : l'attente déclenche la fabrication
+    tout de suite ; `TestSpec.AdaptiveGate`). Son prompt reçoit le **taux de réussite** actuel et les **notions ratées** (`TestPerformance`, `PhibyTestPrompt.AdaptiveNote`) :
+    taux d'au moins 80 % = on monte d'un cran, 40 % ou moins = on redescend et on revoit les notions ratées sous un autre angle, entre les deux = même niveau avec 1 ou 2
+    questions sur les notions ratées. Moins de 3 réponses : pas de conclusion. Le premier lot ne peut pas s'adapter (aucun résultat). Un test mis en pause pendant la
+    fabrication continue de se compléter sans attendre et la sauvegarde reçoit la suite ; reprendre avant la fin de la fabrication est le cas limite non vérifié.
   - **Conversation toujours visible** : le test (réglage, génération, questions, bilan, historique) occupe la moitié haute du panneau, la conversation et le champ de saisie
     restent dessous, brouillon conservé. Les choix très longs passent à la ligne ; un bouton **Revoir le cours** apparaît sous une mauvaise réponse.
   - **Notifications hors focus** : si le panneau n'est pas la fenêtre active, une notification prévient quand le test est prêt, quand le temps est écoulé et quand une réponse rédigée est

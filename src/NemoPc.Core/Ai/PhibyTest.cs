@@ -25,6 +25,18 @@ public sealed record TestSpec(int Minutes = 10, int Questions = 8, TestForm Form
         return sizes;
     }
 
+    /// <summary>
+    /// Combien de réponses l'élève doit avoir DONNÉES avant qu'on fabrique le lot <paramref name="nextBatch"/> (0 = premier lot) : le lot N+1 part quand il entame la
+    /// seconde moitié du lot N (début du lot N + la moitié de sa taille). Ainsi la difficulté du lot suivant peut tenir compte de ses résultats, sans le faire attendre.
+    /// </summary>
+    public static int AdaptiveGate(IReadOnlyList<int> batches, int nextBatch)
+    {
+        if (nextBatch <= 0 || nextBatch >= batches.Count + 1) return 0;
+        var start = 0;
+        for (var i = 0; i < nextBatch - 1; i++) start += batches[i];
+        return start + (batches[nextBatch - 1] + 1) / 2;
+    }
+
     public TestSpec Normalized() => this with
     {
         Minutes = Math.Clamp(Minutes, 0, 60),
@@ -41,6 +53,22 @@ public sealed record TestSpec(int Minutes = 10, int Questions = 8, TestForm Form
 public sealed record TestQuestion(
     string Kind, string Prompt, IReadOnlyList<string> Data, IReadOnlyList<string> Choices, int CorrectIndex,
     double Answer, string Unit, IReadOnlyList<string> UnitChoices, double Tolerance, double TolerancePct, string Explanation, string Reference);
+
+/// <summary>Où en est l'élève au moment de fabriquer le lot suivant : questions corrigées, réussies, et énoncés des questions ratées (les notions à revoir).</summary>
+public sealed record TestPerformance(int Answered, int Correct, IReadOnlyList<string> MissedPrompts)
+{
+    public int Percent => Answered == 0 ? 0 : (int)Math.Round(100.0 * Correct / Answered);
+
+    /// <summary>« up » (taux d'au moins 80 %), « down » (40 % ou moins), sinon « same » ; trop peu de réponses (moins de 3) : « same », on ne conclut rien.</summary>
+    public string Trend => Answered < 3 ? "same" : Percent >= 80 ? "up" : Percent <= 40 ? "down" : "same";
+
+    /// <summary>La perf à partir des verdicts donnés (index d'origine → juste ou non) et des questions du test.</summary>
+    public static TestPerformance From(IReadOnlyDictionary<int, bool> outcomes, IReadOnlyList<TestQuestion> questions)
+    {
+        var missed = outcomes.Where(o => !o.Value && o.Key >= 0 && o.Key < questions.Count).OrderBy(o => o.Key).Select(o => questions[o.Key].Prompt).ToList();
+        return new TestPerformance(outcomes.Count, outcomes.Count(o => o.Value), missed);
+    }
+}
 
 /// <summary>Le verdict d'une réponse numérique : la valeur ET l'unité comptent, et le verdict dit laquelle des deux est fausse.</summary>
 public sealed record NumericVerdict(bool Ok, bool ValueOk, bool UnitOk, double? Given);
@@ -104,7 +132,7 @@ public static class PhibyTestPrompt
     /// La consigne pour fabriquer le test, ou UN LOT du test : <paramref name="batch"/> questions (0 = tout le test d'un coup), en évitant les énoncés déjà
     /// posés (<paramref name="alreadyAsked"/>) pour que les lots successifs ne se répètent pas.
     /// </summary>
-    public static string Build(TestSpec spec, string? subject, bool hasContext, int batch = 0, IReadOnlyList<string>? alreadyAsked = null)
+    public static string Build(TestSpec spec, string? subject, bool hasContext, int batch = 0, IReadOnlyList<string>? alreadyAsked = null, TestPerformance? performance = null)
     {
         spec = spec.Normalized();
         var count = batch > 0 ? Math.Min(batch, spec.Questions) : spec.Questions;
@@ -129,9 +157,30 @@ public static class PhibyTestPrompt
         if (asked.Count > 0)
             text.Append("QUESTIONS DÉJÀ POSÉES (n'en repose AUCUNE, ni une variante proche : change de notion ou d'angle) : ")
                 .Append(string.Join(" | ", asked.Select(a => a.Length > 160 ? a[..160] : a))).Append(". ");
+        if (AdaptiveNote(performance) is { } adaptive) text.Append(adaptive);
         text.Append("Pour une question « numeric » : mets TOUTES les données dans « data » (jamais dans « prompt »), « answer » est un NOMBRE JSON (5.4), « unit » l'unité attendue et « unitChoices » 3 à 5 unités plausibles dont « unit » ; « tolerance » = l'écart absolu accepté (arrondis). ");
         text.Append("Les 3 mauvaises réponses d'un « qcm » sont plausibles (erreurs classiques), jamais absurdes. Écris les formules de maths, physique et chimie en LaTeX entre dollars ($x^2$, $\\\\frac{a}{b}$, $\\\\Omega$) dans « prompt », « data », « choices » et les explications ; comme tout est dans du JSON, DOUBLE chaque antislash (\\\\frac, jamais \\frac). ");
         text.Append("Réponds UNIQUEMENT avec un JSON valide, sans texte autour ni bloc de code, de cette forme exacte :\n").Append(Shapes);
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// La consigne d'adaptation d'un lot (à partir du 2e) : taux de réussite actuel et notions ratées. Réussite haute = on monte d'un cran ; basse = on redescend et on revoit
+    /// les notions ratées sous un autre angle ; entre les deux = même niveau avec une ou deux questions sur les notions ratées. Null sans réponse donnée (rien à adapter).
+    /// </summary>
+    public static string? AdaptiveNote(TestPerformance? performance)
+    {
+        if (performance is null || performance.Answered == 0) return null;
+        var text = new StringBuilder($"ADAPTE LA DIFFICULTÉ À L'ÉLÈVE : sur le début du test il a réussi {performance.Correct} question{(performance.Correct > 1 ? "s" : "")} sur {performance.Answered} ({performance.Percent} %). ");
+        text.Append(performance.Trend switch
+        {
+            "up" => "C'est très bien : monte d'un cran (questions plus longues ou à plusieurs étapes), sans sortir du niveau demandé. ",
+            "down" => "C'est difficile pour lui : redescends d'un cran (un seul raisonnement par question, énoncés plus guidés) et reviens sur les bases. ",
+            _ => "Garde le même niveau. "
+        });
+        if (performance.MissedPrompts.Count > 0)
+            text.Append("NOTIONS RATÉES (fais-les retravailler par 1 ou 2 questions sous un autre angle, sans reprendre l'énoncé) : ")
+                .Append(string.Join(" | ", performance.MissedPrompts.TakeLast(6).Select(p => p.Length > 140 ? p[..140] : p))).Append(". ");
         return text.ToString();
     }
 

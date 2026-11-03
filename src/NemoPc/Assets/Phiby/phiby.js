@@ -1,7 +1,7 @@
 /* Phiby — la page du panneau. Elle ne connaît rien du réseau ni du disque : tout passe par des messages JSON avec l'application (WebView2).
  *
  * App -> page : init, providers, testQuestions, testMore, testResult, testPaused, testResume, testHistory, openDoc, extraFolder, assistantStart, delta, assistantEnd, activity, busy, notice, clear, focus, mascot
- * Page -> app : ready, calc, testStart, testAnswer, testSave, testFinish, testResume, testExport, testHistory, send, force, stop, new, hide, choice, action, copy, link, pickFolder, clearFolder
+ * Page -> app : ready, calc, testNeedMore, testStart, testAnswer, testSave, testFinish, testResume, testExport, testHistory, send, force, stop, new, hide, choice, action, copy, link, pickFolder, clearFolder
  */
 (function () {
   "use strict";
@@ -1069,6 +1069,7 @@
       next.textContent = "Phiby prépare la suite…";
       next.disabled = true;
       run.wait = { k, next };
+      post({ type: "testNeedMore" }); // l'élève attend : la suite est fabriquée tout de suite, sans attendre la moitié du lot
     } else next.textContent = "Voir le bilan";
     next.addEventListener("click", advance);
     box.appendChild(next);

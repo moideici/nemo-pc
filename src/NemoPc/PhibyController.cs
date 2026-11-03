@@ -44,6 +44,10 @@ internal sealed class PhibyController : IDisposable
     private CancellationTokenSource? _testRun;
     private int _testFocus = -1;
     private readonly HashSet<int> _testGraded = [];
+    /// <summary>Verdict de chaque question corrigée (index d'origine -> juste ou non) : le taux de réussite et les notions ratées servent à adapter le lot suivant.</summary>
+    private readonly Dictionary<int, bool> _testOutcome = [];
+    private int _genId;
+    private bool _generating, _genPaused, _needMore;
     private readonly TestHistory _history = new(AppPaths.TestHistory);
     private readonly PausedTestStore _pausedTest = new(AppPaths.PhibyPausedTest);
     /// <summary>Le bilan du dernier test terminé : ce que les boutons « Exporter » écrivent (gardé après la fermeture du test).</summary>
@@ -183,6 +187,7 @@ internal sealed class PhibyController : IDisposable
         window.TestFinished += OnTestFinished;
         window.TestSaveRequested += request => _pausedTest.Save(new PausedTest(DateTimeOffset.Now, request.Title, request.Subject, _testQuestions, request.ProgressJson, request.Answered));
         window.TestResumeRequested += ResumeTest;
+        window.TestNeedMore += () => _needMore = true;
         window.TestDiscardRequested += () => { _pausedTest.Clear(); _window?.PushTestPaused(null); };
         window.TestHistoryRequested += () => _window?.PushTestHistory(_history.BySubject(), _history.All);
         window.TestExportRequested += name => _ = ExportAsync(name);
@@ -480,6 +485,7 @@ internal sealed class PhibyController : IDisposable
         _testRun = cts;
         _permissions = choice.Permissions;
         window.PushTest("generating");
+        var myRun = 0;
         try
         {
             await EnsureCoursesAsync(cts.Token);
@@ -494,15 +500,30 @@ internal sealed class PhibyController : IDisposable
             var asked = new List<string>();
             _testQuestions = [];
             _testGraded.Clear();
+            _testOutcome.Clear();
             _lastReport = null;
             _pausedTest.Clear();
             window.PushTestPaused(null);
+            var all = new List<TestQuestion>();   // tout le test fabriqué jusqu'ici (la liste de l'application peut être vidée par une pause, celle-ci non)
+            myRun = ++_genId;
+            _generating = true;
+            _genPaused = false;
+            _needMore = false;
             for (var b = 0; b < batches.Count; b++)
             {
+                // Difficulté adaptative : à partir du 2e lot, on attend que l'élève ait entamé la seconde moitié du lot précédent (ou qu'il attende la suite, ou
+                // que le test soit mis en pause), puis le prompt reçoit son taux de réussite et ses notions ratées. Voir TestSpec.AdaptiveGate.
+                if (b > 0)
+                {
+                    var gate = TestSpec.AdaptiveGate(batches, b);
+                    while (!_genPaused && !_needMore && _testOutcome.Count < gate) await Task.Delay(400, cts.Token);
+                    _needMore = false;
+                }
+                var performance = b > 0 ? TestPerformance.From(_testOutcome, all) : null;
                 string reply;
                 try
                 {
-                    reply = await AskOnceAsync(choice, system, PhibyTestPrompt.Build(spec, choice.Subject, hasContext, batches.Count > 1 ? batches[b] : 0, asked), withTools: true, cts.Token);
+                    reply = await AskOnceAsync(choice, system, PhibyTestPrompt.Build(spec, choice.Subject, hasContext, batches.Count > 1 ? batches[b] : 0, asked, performance), withTools: true, cts.Token);
                 }
                 catch (Exception ex) when (b > 0 && ex is LlmException or HttpRequestException or InvalidOperationException)
                 {
@@ -521,7 +542,14 @@ internal sealed class PhibyController : IDisposable
                     return;
                 }
                 asked.AddRange(questions.Select(q => q.Prompt));
-                _testQuestions = [.._testQuestions, ..questions];
+                all.AddRange(questions);
+                if (_genPaused)
+                {
+                    // Test mis en pause pendant la fabrication : la suite rejoint la sauvegarde, pour que la reprise ait tout le test.
+                    if (_pausedTest.Load() is { } saved) _pausedTest.Save(saved with { Questions = [..saved.Questions, ..questions] });
+                    continue;
+                }
+                _testQuestions = [..all];
                 if (b == 0)
                 {
                     _testFocus = 0;
@@ -539,6 +567,11 @@ internal sealed class PhibyController : IDisposable
             Log.Warn("Phiby : test impossible : " + ex.Message);
             window.PushTest("failed", ex.Message);
         }
+        finally
+        {
+            // Fabrication finie (ou arrêtée) : si le test était en pause pendant ce temps, plus rien à attendre.
+            if (myRun == _genId) { _generating = false; if (_genPaused) { _genPaused = false; _testRun = null; } }
+        }
     }
 
     private async Task GradeAsync(TestAnswerRequest answer)
@@ -550,11 +583,13 @@ internal sealed class PhibyController : IDisposable
         switch (q.Kind)
         {
             case "qcm":
+                _testOutcome[answer.Index] = answer.Choice == q.CorrectIndex;
                 window.PushTestResult(answer.Index, answer.Choice == q.CorrectIndex, q.Choices[q.CorrectIndex], q.Explanation);
                 break;
             case "numeric":
             {
                 var verdict = NumericAnswer.Check(q, answer.Value, answer.Unit);
+                _testOutcome[answer.Index] = verdict.Ok;
                 var note = verdict.Given is null ? "Je n'ai pas lu de nombre dans ta réponse."
                     : verdict.ValueOk && !verdict.UnitOk ? "Bonne valeur, mais pas la bonne unité."
                     : !verdict.ValueOk && verdict.UnitOk ? "L'unité est bonne, mais pas la valeur." : "";
@@ -568,6 +603,7 @@ internal sealed class PhibyController : IDisposable
                 {
                     var reply = await AskOnceAsync(_choiceForTest(), "Tu es le professeur qui corrige un test.", PhibyTestPrompt.GradeOpen(q, answer.Text ?? ""), withTools: false, cts.Token);
                     var grade = PhibyTestPrompt.ParseGrade(reply);
+                    if (grade is { } graded) _testOutcome[answer.Index] = graded.Ok; // correction illisible : ni juste ni raté, on ne conclut pas
                     window.PushTestResult(answer.Index, grade?.Ok ?? false, q.Reference, grade is { } g && g.Comment.Length > 0 ? g.Comment : grade is null ? "Je n'ai pas pu corriger : compare avec la réponse attendue." : q.Explanation);
                     NotifyAway("Phiby a corrigé ta réponse", grade is null ? "La correction est prête." : grade.Value.Ok ? "Bonne réponse ! Clique pour voir le commentaire." : "Pas tout à fait : clique pour voir la correction.");
                 }
@@ -605,10 +641,18 @@ internal sealed class PhibyController : IDisposable
 
     private void EndTest(bool paused)
     {
-        _testRun?.Cancel();
-        _testRun = null;
+        // En pause pendant que la suite se fabrique : la fabrication continue (sans attendre l'élève) et complète la sauvegarde ; sinon tout s'arrête.
+        if (paused && _generating) _genPaused = true;
+        else
+        {
+            _genPaused = false;
+            _generating = false;
+            _testRun?.Cancel();
+            _testRun = null;
+        }
         _testQuestions = [];
         _testGraded.Clear();
+        _testOutcome.Clear();
         _testFocus = -1;
         if (!paused) _pausedTest.Clear(); // fermer sans pause : plus rien à reprendre ; en pause, la sauvegarde (écrite juste avant par la page) reste
         _window?.PushTestPaused(_pausedTest.Load());
@@ -620,10 +664,16 @@ internal sealed class PhibyController : IDisposable
     {
         if (_window is null) return;
         if (_pausedTest.Load() is not { } paused) { _window.PushTestPaused(null); return; }
-        _testRun?.Cancel();
-        _testRun = new CancellationTokenSource();
+        // La suite est encore en fabrication (test mis en pause pendant ce temps) : on la laisse finir, elle rejoint le test reprise.
+        if (_generating) _genPaused = false;
+        else
+        {
+            _testRun?.Cancel();
+            _testRun = new CancellationTokenSource();
+        }
         _testQuestions = paused.Questions;
         _testGraded.Clear();
+        _testOutcome.Clear();
         _testFocus = 0;
         _lastReport = null;
         _window.SetWide(true);

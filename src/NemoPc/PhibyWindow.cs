@@ -68,6 +68,8 @@ internal sealed class PhibyWindow : Window
     public event Action<TestFinishRequest>? TestFinished;
     public event Action<TestSaveRequest>? TestSaveRequested;
     public event Action? TestResumeRequested;
+    /// <summary>L'élève a répondu à tout ce qui est chargé et attend la suite du test.</summary>
+    public event Action? TestNeedMore;
     public event Action? TestDiscardRequested;
     public event Action? TestHistoryRequested;
     public event Action<string>? TestExportRequested;
@@ -182,6 +184,7 @@ internal sealed class PhibyWindow : Window
                     TestSaveRequested?.Invoke(new TestSaveRequest(Str(root, "title"), Str(root, "subject"), root.GetProperty("progress").GetRawText(), root.TryGetProperty("answered", out var n) && n.ValueKind == JsonValueKind.Number ? n.GetInt32() : 0));
                     break;
                 case "testResume": TestResumeRequested?.Invoke(); break;
+                case "testNeedMore": TestNeedMore?.Invoke(); break;
                 case "testDiscard": TestDiscardRequested?.Invoke(); break;
                 case "testHistory": TestHistoryRequested?.Invoke(); break;
                 case "testExport": TestExportRequested?.Invoke(Str(root, "format")); break;
