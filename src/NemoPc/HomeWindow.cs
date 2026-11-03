@@ -286,7 +286,8 @@ internal sealed class HomeWindow : Window
             OpenSite: route => _tray.OnOpenSite?.Invoke(route),
             OpenPhiby: () => _tray.OnOpenPhiby?.Invoke(),
             OpenSettings: tab => OpenSection("Réglages:" + tab),
-            AskPhiby: question => _tray.OnAskPhiby?.Invoke(question)),
+            AskPhiby: question => _tray.OnAskPhiby?.Invoke(question),
+            UpdateNow: () => _tray.OnUpdateNow?.Invoke()),
             _home, _tray.NextSessionText, () => _runner.IsLocked, _taught, () => _tray.PhibyHotkeyText());
         _page.Margin = new Thickness(32, 24, 28, 32);
         _page.Children.Add(dashboard.Build());
@@ -340,7 +341,17 @@ internal sealed class HomeWindow : Window
         {
             var day = DateOnly.FromDateTime(session.StartsAt.ToLocalTime().DateTime);
             if (!dayColors.TryGetValue(day, out var tint)) dayColors[day] = tint = cycle[dayColors.Count % cycle.Length];
-            var card = Ui.Panel(session.StartsAt.ToLocalTime().ToString("dddd dd MMMM · HH:mm"), $"{session.Minutes} minutes · jusqu'à {session.EndsAt.ToLocalTime():HH:mm}", null, tint, 12);
+            // Badge « Vacances » : la session vient du mode vacances de /planning (nom donné à la session si elle en a un).
+            UIElement? badge = null;
+            if (session.Holiday)
+            {
+                var pills = new WrapPanel();
+                pills.Children.Add(Charte.Pill("Vacances", Charte.Vert));
+                if (!string.IsNullOrWhiteSpace(session.Label) && !string.Equals(session.Label, "Vacances", StringComparison.OrdinalIgnoreCase))
+                    pills.Children.Add(new TextBlock { Text = session.Label, FontFamily = Charte.Body, FontSize = 14, FontWeight = FontWeights.Bold, Foreground = Charte.FixedInkBrush, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+                badge = pills;
+            }
+            var card = Ui.Panel(session.StartsAt.ToLocalTime().ToString("dddd dd MMMM · HH:mm"), $"{session.Minutes} minutes · jusqu'à {session.EndsAt.ToLocalTime():HH:mm}", badge, tint, 12);
             _page.Children.Add(card);
         }
         var row = new WrapPanel();

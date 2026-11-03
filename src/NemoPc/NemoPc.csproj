@@ -29,6 +29,8 @@
   <ItemGroup>
     <!-- La page de Phiby (HTML/CSS/JS + markdown-it et KaTeX embarqués, hors ligne) est servie depuis le dossier de l'app par WebView2. -->
     <Content Include="Assets\Phiby\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- le script d'installation voyage avec l'app : le bouton « Mettre à jour » le lance (voir SelfUpdater) -->
+    <Content Include="..\..\scripts\install.ps1" Link="scripts\install.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -230,10 +230,27 @@ historique reste le défaut, et sert de repli.
   puis le range au deuxième appui, **même si tu as cliqué dans une autre fenêtre**.
 - **Commandes au /** : `/indice`, `/etapes`, `/corrige`, `/reponse`, `/prof`, `/teste-moi`, `/nouveau`.
   `/teste-moi` ouvre le réglage du test (durée, nombre de questions, QCM / réponses libres / mélange, niveau, indices), puis affiche
-  l'énoncé et les réponses côte à côte. Les réponses numériques séparent **valeur et unité** ; les réponses rédigées sont corrigées par le modèle.
+  l'énoncé et les réponses côte à côte. Le nombre de questions va jusqu'à **30** (boutons 5 / 10 / 20 / 30 ou champ libre de 3 à 30). Les réponses numériques séparent **valeur et unité** ; les réponses rédigées sont corrigées par le modèle.
   Minuteur facultatif, série de bonnes réponses, jusqu'à **3 indices pour le test**, et bilan final (`PhibyTest.cs`, `Assets/Phiby/phiby.js`).
   Le réglage a un champ **Thèmes** ; Phiby sait aussi lancer le test tout seul : si tu lui demandes « un test sur tel et tel thème » dans la conversation, il appelle l'outil
   `proposer_test` qui ouvre ce réglage déjà rempli (thèmes, nombre de questions…), et tu n'as plus qu'à cliquer sur « Lancer le test ». Aucune autorisation du menu + n'est nécessaire.
+  - **Génération par lots de 8** : le premier lot ouvre le test, les suivants arrivent pendant que tu réponds (le bouton « Question suivante » attend si besoin) ;
+    chaque lot reçoit les énoncés déjà posés pour éviter les doublons (`PhibyTestPrompt.Build`, `TestSpec.Batches`).
+  - **Conversation toujours visible** : le test (réglage, génération, questions, bilan, historique) occupe la moitié haute du panneau, la conversation et le champ de saisie
+    restent dessous, brouillon conservé. Les choix très longs passent à la ligne ; un bouton **Revoir le cours** apparaît sous une mauvaise réponse.
+  - **Notifications hors focus** : si le panneau n'est pas la fenêtre active, une notification prévient quand le test est prêt, quand le temps est écoulé et quand une réponse rédigée est
+    corrigée ; un clic ramène le panneau devant.
+  - **Pause et reprise** : le bouton **Pause** garde le test (questions avec leurs réponses, avancement, temps restant) dans `phiby-test-en-cours.json`, écrit aussi après chaque réponse ;
+    à la réouverture du panneau, une carte propose **Reprendre** ou **Abandonner**. Un test mis en pause en pleine génération est repris avec les questions déjà reçues.
+  - **Historique** : chaque test terminé ajoute une ligne à `tests.json` (date, matière ou thème, nombre de questions, score, durée, erreurs ; 500 lignes au plus). Le bouton
+    **Historique des tests** montre le score moyen par matière en mini-barres et les derniers tests (`PhibyTestStore.cs`, testé sans fenêtre).
+  - **Exports du bilan** (bouton **Exporter**) : JSON, CSV (séparateur « ; », ouvert directement par Excel), Markdown, PDF et **fiche d'erreurs** (seulement ce qui était faux, avec la bonne
+    réponse et l'explication). Le PDF est une impression du bilan HTML par WebView2 (`PrintToPdfAsync`) : aucune bibliothèque de plus.
+- **Calculatrice** : `Ctrl+K` ou `Alt+K` quand le panneau a le focus ouvre une petite calculatrice posée **à gauche du panneau**, dans l'espace libre de l'écran. Elle se ferme au clic
+  ailleurs (perte de focus) ou sur Échap. + − × ÷, parenthèses, puissance (`^`), racine (`√`), π, e, sin / cos / tan et réciproques en **degrés ou radians**, ln, log, exp, `n!`, pourcentage
+  (« 200+10% » = 220), `ans`, multiplication implicite (« 2π », « 3(4+1) »), mémoire (MC / MR / M+ / M−), historique court, copie du résultat, saisie au clavier (Entrée = calculer).
+  Le calcul est fait par un analyseur écrit à la main, jamais par un `eval` (`Core/Ai/PhibyCalculator.cs`, testé) ; les erreurs sont en français (« Division par zéro »…).
+  Fenêtre WPF au premier plan (`CalculatorWindow.cs`), exclue des captures d'écran comme le panneau.
 - **Contrôler mon PC** : autorisation du menu +, désactivée par défaut ; demande aussi l'accès à l'écran et une capture préalable.
   Phiby peut déplacer la souris, cliquer, faire glisser, défiler, taper et utiliser des raccourcis, par enchaînements de **20 actions maximum**.
   Échap ou un mouvement de souris de l'élève permet de l'arrêter. Les fenêtres sensibles, le panneau de Phiby et les raccourcis dangereux
@@ -265,6 +282,10 @@ Depuis les changements du 25/10, **un seul appareil prépare la session du crén
 
 Ils sont dans le cœur testé (`NemoPc.Core`) :
 
+- **Vacances.** Le planning est lu sur **14 jours** (et non 3) pour voir les vacances à l'avance. Une session du mode vacances de `/planning` porte `holiday`, `manual`, `label` et
+  `reason` (`PlanSession`, champs absents d'un ancien serveur : sans effet) : la fenêtre **Planning** y met un badge **Vacances** (et le nom de la session s'il est personnalisé).
+  Un jour de vacances (`PlanDay.IsHoliday`) n'a plus de « fenêtre après les cours » qui compte : le rappel de révision du jour (`ReviewNotificationPolicy`) y suit la règle d'un jour
+  libre (dès 9 h, jamais après 21 h 30) au lieu d'attendre la fin des cours.
 - **Jamais de verrou automatique sans planning fiable** : si le serveur dit `reliable:false` (EcoleDirecte injoignable, emploi du
   temps trop ancien) ou si le planning en cache dépasse l'âge autorisé → aucun verrou automatique.
   **24 h est le repli local** ; `settings.planTrustMaxAgeHours` reçu de `/api/plan/config` peut le changer.
@@ -299,7 +320,9 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
 
 Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une session sur ce PC, tout de suite.
 
-- **Sync toutes les 10 s.** Le PC ne peut pas être joint directement : il interroge le serveur
+- **Sync adaptative : 10 s, ou 30 s au repos.** 10 s quand une séance est en cours (verrou, session libre, démarrage) ou commence dans moins de 30 minutes, sinon 30 s
+  (`SyncSchedule`). Le serveur compte le PC en ligne pendant **40 s** (`PC_ONLINE_MS` de nemo-https) : 30 s est donc le maximum, à ne jamais dépasser.
+  Le PC ne peut pas être joint directement : il interroge le serveur
   (`POST /api/pc/sync`, avec son état — `idle`, `starting`, `locked` ou `free` — et sa version). C'est aussi le témoin
   de présence (« PC connecté / vu il y a… » sur la page, identifiant d'appareil et indicateur `active` pour **Mes appareils**) et le canal des réglages du verrouillage.
 - **Une demande est réclamée une seule fois** : le serveur la remet au premier sync qui suit, les suivants renvoient
@@ -321,7 +344,7 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
   verrou, y compris la reprise d'une session interrompue. Un verrou déjà en cours n'est pas levé. Le menu de la barre
   des tâches dit « Verrouillage suspendu jusqu'à … » ou « Verrouillage désactivé ».
 - **Silencieux.** Une panne du sync n'affiche rien et ne change rien : une seule ligne de journal par panne (pas une
-  toutes les 10 s), jamais de notification. Le verrou et la logique hors ligne (grâces de 45 s et 3 min, planning en cache
+  à chaque sync), jamais de notification. Le verrou et la logique hors ligne (grâces de 45 s et 3 min, planning en cache
   24 h par défaut) n'en dépendent pas. En revanche, constater qu'une session a été faite sur un autre appareil dépend bien d'une synchronisation réussie.
 
 ## Concentration et blocage des sites
@@ -365,7 +388,10 @@ Le workflow tourne sur `windows-latest`, sur **push**, **pull request** ou décl
 `--self-contained false` : le runtime n'est pas dans l'artefact. Les artefacts sont conservés **3 jours** ; le dernier build réussi peut donc être trop vieux
 pour être téléchargé. Le script signale alors l'échec sans arrêter l'app installée : il faut un nouveau build CI disponible.
 
-**Pour mettre à jour**, relance exactement le même script : l'alerte de version dans Nemo n'installe rien toute seule.
+**Pour mettre à jour**, deux moyens. Le bouton **Mettre à jour** de la carte « Nouvelle version disponible » de l'accueil (et la notification, un clic dessus) copie
+`scripts\install.ps1` — livré à côté de l'exécutable — dans le dossier temporaire, le lance dans une fenêtre PowerShell à part (installation dans le dossier de l'app en cours) puis quitte l'app ;
+le script télécharge le dernier artefact CI avec `gh` et relance Nemo. L'élève confirme avant ; refusé pendant un verrou ; sans `gh` (ou non connecté), un message explique quoi faire
+(`winget install GitHub.cli`, `gh auth login`) et rien n'est touché (`SelfUpdater.cs`). Sinon, relance exactement le même script à la main.
 Options vérifiées dans `scripts/install.ps1` : `-Run <id>` (un build précis), `-InstallDir <dossier>` (autre destination), `-NoStart` (ne lance pas l'app à la fin).
 Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
 

@@ -21,7 +21,7 @@ internal sealed class HomeState
 
 internal sealed record HomeActions(
     Action<int, string?, string?> StartSession, Action ReviewToday, Action DeepDive, Action OpenAssistant, Action LastExercise, Action<string> OpenSite,
-    Action OpenPhiby, Action<string> OpenSettings, Action<string> AskPhiby);
+    Action OpenPhiby, Action<string> OpenSettings, Action<string> AskPhiby, Action? UpdateNow = null);
 
 /// <summary>
 /// L'accueil « Mon espace » : un bandeau de bienvenue (avec l'état de l'IA et le raccourci de Phiby), la session en grand, les chiffres de la semaine en une
@@ -476,9 +476,9 @@ internal sealed class HomeDashboard
     {
         var cards = new List<UIElement>();
         if (UpdateState.Status == UpdateStatus.Update)
-            cards.Add(Note("Nouvelle version disponible", "Une version plus récente de Nemo PC existe. Lance scripts\\install.ps1 : tes réglages restent.", Charte.Jaune));
+            cards.Add(Note("Nouvelle version disponible", "Une version plus récente de Nemo PC existe. Elle se télécharge et s'installe toute seule, tes réglages restent.", Charte.Jaune, UpdateButton()));
         else if (UpdateState.Status == UpdateStatus.Required)
-            cards.Add(Note("Mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Lance scripts\\install.ps1.", Charte.Rose));
+            cards.Add(Note("Mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle.", Charte.Rose, UpdateButton()));
 
         // Prochaine séance + compte à rebours : le point focal du côté.
         var session = new StackPanel();
@@ -594,13 +594,23 @@ internal sealed class HomeDashboard
 
     // ---- petits outils ---------------------------------------------------------------------------------------------
 
-    private UIElement Note(string title, string description, Color fill)
+    private Button UpdateButton()
+    {
+        var button = Charte.MakeButton("Mettre à jour", ButtonKind.Primary);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        button.Margin = new Thickness(0, 10, 0, 0);
+        button.Click += (_, _) => _actions.UpdateNow?.Invoke();
+        return button;
+    }
+
+    private UIElement Note(string title, string description, Color fill, UIElement? extra = null)
     {
         var box = new StackPanel();
         box.Children.Add(Ink(Charte.Title(title, 18)));
         var copy = Ink(Charte.Body14(description));
         copy.Margin = new Thickness(0, 6, 0, 0);
         box.Children.Add(copy);
+        if (extra is not null) box.Children.Add(extra);
         var card = Charte.Card3(box, padding: 16, fill: fill);
         card.Margin = new Thickness(0, 0, 8, 14);
         return card;

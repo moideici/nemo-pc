@@ -15,6 +15,15 @@ namespace NemoPc;
 /// <summary>La réponse donnée à une question d'un test : un choix (QCM), une valeur et une unité (numérique) ou un texte (rédaction).</summary>
 internal sealed record TestAnswerRequest(int Index, int Choice, string? Value, string? Unit, string? Text);
 
+/// <summary>Une ligne du bilan envoyé par la page à la fin d'un test : l'index d'ORIGINE de la question, ce qui a été répondu, le verdict.</summary>
+internal sealed record TestFinishItem(int Index, bool Answered, bool Ok, string Given, string Correct, string Comment);
+
+/// <summary>Le bilan d'un test terminé (page -> application) : de quoi remplir l'historique et les exports. <c>TimeUp</c> = le minuteur est arrivé à zéro.</summary>
+internal sealed record TestFinishRequest(string Title, string Subject, int Seconds, double Points, int Hints, int BestStreak, bool TimeUp, IReadOnlyList<TestFinishItem> Items);
+
+/// <summary>Le test en cours que la page demande de mettre de côté (pause) : son avancement est opaque pour l'application.</summary>
+internal sealed record TestSaveRequest(string Title, string Subject, string ProgressJson, int Answered);
+
 internal sealed record PhibyChoice(string Provider, string? AccountId, string Model, string Effort, string? Subject, PhibyPermissions Permissions);
 
 /// <summary>
@@ -53,7 +62,16 @@ internal sealed class PhibyWindow : Window
     public event Action<int, int>? TestHintRequested;
     /// <summary>La question affichée a changé (le prof sait où en est l'élève quand il discute).</summary>
     public event Action<int>? TestFocusChanged;
-    public event Action? TestEnded;
+    /// <summary>Le test se termine (<c>paused</c> = mis en pause : on garde la sauvegarde pour le reprendre).</summary>
+    public event Action<bool>? TestEnded;
+    public event Action<TestFinishRequest>? TestFinished;
+    public event Action<TestSaveRequest>? TestSaveRequested;
+    public event Action? TestResumeRequested;
+    public event Action? TestDiscardRequested;
+    public event Action? TestHistoryRequested;
+    public event Action<string>? TestExportRequested;
+    /// <summary>Ctrl+K ou Alt+K dans le panneau : ouvre la calculatrice.</summary>
+    public event Action? CalculatorRequested;
 
     public PhibyWindow()
     {
@@ -148,7 +166,16 @@ internal sealed class PhibyWindow : Window
                 }
                 case "testHint": TestHintRequested?.Invoke(root.GetProperty("index").GetInt32(), root.GetProperty("number").GetInt32()); break;
                 case "testFocus": TestFocusChanged?.Invoke(root.GetProperty("index").GetInt32()); break;
-                case "testEnd": TestEnded?.Invoke(); break;
+                case "testEnd": TestEnded?.Invoke(root.TryGetProperty("paused", out var paused) && paused.ValueKind == JsonValueKind.True); break;
+                case "testFinish": TestFinished?.Invoke(ReadFinish(root)); break;
+                case "testSave":
+                    TestSaveRequested?.Invoke(new TestSaveRequest(Str(root, "title"), Str(root, "subject"), root.GetProperty("progress").GetRawText(), root.TryGetProperty("answered", out var n) && n.ValueKind == JsonValueKind.Number ? n.GetInt32() : 0));
+                    break;
+                case "testResume": TestResumeRequested?.Invoke(); break;
+                case "testDiscard": TestDiscardRequested?.Invoke(); break;
+                case "testHistory": TestHistoryRequested?.Invoke(); break;
+                case "testExport": TestExportRequested?.Invoke(Str(root, "format")); break;
+                case "calc": CalculatorRequested?.Invoke(); break;
                 case "approval":
                     if (_approvals.TryRemove(root.GetProperty("id").GetString() ?? "", out var pending)) pending.TrySetResult(root.GetProperty("ok").GetBoolean());
                     break;
@@ -166,6 +193,20 @@ internal sealed class PhibyWindow : Window
         {
             Log.Warn("Phiby : message de la page illisible : " + ex.Message);
         }
+    }
+
+    private static string Str(JsonElement o, string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+
+    private static TestFinishRequest ReadFinish(JsonElement root)
+    {
+        int Int(JsonElement o, string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+        double Num(JsonElement o, string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
+        var items = root.TryGetProperty("items", out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.Object).Select(i => new TestFinishItem(Int(i, "index"), i.TryGetProperty("answered", out var a) && a.ValueKind == JsonValueKind.True,
+                i.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True, Str(i, "given"), Str(i, "correct"), Str(i, "comment"))).ToList()
+            : [];
+        return new TestFinishRequest(Str(root, "title"), Str(root, "subject"), Int(root, "seconds"), Num(root, "points"), Int(root, "hints"), Int(root, "best"),
+            root.TryGetProperty("timeUp", out var t) && t.ValueKind == JsonValueKind.True, items);
     }
 
     private static PhibyChoice ReadChoice(JsonElement c)
@@ -262,12 +303,50 @@ internal sealed class PhibyWindow : Window
     public void PushTest(string state, string? message = null) => Send(new { type = "test", state, message });
 
     /// <summary>Les questions du test, SANS les réponses : la correction se fait ici, côté application.</summary>
-    public void PushTestQuestions(string title, IReadOnlyList<TestQuestion> questions) => Send(new
+    public void PushTestQuestions(string title, IReadOnlyList<TestQuestion> questions, int total) => Send(new { type = "testQuestions", title, total, questions = questions.Select(PageView) });
+
+    private static object PageView(TestQuestion q) => new { kind = q.Kind, prompt = q.Prompt, data = q.Data, choices = q.Choices, unit = q.UnitChoices.Count > 0 ? "" : q.Unit, unitChoices = q.UnitChoices };
+
+    /// <summary>Un lot de questions de plus pour le test en cours (génération par lots) ; <paramref name="done"/> = c'est fini (plus de lot à venir), <paramref name="error"/> = la suite n'a pas pu être fabriquée.</summary>
+    public void PushTestMore(IReadOnlyList<TestQuestion> questions, bool done, string? error = null) => Send(new { type = "testMore", questions = questions.Select(PageView), done, error });
+
+    /// <summary>Un test en pause existe (null = aucun) : la page propose de le reprendre.</summary>
+    public void PushTestPaused(PausedTest? paused) => Send(new { type = "testPaused", paused = paused is null ? null : new { title = paused.Title, subject = paused.Subject, total = paused.Questions.Count, answered = paused.Answered, savedAt = paused.SavedAt } });
+
+    /// <summary>Reprise du test en pause : les questions (sans réponses) et l'avancement sauvegardé par la page.</summary>
+    public void PushTestResume(PausedTest paused) => Send(new { type = "testResume", title = paused.Title, subject = paused.Subject, questions = paused.Questions.Select(PageView), progress = JsonDocument.Parse(paused.ProgressJson).RootElement });
+
+    public void PushTestHistory(IReadOnlyList<SubjectScore> subjects, IReadOnlyList<TestRecord> records) => Send(new
     {
-        type = "testQuestions",
-        title,
-        questions = questions.Select(q => new { kind = q.Kind, prompt = q.Prompt, data = q.Data, choices = q.Choices, unit = q.UnitChoices.Count > 0 ? "" : q.Unit, unitChoices = q.UnitChoices })
+        type = "testHistory",
+        subjects,
+        records = records.Take(30).Select(r => new { date = r.Date, subject = r.Subject, title = r.Title, questions = r.Questions, correct = r.Correct, percent = r.Percent, seconds = r.Seconds, errors = r.Errors.Count })
     });
+
+    /// <summary>Imprime du HTML en PDF avec WebView2 (sans bibliothèque PDF) : une page temporaire, cachée, dans le même profil.</summary>
+    public async Task PrintPdfAsync(string html, string path)
+    {
+        if (_web.CoreWebView2 is null) throw new InvalidOperationException("La page n'est pas prête.");
+        var printer = new WebView2();
+        var host = new Window { Width = 800, Height = 600, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ShowActivated = false, Left = -32000, Top = -32000, Content = printer };
+        host.Show();
+        try
+        {
+            await printer.EnsureCoreWebView2Async(_web.CoreWebView2.Environment);
+            var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            printer.CoreWebView2.NavigationCompleted += (_, _) => loaded.TrySetResult();
+            printer.NavigateToString(html);
+            await loaded.Task;
+            var settings = printer.CoreWebView2.Environment.CreatePrintSettings();
+            settings.ShouldPrintBackgrounds = true;
+            if (!await printer.CoreWebView2.PrintToPdfAsync(path, settings)) throw new IOException("L'impression en PDF a échoué.");
+        }
+        finally
+        {
+            printer.Dispose();
+            host.Close();
+        }
+    }
 
     public void PushTestResult(int index, bool ok, string correct, string comment) => Send(new { type = "testResult", index, ok, correct, comment });
 
@@ -334,7 +413,7 @@ internal sealed class PhibyWindow : Window
     private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
 
     /// <summary>L'échelle d'affichage de CET écran (1 = 100 %, 1,5 = 150 %…), lue sur l'écran lui-même et non sur la fenêtre, qui est peut-être encore sur un autre.</summary>
-    private static double ScaleOf(Forms.Screen screen)
+    internal static double ScaleOf(Forms.Screen screen)
     {
         try
         {
@@ -458,6 +537,8 @@ internal sealed class PhibyWindow : Window
         var r = ActualRect();
         return IsVisible && x >= r.Left && x <= r.Right && y >= r.Top && y <= r.Bottom;
     }
+
+    public Forms.Screen? Screen => _screen;
 
     public RectPx ActualRect()
     {

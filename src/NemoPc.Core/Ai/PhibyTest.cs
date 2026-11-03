@@ -11,9 +11,19 @@ public enum TestForm { Qcm, Free, Mixed }
 /// <summary>Le réglage d'un test lancé par « /teste-moi » : durée (0 = sans minuteur), nombre de questions, forme, niveau et indices autorisés.</summary>
 public sealed record TestSpec(int Minutes = 10, int Questions = 8, TestForm Form = TestForm.Mixed, string Level = "controle", bool Hints = true, string Topic = "")
 {
-    public const int MaxQuestions = 15;
+    public const int MaxQuestions = 30;
+    /// <summary>Le prof fabrique les questions par lots de cette taille : le premier lot ouvre le test, les suivants arrivent pendant qu'on répond.</summary>
+    public const int BatchSize = 8;
     public const int MaxHints = 3;
     public const int MaxTopic = 400;
+
+    /// <summary>La taille de chaque lot pour <paramref name="total"/> questions (8, 8, 8, 6…) : le dernier lot prend le reste.</summary>
+    public static IReadOnlyList<int> Batches(int total)
+    {
+        var sizes = new List<int>();
+        for (var left = Math.Clamp(total, 0, MaxQuestions); left > 0; left -= BatchSize) sizes.Add(Math.Min(BatchSize, left));
+        return sizes;
+    }
 
     public TestSpec Normalized() => this with
     {
@@ -90,9 +100,15 @@ public static class PhibyTestPrompt
         {"kind":"open","prompt":"…","reference":"la réponse attendue, en 1 à 3 phrases","explanation":"…"}]}
         """;
 
-    public static string Build(TestSpec spec, string? subject, bool hasContext)
+    /// <summary>
+    /// La consigne pour fabriquer le test, ou UN LOT du test : <paramref name="batch"/> questions (0 = tout le test d'un coup), en évitant les énoncés déjà
+    /// posés (<paramref name="alreadyAsked"/>) pour que les lots successifs ne se répètent pas.
+    /// </summary>
+    public static string Build(TestSpec spec, string? subject, bool hasContext, int batch = 0, IReadOnlyList<string>? alreadyAsked = null)
     {
         spec = spec.Normalized();
+        var count = batch > 0 ? Math.Min(batch, spec.Questions) : spec.Questions;
+        var asked = alreadyAsked ?? [];
         var form = spec.Form switch
         {
             TestForm.Qcm => "UNIQUEMENT des questions « qcm ».",
@@ -101,7 +117,8 @@ public static class PhibyTestPrompt
         };
         var level = spec.Level switch { "facile" => "facile (révision, un seul raisonnement par question)", "difficile" => "difficile (au-delà du cours, plusieurs étapes)", _ => "niveau contrôle de lycée" };
         var text = new StringBuilder();
-        text.Append("Fabrique un TEST de révision de ").Append(spec.Questions).Append(" questions");
+        text.Append(asked.Count > 0 ? "Fabrique la SUITE d'un test de révision : " : "Fabrique un TEST de révision de ").Append(count).Append(" questions");
+        if (batch > 0 && spec.Questions > count) text.Append(asked.Count > 0 ? " (le test en comptera " + spec.Questions + " en tout)" : " (premier lot : le test en comptera " + spec.Questions + " en tout, la suite viendra ensuite)");
         text.Append(string.IsNullOrWhiteSpace(subject) ? "" : " en " + subject.Trim());
         text.Append(", ").Append(level).Append(". ");
         if (spec.Topic.Length > 0) text.Append("THÈMES À COUVRIR (demandés par l'élève, répartis les questions entre eux, n'en oublie aucun) : ").Append(spec.Topic).Append(". ");
@@ -109,8 +126,11 @@ public static class PhibyTestPrompt
             ? "Base-le sur ce que tu vois (écran, fichier ouvert, dossier, cours Nemo) : utilise d'abord tes outils pour lire le contenu, puis pose des questions sur CE contenu. "
             : "Base-le sur les cours Nemo de l'élève si tu peux les lire, sinon sur le programme de la matière. ");
         text.Append(form).Append(" Les questions vont du plus simple au plus difficile. ");
+        if (asked.Count > 0)
+            text.Append("QUESTIONS DÉJÀ POSÉES (n'en repose AUCUNE, ni une variante proche : change de notion ou d'angle) : ")
+                .Append(string.Join(" | ", asked.Select(a => a.Length > 160 ? a[..160] : a))).Append(". ");
         text.Append("Pour une question « numeric » : mets TOUTES les données dans « data » (jamais dans « prompt »), « answer » est un NOMBRE JSON (5.4), « unit » l'unité attendue et « unitChoices » 3 à 5 unités plausibles dont « unit » ; « tolerance » = l'écart absolu accepté (arrondis). ");
-        text.Append("Les 3 mauvaises réponses d'un « qcm » sont plausibles (erreurs classiques), jamais absurdes. Écris les formules en texte simple (x^2, a/b), sans antislash. ");
+        text.Append("Les 3 mauvaises réponses d'un « qcm » sont plausibles (erreurs classiques), jamais absurdes. Écris les formules de maths, physique et chimie en LaTeX entre dollars ($x^2$, $\\\\frac{a}{b}$, $\\\\Omega$) dans « prompt », « data », « choices » et les explications ; comme tout est dans du JSON, DOUBLE chaque antislash (\\\\frac, jamais \\frac). ");
         text.Append("Réponds UNIQUEMENT avec un JSON valide, sans texte autour ni bloc de code, de cette forme exacte :\n").Append(Shapes);
         return text.ToString();
     }
@@ -123,7 +143,7 @@ public static class PhibyTestPrompt
         var end = reply.LastIndexOf('}');
         if (start < 0 || end <= start) return ("", []);
         JsonElement root;
-        try { root = JsonDocument.Parse(reply[start..(end + 1)]).RootElement.Clone(); }
+        try { root = JsonDocument.Parse(RepairEscapes(reply[start..(end + 1)])).RootElement.Clone(); }
         catch (JsonException) { return ("", []); }
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("questions", out var list) || list.ValueKind != JsonValueKind.Array) return ("", []);
         var questions = new List<TestQuestion>();
@@ -135,11 +155,19 @@ public static class PhibyTestPrompt
         return (Str(root, "title"), questions);
     }
 
-    private static string Str(JsonElement o, string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() ?? "").Trim() : "";
+    // Un antislash seul que JSON refuse (une formule « \( » ou « \alpha ») est doublé, pour que le reste du test reste lisible ; une paire « \\ » est laissée telle quelle.
+    private static readonly Regex LoneBackslash = new(@"(\\\\)|\\(?!(?:[""/bfnrt\\]|u[0-9a-fA-F]{4}))", RegexOptions.Compiled);
+
+    internal static string RepairEscapes(string json) => LoneBackslash.Replace(json, m => m.Groups[1].Success ? m.Value : "\\\\");
+
+    // « \frac » écrit avec un seul antislash devient, lu en JSON, un saut de page suivi de « rac » : on rétablit l'antislash des formules.
+    internal static string Latex(string text) => text.Replace("\f", "\\f").Replace("\t", "\\t").Replace("\b", "\\b").Replace("\r", "\\r");
+
+    private static string Str(JsonElement o, string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? Latex((v.GetString() ?? "").Trim()) : "";
 
     private static List<string> Strings(JsonElement o, string name) =>
         o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array
-            ? v.EnumerateArray().Where(x => x.ValueKind is JsonValueKind.String or JsonValueKind.Number).Select(x => x.ToString().Trim()).Where(x => x.Length > 0).ToList()
+            ? v.EnumerateArray().Where(x => x.ValueKind is JsonValueKind.String or JsonValueKind.Number).Select(x => Latex(x.ToString().Trim())).Where(x => x.Length > 0).ToList()
             : [];
 
     private static double Num(JsonElement o, string name) =>
