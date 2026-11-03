@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-11-06-themes-de-fete",
+    "date": "2026-11-06",
+    "title": "Des thèmes de fête qui s'invitent tout seuls",
+    "highlights": [
+      { "icon": "🎃", "title": "21 fêtes, 21 thèmes", "text": "Halloween, Noël, Pâques, Nouvel an chinois, 14 juillet… pendant la fête et un jour de chaque côté (plus longtemps pour Noël et Halloween), leur thème passe au-dessus de tous les autres, même celui que tu as choisi." },
+      { "icon": "🔄", "title": "À minuit, ça change tout seul", "text": "Quand une fête commence ou finit (date de Paris), Nemo change de thème sans que tu aies à redémarrer. Ton thème revient ensuite." },
+      { "icon": "🎚️", "title": "Un interrupteur dans les réglages", "text": "Réglages, section Apparence : « Thèmes de fête automatiques » (activé par défaut), avec la liste des fêtes de l'année, leurs dates et leurs couleurs. La fête en cours est mise en évidence." }
+    ]
+  },
+  {
     "id": "2026-11-05-accueil-themes",
     "date": "2026-11-05",
     "title": "Un accueil refait et des thèmes qui se débloquent avec ta série",

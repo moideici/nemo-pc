@@ -83,6 +83,8 @@ public sealed record LocalPrefsData
     public bool ReduceMotion { get; init; }
     /// <summary>Le thème d'écran choisi : « auto » (le dernier débloqué), ou l'id d'un thème (voir <see cref="NativeThemes"/>).</summary>
     public string ThemeChoice { get; init; } = NativeThemes.Auto;
+    /// <summary>« Thèmes de fête automatiques » : pendant une fête (Noël, Halloween…), son thème passe au-dessus des autres (voir <see cref="NativeThemeEvents"/>). Activé par défaut.</summary>
+    public bool FestiveThemes { get; init; } = true;
     /// <summary>La dernière série de jours connue (/api/me/overview) : le thème s'applique dès le lancement, avant que les chiffres arrivent.</summary>
     public int StreakDays { get; init; }
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -18,7 +19,8 @@ internal static class AppearanceSettingsUi
         var page = new StackPanel();
         var streak = AppThemes.StreakDays;
         var choice = NativeThemes.NormalizeChoice(LocalPrefs.Current.ThemeChoice);
-        var applied = NativeThemes.Resolve(choice, streak);
+        var applied = AppThemes.Current;
+        var festive = AppThemes.ActiveFestive;
 
         var intro = new StackPanel();
         var line = streak > 0 ? $"Ta série : {streak} jour{(streak > 1 ? "s" : "")} d'affilée." : "Pas de série en ce moment : fais un exercice aujourd'hui pour la lancer.";
@@ -40,8 +42,79 @@ internal static class AppearanceSettingsUi
             wrap.Children.Add(ThemeCard(theme, theme.Name, theme.Note, locked, selected: choice != NativeThemes.Auto && id == choice, () => { AppThemes.Choose(id); rebuild(); }));
         }
         page.Children.Add(wrap);
-        page.Children.Add(Ui.Hint($"Thème appliqué en ce moment : {applied.Name}. Les couleurs, le rayon des coins, l'épaisseur des traits et l'ombre suivent le thème ; une ombre floue ou un fond quadrillé du site sont simplifiés dans l'app.", 4));
+        page.Children.Add(Ui.Hint($"Thème appliqué en ce moment : {applied.Name}{(festive is not null ? " (fête en cours)" : "")}. Les couleurs, le rayon des coins, l'épaisseur des traits et l'ombre suivent le thème ; une ombre floue ou un fond quadrillé du site sont simplifiés dans l'app.", 4));
+        page.Children.Add(FestivePanel(festive, rebuild));
         return page;
+    }
+
+    private static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
+
+    private static string Short(DateOnly d) => d.ToString("d MMM", Fr);
+
+    /// <summary>Les thèmes de fête : l'interrupteur « Thèmes de fête automatiques » et les 21 fêtes de l'année avec leurs dates et leurs couleurs ; la fête en cours est mise en évidence.</summary>
+    private static UIElement FestivePanel(NativeThemeEvent? active, Action rebuild)
+    {
+        var content = new StackPanel();
+        var on = LocalPrefs.Current.FestiveThemes;
+        var toggle = new CheckBox { Content = "Thèmes de fête automatiques", IsChecked = on, Foreground = Charte.InkBrush, FontFamily = Charte.Body, FontWeight = FontWeights.Bold };
+        toggle.Click += (_, _) => { AppThemes.SetFestive(toggle.IsChecked == true); rebuild(); };
+        content.Children.Add(toggle);
+        var today = AppThemes.Today();
+        var year = today.Year;
+        string status;
+        if (!on) status = "Coupé : ton thème reste le même toute l'année.";
+        else if (active is not null)
+        {
+            var win = new[] { year - 1, year, year + 1 }.SelectMany(NativeThemeEvents.Windows).First(w => w.Id == active.Id && w.Contains(today));
+            status = $"En ce moment : {active.Emoji} {active.Name}, jusqu'au {win.To.ToString("d MMMM", Fr)} inclus. Ensuite, ton thème revient.";
+        }
+        else status = "Aucune fête en ce moment : ton thème s'applique.";
+        content.Children.Add(Ui.Hint(status, 6));
+
+        var list = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+        foreach (var ev in NativeThemeEvents.Catalog.OrderBy(e => NativeThemeEvents.WindowOf(e, year)?.From ?? DateOnly.MaxValue))
+            list.Children.Add(FestiveRow(ev, year, isActive: on && active?.Id == ev.Id));
+        content.Children.Add(list);
+        return Ui.Panel("Thèmes de fête", "21 fêtes dans l'année (Noël, Halloween, Pâques, Nouvel an chinois…) : pendant la fête et un jour de chaque côté, leur thème passe au-dessus de tous les autres, même un thème choisi. Dates de Paris.",
+            content, Charte.Rose);
+    }
+
+    private static UIElement FestiveRow(NativeThemeEvent ev, int year, bool isActive)
+    {
+        var style = NativeThemeEvents.Style(ev, Charte.IsDark);
+        var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var dots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var hex in ev.Swatch)
+            dots.Children.Add(new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 4, 0), BorderThickness = new Thickness(1), BorderBrush = Charte.LineBrush,
+                Background = new SolidColorBrush(Charte.From(Rgba.Parse(hex) ?? style.Bg)) });
+        row.Children.Add(dots);
+
+        var names = new StackPanel { Margin = new Thickness(10, 0, 10, 0) };
+        names.Children.Add(new TextBlock { Text = $"{ev.Emoji} {ev.Name}", FontFamily = Charte.Body, FontSize = 14, FontWeight = FontWeights.ExtraBold, Foreground = isActive ? new SolidColorBrush(Charte.EncreFixe) : Charte.InkBrush });
+        var note = Charte.Body14(ev.Note, muted: true);
+        note.FontSize = 12;
+        if (isActive) note.Foreground = new SolidColorBrush(Charte.EncreFixe);
+        names.Children.Add(note);
+        Grid.SetColumn(names, 1);
+        row.Children.Add(names);
+
+        var w = NativeThemeEvents.WindowOf(ev, year);
+        var dates = new TextBlock
+        {
+            Text = w is { } win ? (win.From == win.To ? Short(win.From) : $"{Short(win.From)} → {Short(win.To)}") : "pas de date cette année",
+            FontFamily = Charte.Body, FontSize = 13, FontWeight = isActive ? FontWeights.ExtraBold : FontWeights.Normal,
+            Foreground = isActive ? new SolidColorBrush(Charte.EncreFixe) : Charte.MutedBrush, VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(dates, 2);
+        row.Children.Add(dates);
+
+        var card = Charte.Card3(row, padding: 8, fill: isActive ? Charte.Jaune : null);
+        if (isActive) card.ToolTip = "Fête en cours";
+        return card;
     }
 
     private static UIElement ThemeCard(NativeTheme theme, string title, string note, string? locked, bool selected, Action onClick)
