@@ -254,6 +254,17 @@ public partial class App : System.Windows.Application
                 Log.Error("Démarrage automatique toujours impossible — l'app ne se lancera pas toute seule au prochain démarrage de Windows", ex);
             }
         }
+        // « Quoi de neuf » : une fois par nouvelle version visible, jamais à la toute première installation (voir ReleaseNotes.Decide), jamais pendant un verrou.
+        if (!options.Dev)
+        {
+            var notesTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            notesTimer.Tick += (_, _) =>
+            {
+                notesTimer.Stop();
+                if (!_runner.IsLocked) WhatsNew.ShowIfNeeded(firstRun);
+            };
+            notesTimer.Start();
+        }
         if (firstRun && !options.Dev)
         {
             try

@@ -96,6 +96,7 @@ internal sealed class PhibyWindow : Window
         WatchFocus();
         // Un réglage changé dans la fenêtre principale s'applique tout de suite, sans redémarrage.
         PhibyWindowSettings.Changed += () => Dispatcher.BeginInvoke(ApplyPrefs);
+        LocalPrefs.Changed += () => Dispatcher.BeginInvoke(ApplyPrefs);
     }
 
     public bool AllowClose { get; set; }

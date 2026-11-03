@@ -27,4 +27,9 @@
     <Compile Include="..\..\src\NemoPc\ClaudeBuildPrompt.cs" Link="Linked\ClaudeBuildPrompt.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- le vrai fichier de notes de version : un test vérifie qu'il est lisible et que ses ids sont stables -->
+    <None Include="..\..\src\NemoPc\ReleaseNotes.json" Link="ReleaseNotes.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -454,12 +454,16 @@ internal sealed class HomeWindow : Window
         var longPrompts = new CheckBox { Content = "Utiliser les prompts longs (si les commandes /nemo-prompt ne marchent pas)", IsChecked = _tray.LongPromptsState(), Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 14, 0, 0) };
         longPrompts.Click += (_, _) => _tray.OnLongPrompts?.Invoke(longPrompts.IsChecked == true);
         system.Children.Add(longPrompts);
+        var reduce = new CheckBox { Content = "Réduire les animations (Nemo et Phiby)", IsChecked = LocalPrefs.Current.ReduceMotion, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 14, 0, 0) };
+        reduce.Click += (_, _) => LocalPrefs.Update(p => p with { ReduceMotion = reduce.IsChecked == true });
+        system.Children.Add(reduce);
         system.Children.Add(Ui.Hint(Motion.Enabled
             ? "Les animations suivent Windows (Paramètres → Accessibilité → Effets d'animation) et le mode confort de ton profil."
             : "Les animations sont coupées (réglage Windows ou mode confort « mouvement réduit »).", 14));
         _settingsBody.Children.Add(Ui.Panel("Système", null, system));
         var about = new StackPanel();
         about.Children.Add(Charte.Body14("Version " + (UpdateState.Installed ?? "locale")));
+        about.Children.Add(Action("Revoir les nouveautés", () => WhatsNew.Review(this)));
         about.Children.Add(Action("Quitter Nemo", () => _tray.OnQuit?.Invoke(), launch: true));
         _settingsBody.Children.Add(Ui.Panel("À propos", null, about));
     }

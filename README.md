@@ -96,6 +96,13 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   ouvre la fenêtre principale. Pendant un verrou : exercice et séance refusés (409 `locked`). Réponse : `{"ok":true,"launched":"exercise|planning|session|window"}`.
 - **Liens Nemo cliqués dans l'app** (réponses de Phiby…) : un lien `/exercise/<id>` ou `/fiche/<id>` du serveur configuré s'ouvre dans le lecteur de l'app ;
   les autres liens http(s) vont au navigateur par défaut.
+- **Notes de version (« Quoi de neuf »)** : `src/NemoPc/ReleaseNotes.json` (embarqué dans l'app) liste `{id, date, title, highlights:[{icon?, title, text}]}`, la plus récente
+  en premier, `id` stable (ex. `2026-11-03-phiby-tests`). Au lancement, si l'id le plus récent n'est pas celui déjà vu (`lastSeenNotesId`, dans `local-prefs.json`), une fenêtre
+  « Quoi de neuf » s'ouvre (cartes qui apparaissent une à une, confettis légers ; sans animation si elles sont coupées) ; **« C'est parti »** retient l'id vu, fermer la fenêtre
+  sans cliquer la laisse revenir. Jamais à la toute première installation (la fenêtre de bienvenue existe déjà : l'id est alors retenu sans rien afficher) ni pendant un verrou.
+  Réglages → Système → À propos : **« Revoir les nouveautés »**. Décision pure et testée : `Core/Startup/ReleaseNotes.cs`.
+  **Règle : chaque version qui change quelque chose de visible ajoute une entrée en tête de `ReleaseNotes.json`.**
+- **Réduire les animations** : Réglages → Système (en plus des réglages Windows et du mode confort du profil) ; vaut pour Nemo et pour le panneau de Phiby (`local-prefs.json`).
 - **Couleurs de la fenêtre principale** : une couleur de la palette par section (pastille de la barre latérale, bouton actif, trait sous le titre),
   des cartes colorées (session principale désormais rose ; ancien accueil : modèles jaune/vert/ciel), une couleur par JOUR dans le planning, l'assistant choisi en
   corail (Claude) ou vert (ChatGPT). Tout texte sur fluo est à l'encre fixe, lisible en clair comme en sombre.
