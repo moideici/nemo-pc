@@ -97,17 +97,26 @@ internal sealed class HomeWindow : Window
     /// <summary>Le thème d'écran a changé : fond, en-tête et page courante se redessinent tout de suite.</summary>
     private void OnThemeChanged() => Dispatcher.BeginInvoke(() =>
     {
-        Charte.StyleWindow(this);
-        Background = Charte.BgBrush;
-        if (Content is Grid old) old.Children.Remove(_scroll);
-        Content = BuildRoot();
-        Navigate(_section);
+        try
+        {
+            Charte.StyleWindow(this);
+            Background = Charte.BgBrush;
+            if (Content is Grid old) old.Children.Remove(_scroll);
+            Content = BuildRoot();
+            Navigate(_section);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Accueil : le changement de thème a échoué.", ex);
+        }
     });
 
     /// <summary>Comme le canvas : le logo « nem● », la navigation en pastilles (la page courante en jaune, ombre dure), puis l'état de l'IA et de la connexion.</summary>
     private UIElement BuildHeader()
     {
         _navItems.Clear();
+        // Au changement de thème l'en-tête est reconstruit : la rangée de pastilles (champ persistant) doit quitter l'ancien en-tête avant d'entrer dans le nouveau.
+        if (_nav.Parent is Panel oldParent) oldParent.Children.Remove(_nav);
         _nav.Children.Clear();
         _nav.VerticalAlignment = VerticalAlignment.Center;
         foreach (var section in Sections) _nav.Children.Add(NavItem(section));
