@@ -492,11 +492,13 @@ Le workflow tourne sur `windows-latest`, sur **push**, **pull request** ou décl
 pour être téléchargé. Le script signale alors l'échec sans arrêter l'app installée : il faut un nouveau build CI disponible.
 
 **Pour mettre à jour**, deux moyens. Le bouton **Mettre à jour** de la carte « Nouvelle version disponible » de l'accueil (et la notification, un clic dessus) copie
-`scripts\install.ps1` — livré à côté de l'exécutable — dans le dossier temporaire, le lance dans une fenêtre PowerShell à part (installation dans le dossier de l'app en cours) puis quitte l'app ;
+`scripts\install.ps1` — livré à côté de l'exécutable — dans le dossier temporaire, le lance **sans fenêtre** (PowerShell caché, option `-Silent`, installation dans le dossier de l'app en cours) puis quitte l'app ;
 le script télécharge le dernier artefact CI avec `gh` et relance Nemo. L'élève confirme avant ; refusé pendant un verrou ; sans `gh` (ou non connecté), un message explique quoi faire
 (`winget install GitHub.cli`, `gh auth login`) et rien n'est touché (`SelfUpdater.cs`). Sinon, relance exactement le même script à la main.
 Options vérifiées dans `scripts/install.ps1` : `-Run <id>` (un build précis), `-InstallDir <dossier>` (autre destination), `-NoStart` (ne lance pas l'app à la fin).
 Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
+
+**Mise à jour silencieuse et retour en arrière (06/11/2026).** Avant de copier la nouvelle version, le script garde l'ancienne dans `<dossier d'installation>.previous`. Après le lancement, il vérifie que Nemo PC tourne encore 25 secondes plus tard ; sinon (ou si la copie échoue), il remet l'ancienne version en place, la relance et sort avec le code 3. Dans tous les cas il écrit `%LOCALAPPDATA%\NemoPc\update-result.json` (`ok`, `message`, `version`) : au démarrage suivant, l'app l'annonce par une notification (« Nemo PC est à jour » ou « Mise à jour annulée ») puis l'efface (`SelfUpdater.AnnounceResult`, logique pure `UpdateResult` dans `SelfUpdate.cs`, testée dans `SilentUpdateTests`). Lancé à la main, `install.ps1 -Silent` fait pareil sans fenêtre.
 
 Une instance déjà lancée est arrêtée avant la mise à jour. Deux processus peuvent tourner depuis ce dossier : l'app
 (tâche `NemoPc`, **sans** privilèges) et le surveillant du blocage de sites (`--hosts-watch`, tâche

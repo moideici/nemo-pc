@@ -36,5 +36,37 @@ public static class SelfUpdate
         "-NoProfile -ExecutionPolicy Bypass -Command \"" +
         $"try {{ & {Quote(scriptPath)} -InstallDir {Quote(installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))} }} catch {{ Write-Host $_.Exception.Message -ForegroundColor Red; Read-Host 'Appuie sur Entrée pour fermer' }}\"";
 
+    /// <summary>
+    /// Les arguments de powershell.exe pour une mise à jour SANS fenêtre : le script tourne caché avec -Silent (pas de question, le résultat est écrit dans update-result.json
+    /// et annoncé par l'app au démarrage suivant ; un échec de copie ou de démarrage remet l'ancienne version en place).
+    /// </summary>
+    public static string SilentArguments(string scriptPath, string installDir) =>
+        $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {Quote(scriptPath)} -InstallDir {Quote(installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))} -Silent";
+
     public const string GhHelp = "La mise à jour automatique télécharge le dernier build avec gh (GitHub CLI), qui n'est pas installé (ou pas connecté). Dans PowerShell : « winget install GitHub.cli », puis « gh auth login » (le dépôt nemo-pc est privé), puis clique de nouveau sur « Mettre à jour ».";
+}
+
+/// <summary>Le résultat de la dernière mise à jour (<c>update-result.json</c>, écrit par scripts/install.ps1 -Silent) : l'app l'annonce au démarrage suivant, puis l'efface.</summary>
+public sealed record UpdateResult(bool Ok, string Message, string Version)
+{
+    public static UpdateResult? Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json.TrimStart('﻿'));
+            var r = doc.RootElement;
+            if (r.ValueKind != System.Text.Json.JsonValueKind.Object || !r.TryGetProperty("ok", out var ok) || ok.ValueKind is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)) return null;
+            string Str(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() ?? "" : "";
+            return new UpdateResult(ok.GetBoolean(), Str("message"), Str("version"));
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    /// <summary>Le texte de la notification : la version installée, ou la raison du retour en arrière.</summary>
+    public string Title => Ok ? "Nemo PC est à jour" : "Mise à jour annulée";
+
+    public string Text => Ok
+        ? (Version.Length > 0 ? $"Version {Version.Split(' ')[0]} installée." : "La dernière version est installée.")
+        : (Message.Length > 0 ? Message : "L'ancienne version a été remise en place.");
 }

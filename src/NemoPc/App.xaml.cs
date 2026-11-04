@@ -257,6 +257,8 @@ public partial class App : System.Windows.Application
                 Log.Error("Démarrage automatique toujours impossible — l'app ne se lancera pas toute seule au prochain démarrage de Windows", ex);
             }
         }
+        // Résultat de la dernière mise à jour silencieuse : réussie, ou annulée avec retour à l'ancienne version.
+        SelfUpdater.AnnounceResult((title, text) => _tray?.Notify(title, text));
         // « Quoi de neuf » : une fois par nouvelle version visible, jamais à la toute première installation (voir ReleaseNotes.Decide), jamais pendant un verrou.
         if (!options.Dev)
         {
