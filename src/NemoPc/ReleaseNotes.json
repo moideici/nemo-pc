@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-11-06-maj-silencieuse",
+    "date": "2026-11-06",
+    "title": "Mise à jour sans fenêtre",
+    "highlights": [
+      { "icon": "🔇", "title": "Plus de fenêtre noire", "text": "« Mettre à jour » travaille en arrière-plan : tu n'as plus de fenêtre PowerShell à regarder." },
+      { "icon": "↩️", "title": "Retour en arrière automatique", "text": "Si la nouvelle version ne démarre pas, Nemo remet l'ancienne en place tout seul." },
+      { "icon": "🔔", "title": "Tu es prévenu", "text": "Au redémarrage, une notification dit si la mise à jour a réussi ou si elle a été annulée, et pourquoi." }
+    ]
+  },
+  {
     "id": "2026-11-06-themes-complets",
     "date": "2026-11-06",
     "title": "Des thèmes qui ressemblent enfin à ceux du site",
