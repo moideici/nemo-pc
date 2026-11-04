@@ -86,6 +86,7 @@ internal static class AppearanceSettingsUi
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var dots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         foreach (var hex in ev.Swatch)
@@ -111,6 +112,15 @@ internal static class AppearanceSettingsUi
         };
         Grid.SetColumn(dates, 2);
         row.Children.Add(dates);
+
+        // L'aperçu du décor complet de la fête (le sapin décoré, tous les cadeaux…).
+        if (DecorView.Picture(ev.Id, new DecorProgress(DecorCatalog.FullAnswers, DecorCatalog.FullExercises), 54) is { } preview)
+        {
+            preview.Margin = new Thickness(12, 0, 0, 0);
+            preview.ToolTip = "Aperçu du décor complet";
+            Grid.SetColumn(preview, 3);
+            row.Children.Add(preview);
+        }
 
         var card = Charte.Card3(row, padding: 8, fill: isActive ? Charte.Jaune : null);
         if (isActive) card.ToolTip = "Fête en cours";

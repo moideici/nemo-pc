@@ -87,6 +87,8 @@ public sealed record LocalPrefsData
     public bool FestiveThemes { get; init; } = true;
     /// <summary>La dernière série de jours connue (/api/me/overview) : le thème s'applique dès le lancement, avant que les chiffres arrivent.</summary>
     public int StreakDays { get; init; }
+    /// <summary>La progression des décors de fête (clé « decor:fête:année »), copie locale de celle du serveur : le décor s'affiche même hors ligne (voir <see cref="DecorProgress"/>).</summary>
+    public Dictionary<string, DecorProgress> Decor { get; init; } = [];
 
     public string Serialize() => JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
 

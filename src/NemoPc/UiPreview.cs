@@ -18,6 +18,13 @@ internal static class UiPreview
     {
         // NEMO_PREVIEW_THEME=neon : montre l'aperçu avec un thème d'écran (voir NativeThemes) ; NEMO_PREVIEW_STREAK=30 : série de jours simulée.
         if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_THEME") is { Length: > 0 } themeId) Charte.ApplyTheme(NemoPc.Core.Startup.NativeThemes.ById(themeId));
+        // NEMO_PREVIEW_TODAY=2026-12-24 : simule la date (fête en cours) ; NEMO_PREVIEW_DECOR=14,3 : progression du décor (bonnes réponses, exercices) pour cette fête.
+        if (DateOnly.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_TODAY"), out var fakeToday))
+        {
+            AppThemes.Today = () => fakeToday;
+            if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_DECOR")?.Split(',') is [var a, var e] && int.TryParse(a, out var answers) && int.TryParse(e, out var exercises) && AppThemes.ActiveFestive is { } festive)
+                LocalPrefs.Update(p => p with { Decor = new Dictionary<string, NemoPc.Core.Startup.DecorProgress> { [NemoPc.Core.Startup.DecorProgress.Key(festive.Id, fakeToday.Year)] = new(answers, exercises) } });
+        }
         if (name == "tray")
         {
             await ShowTrayMenuAsync(shotPath);

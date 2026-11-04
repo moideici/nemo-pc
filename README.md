@@ -360,6 +360,17 @@ Depuis les changements du 25/10, **un seul appareil prépare la session du crén
   (`UserPresence.cs`), faux si l'information est illisible. Le serveur peut s'en servir pour **Mes appareils** et pour orienter la notification « Ta session est prête »
   vers l'appareil utilisé. Ce signal de présence ne remplace pas les règles du planning.
 
+## Décors de fête (05/11/2026)
+
+Pendant une fête, l'accueil affiche son décor (sapin qui se décore, cadeaux, feux d'artifice… 21 fêtes), avec sa légende (« Ton sapin : 7 boules, 3 cadeaux »). Réglages → Apparence montre l'aperçu complet de chaque fête.
+
+- **Le dessin est celui du site** : `scripts/export-decors.mjs` lit `nemo-https/public/static/decor/*.js` et écrit `src/NemoPc/Assets/decors.json.gz` (images SVG distinctes + table « bonnes réponses, exercices terminés → image » calculée avec les vraies règles `fromProgress`). Relancer le script quand le site change un décor : `node scripts/export-decors.mjs ..
+emo-https`.
+- **Rendu natif** (`SvgScene.cs`, sans dépendance ni navigateur) : g, path, circle, ellipse, rect, text, dégradé radial. Le décor est figé (pas d'animation), donc compatible « Réduire les animations ».
+- **Progression** : le PC ne compte rien lui-même, les exercices se jouent sur le site, qui enregistre `decor:<fête>:<année>` dans les préférences du profil. L'app les lit (`GET /api/me/prefs`) et garde une copie locale (`local-prefs.json`, champ `Decor`) fusionnée par le maximum de chaque compteur : le décor ne recule jamais et s'affiche hors ligne.
+- Logique pure et testée : `DecorCatalog.cs`, `DecorProgress.cs` (`tests/NemoPc.Tests/DecorTests.cs`). Aperçu de développement : `NEMO_PREVIEW_TODAY=2026-12-24 NEMO_PREVIEW_DECOR=14,3 dotnet run --project src/NemoPc -- --preview home --shot noel.png`.
+- Pas encore fait : thèmes natifs complets (polices, fonds quadrillés, ombres floues, fenêtres de séance).
+
 ## Garde-fous (pour ne jamais t'enfermer)
 
 Ils sont dans le cœur testé (`NemoPc.Core`) :

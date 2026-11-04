@@ -101,6 +101,8 @@ internal sealed class HomeDashboard
         // En dessous : les chiffres de la semaine, puis « aujourd'hui » (contrôle, bilan, notions à revoir, raccourcis).
         var left = new StackPanel();
         var leftBlocks = new List<UIElement>();
+        // Pendant une fête : son décor (le sapin qui se décore…), avec sa légende. Rien ne s'affiche hors fête ou si le décor est illisible.
+        if (AppThemes.ActiveFestive is { } festive && DecorView.Card(festive, AppThemes.Today().Year) is { } decor) leftBlocks.Add(decor);
         if (_data is not null) leftBlocks.Add(Kpis(_data));
         else leftBlocks.Add(Note("Chiffres indisponibles", "Le serveur ne répond pas (ou n'a pas encore la dernière version). Ta session reste disponible ci-dessus ; les chiffres reviendront tout seuls.", Charte.Ciel));
         foreach (var block in leftBlocks) left.Children.Add(block);
