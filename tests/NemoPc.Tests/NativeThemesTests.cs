@@ -148,4 +148,63 @@ public class NativeThemesTests
         Assert.Equal("auto", old.ThemeChoice);
         Assert.Equal(0, old.StreakDays);
     }
+
+    private static ThemeStyle StyleOf(string id) => NativeThemes.Style(NativeThemes.ById(id)!, false);
+
+    [Theory]
+    [InlineData("cahier", ThemeBackground.Grid, 26)]
+    [InlineData("blueprint", ThemeBackground.Grid, 28)]
+    [InlineData("neon", ThemeBackground.Grid, 34)]
+    public void Les_themes_quadrilles_ont_un_fond_quadrille_au_bon_pas(string id, string kind, double step)
+    {
+        var bg = StyleOf(id).Background;
+        Assert.NotNull(bg);
+        Assert.Equal(kind, bg!.Kind);
+        Assert.Equal(step, bg.Step);
+        Assert.NotNull(bg.Line);
+    }
+
+    [Fact]
+    public void Crepuscule_a_un_degrade_et_cosmos_des_etoiles()
+    {
+        var sunset = StyleOf("crepuscule").Background!;
+        Assert.Equal(ThemeBackground.Gradient, sunset.Kind);
+        Assert.Equal("#2A1038", sunset.From!.Value.Hex);
+        Assert.Equal("#5A1F4F", sunset.To!.Value.Hex);
+        Assert.Equal(ThemeBackground.Stars, StyleOf("cosmos").Background!.Kind);
+    }
+
+    [Fact]
+    public void Les_autres_themes_n_ont_pas_de_fond_particulier()
+    {
+        foreach (var id in new[] { "epure", "pastel", "tableau", "terminal", "arcade", "sable", "foret", "ocean", "or", "glace", "encre" })
+            Assert.Null(StyleOf(id).Background);
+        Assert.Null(NativeThemes.Style(NativeThemes.Catalog[0], false).Background);
+    }
+
+    [Fact]
+    public void Neon_et_cosmos_ont_une_lueur_floue_les_autres_non()
+    {
+        var neon = StyleOf("neon");
+        Assert.True(neon.HasGlow);
+        Assert.Equal(14, neon.GlowBlur);
+        Assert.Equal(0.55, neon.GlowColor!.Value.A / 255.0, 2);
+        Assert.Equal(18, StyleOf("cosmos").GlowBlur);
+        Assert.False(StyleOf("encre").HasGlow);   // ombre dure : pas de lueur
+        Assert.False(StyleOf("epure").HasGlow);   // « none »
+        Assert.False(NativeThemes.Style(NativeThemes.Catalog[0], false).HasGlow);
+    }
+
+    [Theory]
+    [InlineData("0 0 14px rgba(255, 46, 151, 0.55)", true, 14)]
+    [InlineData("0 6px 0 rgba(1, 2, 3, 0.2)", false, 0)]
+    [InlineData("none", false, 0)]
+    [InlineData("n'importe quoi", false, 0)]
+    [InlineData("", false, 0)]
+    public void ParseGlow_ne_garde_que_les_ombres_floues(string css, bool glow, double blur)
+    {
+        var parsed = NativeThemes.ParseGlow(css);
+        Assert.Equal(glow, parsed is not null);
+        if (glow) Assert.Equal(blur, parsed!.Value.Blur);
+    }
 }

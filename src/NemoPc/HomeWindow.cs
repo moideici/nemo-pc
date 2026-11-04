@@ -66,7 +66,7 @@ internal sealed class HomeWindow : Window
         Width = 1180; Height = 860; MinWidth = 860; MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Charte.StyleWindow(this);
-        Background = Charte.BgBrush;
+        Background = Charte.PageBrush;
 
         _page.Margin = new Thickness(32, 20, 32, 32);
         _scroll = new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -100,7 +100,7 @@ internal sealed class HomeWindow : Window
         try
         {
             Charte.StyleWindow(this);
-            Background = Charte.BgBrush;
+            Background = Charte.PageBrush;
             if (Content is Grid old) old.Children.Remove(_scroll);
             Content = BuildRoot();
             Navigate(_section);
