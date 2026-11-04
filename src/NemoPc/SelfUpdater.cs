@@ -14,6 +14,24 @@ internal static class SelfUpdater
     private static string? FindGh() => SelfUpdate.FindOnPath("gh.exe", Environment.GetEnvironmentVariable("PATH"),
         [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GitHub CLI"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "GitHub CLI")], File.Exists);
 
+    private static string ResultPath => Path.Combine(AppPaths.DataDir, "update-result.json");
+
+    /// <summary>Au démarrage : annonce le résultat de la dernière mise à jour (réussie, ou annulée avec retour à l'ancienne version), puis efface le fichier. Jamais bloquant.</summary>
+    public static void AnnounceResult(Action<string, string> notify)
+    {
+        try
+        {
+            if (!File.Exists(ResultPath)) return;
+            var result = UpdateResult.Parse(File.ReadAllText(ResultPath));
+            File.Delete(ResultPath);
+            if (result is not null) notify(result.Title, result.Text);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn("Résultat de mise à jour illisible : " + ex.Message);
+        }
+    }
+
     /// <summary>Vrai si la mise à jour a été lancée (l'appelant ferme alors l'application) ; faux si elle n'a pas pu l'être (message déjà montré) ou si l'élève a renoncé.</summary>
     public static bool Start()
     {
@@ -28,7 +46,7 @@ internal static class SelfUpdater
             MessageBox.Show("Le script d'installation est introuvable à côté de l'application. Lance scripts\\install.ps1 depuis le dépôt nemo-pc.", "Nemo PC — mise à jour", MessageBoxButton.OK, MessageBoxImage.Information);
             return false;
         }
-        var answer = MessageBox.Show("Nemo PC va télécharger la dernière version, l'installer, puis se relancer (tes réglages restent).\n\nUne fenêtre PowerShell montre l'avancement. Le blocage de sites est interrompu quelques secondes. Continuer ?",
+        var answer = MessageBox.Show("Nemo PC va télécharger la dernière version, l'installer, puis se relancer (tes réglages restent).\n\nLa mise à jour se fait sans fenêtre ; si la nouvelle version ne démarre pas, l'ancienne est remise en place. Le blocage de sites est interrompu quelques secondes. Continuer ?",
             "Nemo PC — mise à jour", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes) return false;
         try
@@ -38,7 +56,8 @@ internal static class SelfUpdater
             var runnable = Path.Combine(copy, "install.ps1");
             File.Copy(script, runnable, overwrite: true);
             var installDir = AppContext.BaseDirectory;
-            Process.Start(new ProcessStartInfo("powershell.exe", SelfUpdate.PowerShellArguments(runnable, installDir)) { UseShellExecute = true, WorkingDirectory = copy });
+            // Sans fenêtre : le script tourne caché, garde l'ancienne version et la remet en place si la nouvelle ne démarre pas ; le résultat est annoncé au démarrage suivant (voir AnnounceResult).
+            Process.Start(new ProcessStartInfo("powershell.exe", SelfUpdate.SilentArguments(runnable, installDir)) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = copy });
             Log.Info("Mise à jour lancée : " + installDir);
             return true;
         }
