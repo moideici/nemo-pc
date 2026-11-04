@@ -41,7 +41,18 @@ public sealed record NativeTheme(string Id, string Name, int Days, string Note, 
 /// <summary>Un thème prêt à peindre : couleurs, rayon, épaisseur de trait, ombre dure (ou aucune), familles de police (clés « default », « mono », « hand », « serif », « impact »).</summary>
 public sealed record ThemeStyle(
     bool Dark, Rgba Bg, Rgba Card, Rgba Text, Rgba Muted, Rgba Line, Rgba Border, Rgba Accent, Rgba OnAccent, Rgba AccentBg,
-    double Radius, double Stroke, double ShadowX, double ShadowY, Rgba? ShadowColor, string BodyFont, string DisplayFont);
+    double Radius, double Stroke, double ShadowX, double ShadowY, Rgba? ShadowColor, string BodyFont, string DisplayFont,
+    ThemeBackground? Background = null, Rgba? GlowColor = null, double GlowBlur = 0)
+{
+    /// <summary>Vrai si le thème a une lueur floue (Néon, Cosmos…) : une ombre floue colorée autour des cartes, à la place de l'ombre dure.</summary>
+    public bool HasGlow => GlowColor is not null && GlowBlur > 0;
+}
+
+/// <summary>Le fond d'un thème : « grid » (quadrillé, <see cref="Step"/> px, trait <see cref="Line"/>), « gradient » (dégradé vertical From → To) ou « stars » (ciel étoilé sur <see cref="From"/>).</summary>
+public sealed record ThemeBackground(string Kind, Rgba? Line, double Step, Rgba? From, Rgba? To)
+{
+    public const string Grid = "grid", Gradient = "gradient", Stars = "stars";
+}
 
 /// <summary>
 /// Les thèmes natifs : le catalogue du site (17 thèmes débloqués par la SÉRIE DE JOURS), le choix (« auto » = le dernier débloqué, ou un thème précis tant qu'il est
@@ -128,14 +139,37 @@ public static class NativeThemes
         // Sans --shadow, le site garde « 3px 3px 0 var(--line) ».
         double sx = 3, sy = 3;
         Rgba? shadowColor = line;
-        if (theme.Vars.TryGetValue("--shadow", out var shadow)) (sx, sy, shadowColor) = ParseShadow(shadow, line);
+        (Rgba Color, double Blur)? glow = null;
+        if (theme.Vars.TryGetValue("--shadow", out var shadow)) { (sx, sy, shadowColor) = ParseShadow(shadow, line); glow = ParseGlow(shadow); }
         return s with
         {
             Bg = Color("--bg", s.Bg), Card = Color("--bg-card", s.Card), Text = Color("--text", s.Text), Muted = Color("--text-secondary", s.Muted), Line = line,
             Border = Color("--border", s.Border), Accent = Color("--accent", s.Accent), OnAccent = Color("--on-accent", s.OnAccent), AccentBg = Color("--accent-bg", s.AccentBg),
             Radius = Px("--radius", s.Radius), Stroke = Px("--stroke", s.Stroke), ShadowX = sx, ShadowY = sy, ShadowColor = shadowColor,
-            BodyFont = Font("--font-body"), DisplayFont = Font("--font-display")
+            BodyFont = Font("--font-body"), DisplayFont = Font("--font-display"),
+            Background = BackgroundOf(theme, Color("--bg", s.Bg)), GlowColor = glow?.Color, GlowBlur = glow?.Blur ?? 0
         };
+    }
+
+    // Les fonds que le site peint avec du CSS (quadrillé, dégradé, étoiles) : repris ici pour les thèmes qui en ont un. Seuls Cahier, Plan bleu et Néon ont un quadrillé de fond sur le site (la couleur vient de --grid) ; les autres thèmes gardent leur couleur unie.
+    private static readonly Dictionary<string, double> GridStep = new() { ["cahier"] = 26, ["blueprint"] = 28, ["neon"] = 34 };
+
+    private static ThemeBackground? BackgroundOf(NativeTheme theme, Rgba bg)
+    {
+        if (theme.Id == "crepuscule") return new ThemeBackground(ThemeBackground.Gradient, null, 0, C("#2A1038"), C("#5A1F4F"));
+        if (theme.Id == "cosmos") return new ThemeBackground(ThemeBackground.Stars, null, 0, bg, null);
+        if (GridStep.TryGetValue(theme.Id, out var step) && theme.Vars.TryGetValue("--grid", out var grid) && Rgba.Parse(grid) is { } line && line.A > 0)
+            return new ThemeBackground(ThemeBackground.Grid, line, step, null, null);
+        return null;
+    }
+
+    /// <summary>Une ombre floue CSS (« 0 0 18px rgba(…) ») → couleur et flou (lueur) ; une ombre dure, « none » ou illisible = null.</summary>
+    public static (Rgba Color, double Blur)? ParseGlow(string? css)
+    {
+        if (string.IsNullOrWhiteSpace(css) || css.Trim().Equals("none", StringComparison.OrdinalIgnoreCase)) return null;
+        var tokens = Tokens(css);
+        if (tokens.Count < 4 || !TryPx(tokens[0], out _) || !TryPx(tokens[1], out _) || !TryPx(tokens[2], out var blur) || blur <= 0) return null;
+        return Rgba.Parse(string.Join(' ', tokens.Skip(3))) is { } color ? (color, blur) : null;
     }
 
     private static bool TryPx(string value, out double px) =>

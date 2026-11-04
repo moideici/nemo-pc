@@ -369,7 +369,17 @@ emo-https`.
 - **Rendu natif** (`SvgScene.cs`, sans dépendance ni navigateur) : g, path, circle, ellipse, rect, text, dégradé radial. Le décor est figé (pas d'animation), donc compatible « Réduire les animations ».
 - **Progression** : le PC ne compte rien lui-même, les exercices se jouent sur le site, qui enregistre `decor:<fête>:<année>` dans les préférences du profil. L'app les lit (`GET /api/me/prefs`) et garde une copie locale (`local-prefs.json`, champ `Decor`) fusionnée par le maximum de chaque compteur : le décor ne recule jamais et s'affiche hors ligne.
 - Logique pure et testée : `DecorCatalog.cs`, `DecorProgress.cs` (`tests/NemoPc.Tests/DecorTests.cs`). Aperçu de développement : `NEMO_PREVIEW_TODAY=2026-12-24 NEMO_PREVIEW_DECOR=14,3 dotnet run --project src/NemoPc -- --preview home --shot noel.png`.
-- Pas encore fait : thèmes natifs complets (polices, fonds quadrillés, ombres floues, fenêtres de séance).
+- Thèmes natifs complets (06/11/2026) : voir « Thèmes d'écran » ci-dessous.
+
+### Fonds, lueurs et polices des thèmes (06/11/2026)
+
+Les thèmes d'écran reprennent ce que le site peint en CSS (`ThemeStyle` dans `NativeThemes.cs`, pur et testé) :
+
+- **Fonds** (`ThemeBackground`) : quadrillé pour Cahier (26 px), Plan bleu (28 px) et Néon (34 px), dégradé vertical pour Crépuscule, ciel étoilé pour Cosmos. Peints en `DrawingBrush` / `LinearGradientBrush` sur l'accueil, les réglages et les fenêtres qui prennent le fond de la charte (`Charte.PageBrush`, `Charte.GridBrush`).
+- **Lueur floue** (`GlowColor`, `GlowBlur`, `ParseGlow`) : Néon et Cosmos (`--shadow` avec un flou) entourent les cartes d'un `DropShadowEffect` à la place de l'ombre dure. Jamais avec « Réduire les animations » ni en mouvement réduit (`Charte.GlowEffect`).
+- **Polices** : `hand` (Segoe Print), `serif` (Georgia), `impact`, `mono` (DM Mono), déjà appliquées par `Charte`.
+- Les fenêtres de séance et de verrou utilisent les mêmes pinceaux de la charte : le thème les atteint sans toucher à la logique de blocage.
+- Limite : les boutons gardent leur ombre dure (pas de lueur sur les contrôles), et la police manuscrite peut rogner un libellé long.
 
 ## Garde-fous (pour ne jamais t'enfermer)
 

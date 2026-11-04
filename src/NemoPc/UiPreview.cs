@@ -114,7 +114,7 @@ internal static class UiPreview
             [new NemoPc.Core.Api.TaughtItem("Maths", DateTime.Today.ToString("yyyy-MM-dd"), true, "Le discriminant : exercices 12 à 15 p.84"), new NemoPc.Core.Api.TaughtItem("SVT", DateTime.Today.ToString("yyyy-MM-dd"), true, "Les enzymes digestives")]);
         var w = new Window { Title = "Aperçu — accueil", Width = 1000, Height = 1500, WindowStartupLocation = WindowStartupLocation.CenterScreen };
         Charte.StyleWindow(w);
-        w.Background = Charte.BgBrush;
+        w.Background = Charte.PageBrush;
         var scroll = new ScrollViewer { Content = new Border { Padding = new Thickness(28, 24, 28, 24), Child = dashboard.Build() }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         // NEMO_PREVIEW_SCROLL=900 : montre le bas de l'accueil dans la capture.
         if (double.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_SCROLL"), out var offset)) w.Loaded += (_, _) => scroll.ScrollToVerticalOffset(offset);
@@ -268,7 +268,7 @@ internal static class UiPreview
     {
         var w = new Window { Title = title, Width = 900, Height = 1700, WindowStartupLocation = WindowStartupLocation.CenterScreen };
         Charte.StyleWindow(w);
-        w.Background = Charte.BgBrush;
+        w.Background = Charte.PageBrush;
         var page = new StackPanel { Margin = new Thickness(28, 24, 28, 24) };
         page.Children.Add(content);
         w.Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };

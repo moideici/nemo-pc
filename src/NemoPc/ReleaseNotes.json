@@ -1,5 +1,16 @@
 [
   {
+    "id": "2026-11-06-themes-complets",
+    "date": "2026-11-06",
+    "title": "Des thèmes qui ressemblent enfin à ceux du site",
+    "highlights": [
+      { "icon": "📐", "title": "Des fonds comme sur le site", "text": "Cahier, Plan bleu et Néon ont leur quadrillé, Crépuscule son dégradé orange et prune, Cosmos son ciel étoilé." },
+      { "icon": "✨", "title": "Une vraie lueur", "text": "Néon et Cosmos entourent maintenant les cartes d'une lueur floue, rose ou bleutée, à la place de l'ombre dure." },
+      { "icon": "✍️", "title": "Les bonnes polices", "text": "Écriture à la main pour Cahier et Tableau noir, empattements pour les thèmes classiques : le thème change aussi les lettres." },
+      { "icon": "🧊", "title": "Calme si tu veux", "text": "Avec « Réduire les animations », la lueur disparaît : les cartes restent nettes et sans effet." }
+    ]
+  },
+  {
     "id": "2026-11-06-decors-natifs",
     "date": "2026-11-06",
     "title": "Le décor de la fête grandit avec toi",

@@ -48,6 +48,7 @@ internal static class Charte
         _dark = style?.Dark ?? systemDark;
         _display = _body = null;
         _buttonTemplate = null;
+        _themedBackground = null;
         ThemeChanged?.Invoke();
     }
 
@@ -189,11 +190,13 @@ internal static class Charte
     {
         var g = new Grid();
         if (HasShadow) g.Children.Add(new Border { Margin = new Thickness(ShadowX, ShadowY, 0, 0), Background = B(shadow ?? ShadowColor), CornerRadius = new CornerRadius(Radius) });
-        g.Children.Add(new Border
+        var card = new Border
         {
             Margin = new Thickness(0, 0, ShadowX, ShadowY), Background = fill is { } f ? B(f) : CardBrush, BorderBrush = LineBrush,
             BorderThickness = new Thickness(Stroke), CornerRadius = new CornerRadius(Radius), Padding = new Thickness(padding), Child = content
-        });
+        };
+        if (GlowEffect() is { } glow) card.Effect = glow;
+        g.Children.Add(card);
         return g;
     }
 
@@ -290,16 +293,78 @@ internal static class Charte
     /// <summary>Applique le thème d'une fenêtre ordinaire (fond, texte, police, icône de la bulle).</summary>
     public static void StyleWindow(Window w)
     {
-        w.Background = BgBrush;
+        w.Background = PageBrush;
         w.Foreground = InkBrush;
         w.FontFamily = Body;
         w.UseLayoutRounding = true;
         try { w.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/app.ico")); } catch { /* icône facultative */ }
     }
 
-    /// <summary>Quadrillage fin du fond « papier » (accueil/hero de la charte).</summary>
+    /// <summary>
+    /// La lueur floue des thèmes Néon et Cosmos (« 0 0 14px rose ») sous forme d'effet WPF : jamais avec « Réduire les animations » (ni le mode de mouvement réduit), jamais sur un thème sans lueur.
+    /// Les cartes d'un thème à lueur n'ont pas d'ombre dure : la lueur la remplace.
+    /// </summary>
+    public static System.Windows.Media.Effects.DropShadowEffect? GlowEffect()
+    {
+        if (_style is not { HasGlow: true } st || !Motion.Enabled) return null;
+        var c = st.GlowColor!.Value;
+        var effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(c.R, c.G, c.B), BlurRadius = st.GlowBlur, ShadowDepth = 0, Opacity = c.A / 255.0 };
+        effect.Freeze();
+        return effect;
+    }
+
+    private static Brush? _themedBackground;
+
+    /// <summary>Le fond du thème : quadrillé (Cahier, Plan bleu, Néon), dégradé (Crépuscule) ou étoiles (Cosmos) ; null pour un thème sans fond particulier.</summary>
+    public static Brush? ThemedBackground()
+    {
+        if (_style?.Background is not { } bg) return null;
+        return _themedBackground ??= BuildThemedBackground(bg);
+    }
+
+    /// <summary>Le fond d'une page : celui du thème s'il en a un, sinon la couleur unie du thème.</summary>
+    public static Brush PageBrush => ThemedBackground() ?? BgBrush;
+
+    private static Brush BuildThemedBackground(ThemeBackground bg)
+    {
+        Brush brush;
+        switch (bg.Kind)
+        {
+            case ThemeBackground.Gradient:
+                brush = new LinearGradientBrush(From(bg.From ?? default), From(bg.To ?? default), 90);
+                break;
+            case ThemeBackground.Stars:
+            {
+                // un ciel étoilé : quelques points de taille et de teinte différentes, répétés sur une tuile de 180 px
+                var g = new DrawingGroup();
+                g.Children.Add(new GeometryDrawing(B(Bg), null, new RectangleGeometry(new Rect(0, 0, 180, 180))));
+                (double X, double Y, double R, string C)[] stars = [(20, 30, 1.5, "#FFFFFF"), (90, 80, 1, "#CFD6FF"), (160, 20, 1.5, "#FFFFFF"), (60, 140, 1, "#B9C2FF"), (130, 120, 1.5, "#FFFFFF"), (40, 100, 0.8, "#FFFFFF"), (150, 165, 1, "#CFD6FF")];
+                foreach (var s in stars) g.Children.Add(new GeometryDrawing(B(Hex(s.C)), null, new EllipseGeometry(new Point(s.X, s.Y), s.R, s.R)));
+                var tile = new DrawingBrush(g) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 180, 180), ViewportUnits = BrushMappingMode.Absolute };
+                tile.Freeze();
+                return tile;
+            }
+            default:
+            {
+                var step = Math.Max(8, bg.Step);
+                var line = B(From(bg.Line ?? default));
+                var g = new DrawingGroup();
+                g.Children.Add(new GeometryDrawing(B(Bg), null, new RectangleGeometry(new Rect(0, 0, step, step))));
+                g.Children.Add(new GeometryDrawing(line, null, new RectangleGeometry(new Rect(0, 0, step, 1))));
+                g.Children.Add(new GeometryDrawing(line, null, new RectangleGeometry(new Rect(0, 0, 1, step))));
+                var tile = new DrawingBrush(g) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, step, step), ViewportUnits = BrushMappingMode.Absolute };
+                tile.Freeze();
+                return tile;
+            }
+        }
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <summary>Quadrillage fin du fond « papier » (accueil/hero de la charte), ou le fond du thème choisi.</summary>
     public static Brush GridBrush()
     {
+        if (ThemedBackground() is { } themed) return themed;
         var line = B(IsDark ? Color.FromArgb(0x18, 0xF3, 0xF2, 0xEC) : Color.FromArgb(0x16, 0x11, 0x16, 0x1F));
         var g = new DrawingGroup();
         g.Children.Add(new GeometryDrawing(BgBrush, null, new RectangleGeometry(new Rect(0, 0, 32, 32))));
