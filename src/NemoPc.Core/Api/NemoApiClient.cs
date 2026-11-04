@@ -76,6 +76,25 @@ public sealed class NemoApiClient
         }
     }
 
+    /// <summary>La progression des décors de fête du profil (préférences « decor:fête:année », écrites par le site quand l'élève répond). Serveur injoignable : exception, l'appelant garde sa copie.</summary>
+    public async Task<Dictionary<string, Startup.DecorProgress>> GetDecorProgressAsync(CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/me/prefs");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
+        try
+        {
+            using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) throw new NemoApiException((int)response.StatusCode, ExtractError(body, response));
+            return Startup.DecorProgress.ParsePrefs(body);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            if (ct.IsCancellationRequested) throw;
+            throw new NemoApiException(0, "Serveur injoignable : " + ex.Message);
+        }
+    }
+
     /// <summary>« Mon espace » : les chiffres de l'accueil en une réponse (GET /api/me/overview). Un serveur plus ancien répond 404 : l'appelant garde l'accueil sans chiffres.</summary>
     public async Task<Overview> GetOverviewAsync(CancellationToken ct = default)
     {

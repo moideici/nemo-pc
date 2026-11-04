@@ -179,6 +179,9 @@ internal sealed class SessionRunner
 
     /// <summary>Les chiffres de l'accueil (GET /api/me/overview) ; lève NemoApiException si le serveur ne répond pas ou ne connaît pas encore cette route.</summary>
     public Task<Overview> GetOverviewAsync() => _api.GetOverviewAsync();
+
+    /// <summary>La progression des décors de fête (préférences du profil), pour la carte du décor sur l'accueil.</summary>
+    public Task<Dictionary<string, Core.Startup.DecorProgress>> GetDecorProgressAsync() => _api.GetDecorProgressAsync();
     public string DeviceId => _state.DeviceId;
 
     /// <summary>Voir <see cref="StateStore.AutostartOptOut"/> (un seul propriétaire du fichier d'état : ce runner).</summary>

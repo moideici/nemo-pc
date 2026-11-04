@@ -1,5 +1,16 @@
 [
   {
+    "id": "2026-11-05-decors-natifs",
+    "date": "2026-11-05",
+    "title": "Le décor de la fête grandit avec toi",
+    "highlights": [
+      { "icon": "🎄", "title": "Un décor par fête", "text": "Pendant une fête, l'accueil montre son décor : le sapin de Noël qui se décore, les cadeaux, les feux d'artifice… les 21 fêtes du site y sont." },
+      { "icon": "✅", "title": "Il suit tes réponses", "text": "Chaque bonne réponse et chaque exercice terminé sur le site le font grandir ; l'app lit ta progression et la garde même hors ligne." },
+      { "icon": "🔍", "title": "Aperçu dans les réglages", "text": "Réglages → Apparence montre le décor complet de chaque fête, pour savoir ce qui t'attend." },
+      { "icon": "🧊", "title": "Calme par nature", "text": "Le décor est dessiné sans animation : il ne gêne pas, et respecte « Réduire les animations »." }
+    ]
+  },
+  {
     "id": "2026-11-06-themes-de-fete",
     "date": "2026-11-06",
     "title": "Des thèmes de fête qui s'invitent tout seuls",

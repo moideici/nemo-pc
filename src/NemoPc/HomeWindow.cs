@@ -567,13 +567,29 @@ internal sealed class HomeWindow : Window
     }
 
     /// <summary>Relit les chiffres de l'accueil ; l'accueil ne se redessine que si quelque chose a changé (sinon la saisie en cours serait perdue).</summary>
+    /// <summary>Le décor de la fête : la progression du site (jamais bloquant : sans réponse, la copie locale reste).</summary>
+    private async Task<bool> RefreshDecorAsync()
+    {
+        if (AppThemes.ActiveFestive is null) return false;
+        try
+        {
+            return DecorView.Absorb(await _runner.GetDecorProgressAsync());
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Progression du décor non lue : " + ex.Message);
+            return false;
+        }
+    }
+
     private async Task RefreshOverviewAsync()
     {
+        var decorChanged = await RefreshDecorAsync();
         try
         {
             var overview = await _runner.GetOverviewAsync();
             AppThemes.SetStreak(overview.StreakDays); // la série débloque les thèmes (le thème d'écran suit)
-            if (overview.Signature == _overviewSignature && _overview is not null) return;
+            if (overview.Signature == _overviewSignature && _overview is not null && !decorChanged) return;
             _overview = overview;
             _overviewSignature = overview.Signature;
         }

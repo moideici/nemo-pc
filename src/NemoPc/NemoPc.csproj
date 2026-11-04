@@ -36,6 +36,8 @@
   <ItemGroup>
     <!-- Notes de version affichées au premier lancement d'une nouvelle version (voir WhatsNewWindow) : une entrée en tête à chaque version visible. -->
     <EmbeddedResource Include="ReleaseNotes.json" LogicalName="ReleaseNotes.json" />
+    <!-- Décors de fête du site (21 scènes) : exportés par scripts/export-decors.mjs, dessinés nativement (voir DecorView / SvgScene). -->
+    <EmbeddedResource Include="Assets\decors.json.gz" LogicalName="decors.json.gz" />
   </ItemGroup>
 
   <ItemGroup>
