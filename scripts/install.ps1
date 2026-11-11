@@ -4,7 +4,7 @@
   compilée sur la machine (décision du 12/10/2026, même règle que les APK) : pousse ton code, attends le build, installe.
 
   Usage :  powershell -ExecutionPolicy Bypass -File scripts\install.ps1
-  Options: -Run <id>               un build précis (gh run list -R moidefr/nemo-pc) au lieu du dernier réussi
+  Options: -Run <id>               un build précis (gh run list -R moideici/nemo-pc) au lieu du dernier réussi
            -InstallDir <dossier>   (défaut : %LOCALAPPDATA%\Programs\NemoPc)
            -NoStart                ne lance pas l'application après l'installation
            -Silent                 mise à jour sans fenêtre ni question (c'est ce que lance le bouton « Mettre à jour » de l'app) : le résultat est écrit
@@ -29,7 +29,7 @@ function Write-UpdateResult([bool]$ok, [string]$message, [string]$version) {
 }
 $installedVersion = ''
 $restored = $false
-$repo = 'moidefr/nemo-pc'
+$repo = 'moideici/nemo-pc'
 $workflow = 'Nemo PC'
 
 # ---- 1. Télécharger AVANT de toucher à l'app en place : un échec ne laisse jamais le PC sans surveillance ----

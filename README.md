@@ -21,7 +21,7 @@ Dernière mise à jour: 27/10/2026
 - [Charte graphique](#charte-graphique)
 
 App Windows de révision espacée : elle lit ton **planning** sur le serveur
-[nemo-https](https://github.com/moidefr/nemo-https) (emploi du temps EcoleDirecte − tes plages indisponibles → créneaux de révision), et
+[nemo-https](https://github.com/moideici/nemo-https) (emploi du temps EcoleDirecte − tes plages indisponibles → créneaux de révision), et
 **à l'heure d'une session, elle verrouille le PC** — façon contrôle parental — jusqu'à ce que tu aies fini la
 session (ou que le créneau se termine).
 
@@ -40,10 +40,10 @@ verrou, démarrage auto) est en C#.
 
 | Brique | Dépôt | Rôle | Mise à jour |
 |---|---|---|---|
-| Serveur + site (Cloudflare) | moidefr/nemo-https | MCP, cours, planning, API | automatique par la CI à chaque fusion sur `master` |
-| App PC Windows | moidefr/nemo-pc | surveillance et blocage, sessions sur le PC | `scripts/install.ps1` (dernier build CI) |
-| App Android | moidefr/nemo-app | app téléphone | `scripts/update-app.ps1` (dernier APK construit par la CI) |
-| Charte + architecture | moidefr/nemo-docs | identité visuelle, vue d'ensemble (`ARCHITECTURE.md`) | n/a |
+| Serveur + site (Cloudflare) | moideici/nemo-https | MCP, cours, planning, API | automatique par la CI à chaque fusion sur `master` |
+| App PC Windows | moideici/nemo-pc | surveillance et blocage, sessions sur le PC | `scripts/install.ps1` (dernier build CI) |
+| App Android | moideici/nemo-app | app téléphone | `scripts/update-app.ps1` (dernier APK construit par la CI) |
+| Charte + architecture | moideici/nemo-docs | identité visuelle, vue d'ensemble (`ARCHITECTURE.md`) | n/a |
 
 `scripts/update-app.ps1` appartient à la brique Android ; il n'est pas dans ce dépôt PC.
 

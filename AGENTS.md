@@ -1,7 +1,7 @@
 # AGENTS.md — nemo-pc
 
 Règles pour les agents IA (Claude Code, Codex…) et pour toute personne qui travaille sur ce dépôt.
-Vue d'ensemble de Nemo : dépôt `moidefr/nemo-docs` (`ARCHITECTURE.md`).
+Vue d'ensemble de Nemo : dépôt `moideici/nemo-docs` (`ARCHITECTURE.md`).
 
 ## Commandes
 - Tests : `dotnet test -c Release` (SDK .NET 9, voir `global.json`).
