@@ -35,7 +35,7 @@ internal sealed class HomeDashboard
 {
     private static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
     // Même ordre que le site (ciel, rose, vert, jaune, corail) : une matière garde sa couleur partout.
-    private static readonly Color[] Accents = [Charte.Ciel, Charte.Rose, Charte.Vert, Charte.Jaune, Charte.Corail];
+    private static Color[] Accents => [Charte.Ciel, Charte.Rose, Charte.Vert, Charte.Jaune, Charte.Corail];
 
     private readonly Overview? _data;
     private readonly IReadOnlyList<TaughtItem> _taught;
@@ -381,7 +381,7 @@ internal sealed class HomeDashboard
             FrameworkElement bar = on
                 ? new Border
                 {
-                    Background = Charte.B(isToday ? Charte.Jaune : Charte.Ciel), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(8),
+                    Background = Charte.B(Charte.IsSobre ? (isToday ? Charte.Action : Color.FromArgb(150, Charte.Action.R, Charte.Action.G, Charte.Action.B)) : (isToday ? Charte.Jaune : Charte.Ciel)), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(8),
                     ToolTip = $"{date.ToString("dddd d MMMM", Fr)} : {count} exercice{(count > 1 ? "s" : "")}", Cursor = Cursors.Hand
                 }
                 : new System.Windows.Shapes.Rectangle
@@ -520,7 +520,7 @@ internal sealed class HomeDashboard
             exam.Children.Add(new TextBlock { Text = $"{e.Subject} — {e.Label}", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, Foreground = Charte.InkBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
             exam.Children.Add(Charte.Body14(e.TodaySession ? "Une séance du plan t'attend aujourd'hui." : "Ton plan est prêt.", muted: true));
             var progress = Math.Clamp(1 - e.DaysLeft / 14.0, 0.06, 1);
-            var fill = new Border { Background = Charte.B(Charte.Jaune), CornerRadius = new CornerRadius(5) };
+            var fill = new Border { Background = Charte.B(Charte.IsSobre ? Charte.Action : Charte.Jaune), CornerRadius = new CornerRadius(5) };
             var frame = new Border { BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(5), Child = new Grid { Children = { fill } } };
             fill.HorizontalAlignment = HorizontalAlignment.Left;
             frame.SizeChanged += (_, args) => fill.Width = Math.Max(0, (args.NewSize.Width - 4) * progress);
