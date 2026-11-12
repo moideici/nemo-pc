@@ -8,7 +8,7 @@ using NemoPc.Core.Startup;
 namespace NemoPc;
 
 /// <summary>
-/// Réglages → Apparence : le thème d'écran. Les 17 thèmes du site, débloqués par la SÉRIE DE JOURS ; « Auto » prend le dernier débloqué, ou on en choisit un précis
+/// Réglages → Apparence : le thème d'écran. Les 18 thèmes du site, débloqués par la SÉRIE DE JOURS ; « Auto » prend le dernier débloqué, ou on en choisit un précis
 /// (les thèmes pas encore débloqués montrent « encore N jours »). Chaque carte est un aperçu peint avec les couleurs, le rayon et le trait du thème. Appliqué à chaud :
 /// l'accueil et les réglages se redessinent tout de suite, les autres fenêtres le prennent à leur prochaine ouverture.
 /// </summary>
@@ -44,7 +44,31 @@ internal static class AppearanceSettingsUi
         page.Children.Add(wrap);
         page.Children.Add(Ui.Hint($"Thème appliqué en ce moment : {applied.Name}{(festive is not null ? " (fête en cours)" : "")}. Les couleurs, le rayon des coins, l'épaisseur des traits et l'ombre suivent le thème ; une ombre floue ou un fond quadrillé du site sont simplifiés dans l'app.", 4));
         page.Children.Add(FestivePanel(festive, rebuild));
+        if (applied.Id == "sobre")
+        {
+            page.Children.Add(ChoicePanel("Police", "Choisis la police de l'accueil et des réglages.",
+                [("default", "Charte Nemo"), ("serif", "Georgia"), ("system", "Segoe UI"), ("mono", "DM Mono")],
+                LocalPrefs.Current.FontFamily, AppThemes.SetFont, rebuild, Charte.Ciel));
+            page.Children.Add(ChoicePanel("Animations", "Aucune, discrètes ou plus marquées sur l'accueil.",
+                [("none", "Aucune"), ("sobre", "Sobre"), ("marked", "Marquée")],
+                LocalPrefs.Current.AnimLevel, AppThemes.SetAnimLevel, rebuild, Charte.Vert));
+        }
         return page;
+    }
+
+    private static UIElement ChoicePanel(string title, string help, (string Key, string Label)[] choices, string selected, Action<string> save, Action rebuild, Color accent)
+    {
+        var content = new StackPanel();
+        content.Children.Add(Ui.Hint(help, 6));
+        var picker = new ComboBox { FontFamily = Charte.Body, FontSize = 14, MinWidth = 180, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
+        foreach (var choice in choices) picker.Items.Add(new ComboBoxItem { Content = choice.Label, Tag = choice.Key });
+        picker.SelectedIndex = Math.Max(0, Array.FindIndex(choices, c => c.Key == selected));
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedItem is ComboBoxItem { Tag: string key }) { save(key); rebuild(); }
+        };
+        content.Children.Add(picker);
+        return Ui.Panel(title, help, content, accent);
     }
 
     private static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");

@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-11-13-theme-sobre",
+    "date": "2026-11-13",
+    "title": "Un thème Sobre pour commencer",
+    "highlights": [
+      { "icon": "🎨", "title": "Sobre dès le départ", "text": "Le nouveau thème calme et lisible est choisi par défaut. Les thèmes de fête continuent de s'afficher en priorité." },
+      { "icon": "🔤", "title": "Choisis ta police", "text": "Sous le thème Sobre, tu peux choisir la police de la charte, Georgia, Segoe UI ou DM Mono." },
+      { "icon": "✨", "title": "Règle les animations", "text": "Choisis aucune animation, une entrée discrète ou une entrée plus marquée sur l'accueil." }
+    ]
+  },
+  {
     "id": "2026-11-06-maj-silencieuse",
     "date": "2026-11-06",
     "title": "Mise à jour sans fenêtre",

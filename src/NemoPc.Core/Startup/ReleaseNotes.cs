@@ -82,7 +82,11 @@ public sealed record LocalPrefsData
     public string? LastSeenNotesId { get; init; }
     public bool ReduceMotion { get; init; }
     /// <summary>Le thème d'écran choisi : « auto » (le dernier débloqué), ou l'id d'un thème (voir <see cref="NativeThemes"/>).</summary>
-    public string ThemeChoice { get; init; } = NativeThemes.Auto;
+    public string ThemeChoice { get; init; } = "sobre";
+    /// <summary>Police du thème Sobre : default, serif, system ou mono.</summary>
+    public string FontFamily { get; init; } = "default";
+    /// <summary>Niveau d'animation du thème Sobre : none, sobre ou marked.</summary>
+    public string AnimLevel { get; init; } = "sobre";
     /// <summary>« Thèmes de fête automatiques » : pendant une fête (Noël, Halloween…), son thème passe au-dessus des autres (voir <see cref="NativeThemeEvents"/>). Activé par défaut.</summary>
     public bool FestiveThemes { get; init; } = true;
     /// <summary>La dernière série de jours connue (/api/me/overview) : le thème s'applique dès le lancement, avant que les chiffres arrivent.</summary>

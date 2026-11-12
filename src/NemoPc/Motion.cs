@@ -13,6 +13,7 @@ internal static class Motion
 {
     /// <summary>Faux = aucun mouvement (réglage Windows ou mode confort du profil).</summary>
     public static bool Enabled => SystemParameters.ClientAreaAnimation && PrefsState.Current.Comfort.Motion != "reduced" && !LocalPrefs.Current.ReduceMotion;
+    private static bool SobreEnabled => Enabled && AppThemes.Current.Id == "sobre" && LocalPrefs.Current.AnimLevel != "none";
 
     private static readonly IEasingFunction Out = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly IEasingFunction Spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.55 };
@@ -21,6 +22,37 @@ internal static class Motion
     public static IEasingFunction OutEase => Out;
     public static IEasingFunction SpringEase => Spring;
     public static IEasingFunction ElasticEase => Elastic;
+
+    /// <summary>Entrée en cascade réservée à l'accueil du thème Sobre.</summary>
+    public static void HomeCascade(IEnumerable<UIElement> elements)
+    {
+        if (!SobreEnabled) return;
+        var marked = LocalPrefs.Current.AnimLevel == "marked";
+        var duration = marked ? 672 : 420;
+        var distance = marked ? 16 : 8;
+        var i = 0;
+        foreach (var element in elements) RevealHome(element, i++ * 45, distance, duration);
+    }
+
+    private static void RevealHome(UIElement element, int delayMs, double fromY, int durationMs)
+    {
+        var move = new TranslateTransform(0, fromY);
+        element.RenderTransform = Combine(element.RenderTransform, move);
+        element.Opacity = 0;
+        var begin = TimeSpan.FromMilliseconds(delayMs);
+        var length = TimeSpan.FromMilliseconds(durationMs);
+        var fade = new DoubleAnimation(0, 1, length) { BeginTime = begin, EasingFunction = Out };
+        var slide = new DoubleAnimation(fromY, 0, length) { BeginTime = begin, EasingFunction = Out };
+        fade.Completed += (_, _) => { element.BeginAnimation(UIElement.OpacityProperty, null); element.Opacity = 1; };
+        element.BeginAnimation(UIElement.OpacityProperty, fade);
+        move.BeginAnimation(TranslateTransform.YProperty, slide);
+    }
+
+    /// <summary>Respiration infinie uniquement pour le point d'état de session, en niveau « marquée ».</summary>
+    public static void HomeBreathe(FrameworkElement element)
+    {
+        if (SobreEnabled && LocalPrefs.Current.AnimLevel == "marked") Breathe(element, 0.025, 2400);
+    }
 
     /// <summary>Fait apparaître l'élément (fondu + léger glissement vers le haut) après <paramref name="delayMs"/>.</summary>
     public static void Reveal(UIElement element, int delayMs = 0, double fromY = 14, int durationMs = 380)

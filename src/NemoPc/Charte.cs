@@ -52,6 +52,12 @@ internal static class Charte
         ThemeChanged?.Invoke();
     }
 
+    internal static void RefreshFonts()
+    {
+        _display = _body = null;
+        ThemeChanged?.Invoke();
+    }
+
     private static Color Hex(string h) => (Color)ColorConverter.ConvertFromString(h);
 
     // Fluos (identiques en clair et en sombre) ; le texte dessus est TOUJOURS EncreFixe.
@@ -143,8 +149,16 @@ internal static class Charte
         _ => null
     };
 
-    public static FontFamily Display => _display ??= (_style is { } st ? Themed(st.DisplayFont) : null) ?? Family("Bricolage Grotesque ExtraBold 14pt", "Segoe UI Black");
-    public static FontFamily Body => _body ??= (_style is { } st ? Themed(st.BodyFont) : null) ?? Family("Atkinson Hyperlegible", "Segoe UI");
+    private static FontFamily? SobreFont() => LocalPrefs.Current.FontFamily switch
+    {
+        "serif" => new FontFamily("Georgia, Times New Roman"),
+        "system" => new FontFamily("Segoe UI"),
+        "mono" => Mono,
+        _ => null
+    };
+
+    public static FontFamily Display => _display ??= (_themeId == "sobre" ? SobreFont() : null) ?? (_style is { } st ? Themed(st.DisplayFont) : null) ?? Family("Bricolage Grotesque ExtraBold 14pt", "Segoe UI Black");
+    public static FontFamily Body => _body ??= (_themeId == "sobre" ? SobreFont() : null) ?? (_style is { } st ? Themed(st.BodyFont) : null) ?? Family("Atkinson Hyperlegible", "Segoe UI");
     public static FontFamily Mono => _mono ??= Family("DM Mono", "Consolas");
 
     // ---- Texte ---------------------------------------------------------------------------------------------------

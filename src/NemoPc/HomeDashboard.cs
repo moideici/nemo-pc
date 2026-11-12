@@ -130,9 +130,14 @@ internal sealed class HomeDashboard
         var root = new StackPanel();
         root.Children.Add(top);
         root.Children.Add(lower);
-        Motion.Cascade(new List<UIElement> { hero, week, subjects, phiby }, 70);
-        Motion.Cascade(leftBlocks.Concat(sideBlocks), 60, 320);
-        Motion.Breathe(_start, 0.018, 2600);
+        if (AppThemes.Current.Id == "sobre")
+            Motion.HomeCascade(new List<UIElement> { hero, week, subjects, phiby }.Concat(leftBlocks).Concat(sideBlocks));
+        else
+        {
+            Motion.Cascade(new List<UIElement> { hero, week, subjects, phiby }, 70);
+            Motion.Cascade(leftBlocks.Concat(sideBlocks), 60, 320);
+            Motion.Breathe(_start, 0.018, 2600);
+        }
         Tick();
         return root;
     }

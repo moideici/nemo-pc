@@ -55,7 +55,7 @@ public sealed record ThemeBackground(string Kind, Rgba? Line, double Step, Rgba?
 }
 
 /// <summary>
-/// Les thèmes natifs : le catalogue du site (17 thèmes débloqués par la SÉRIE DE JOURS), le choix (« auto » = le dernier débloqué, ou un thème précis tant qu'il est
+/// Les thèmes natifs : le catalogue du site (18 thèmes débloqués par la SÉRIE DE JOURS), le choix (« auto » = le dernier débloqué, ou un thème précis tant qu'il est
 /// débloqué) et la traduction des variables CSS en un <see cref="ThemeStyle"/> que l'app peint. Pur et testé ; la série vient de /api/me/overview (<c>streakDays</c>).
 /// Limites des fenêtres natives : une ombre floue (« 0 0 14px … ») n'est pas reproduite (pas d'ombre) ; les fonds quadrillés ou dégradés ne sont pas repris.
 /// </summary>
@@ -64,6 +64,7 @@ public static class NativeThemes
     public static readonly IReadOnlyList<NativeTheme> Catalog =
     [
         new("", "Charte Nemo", 0, "Le style d'origine : contours francs, couleurs vives.", false, ["#FCFAF4", "#FFFFFF", "#F5EA4D"], new Dictionary<string, string> {  }),
+        new("sobre", "Sobre", 0, "Un thème calme, lisible et sans effets superflus.", false, ["#F2F4F5", "#FBFBFC", "#2F5D7C"], new Dictionary<string, string> { }),
         new("epure", "Épuré", 1, "Presque rien : du blanc et du texte.", false, ["#FFFFFF", "#FFFFFF", "#CFCABB"], new Dictionary<string, string> { ["--bg"] = "#FFFFFF", ["--bg-card"] = "#FFFFFF", ["--line"] = "#CFCABB", ["--border"] = "#E6E2D6", ["--radius"] = "10px", ["--stroke"] = "1.5px", ["--shadow"] = "none", ["--grid"] = "transparent", ["--text-secondary"] = "#5A6272" }),
         new("pastel", "Pastel", 3, "Doux, arrondi, violet.", false, ["#FFF7FB", "#FFFFFF", "#8A5CF6"], new Dictionary<string, string> { ["--bg"] = "#FFF7FB", ["--bg-card"] = "#FFFFFF", ["--text"] = "#3A2B4D", ["--text-secondary"] = "#6A5A80", ["--line"] = "#3A2B4D", ["--border"] = "#EBD8EA", ["--accent"] = "#8A5CF6", ["--on-accent"] = "#FFFFFF", ["--accent-bg"] = "#EFE6FF", ["--radius"] = "22px", ["--stroke"] = "1.5px", ["--shadow"] = "0 6px 0 rgba(138, 92, 246, 0.18)", ["--grid"] = "transparent" }),
         new("cahier", "Cahier", 5, "Papier quadrillé et écriture à la main.", false, ["#FBF8EE", "#FFFEF8", "#1B2A5C"], new Dictionary<string, string> { ["--bg"] = "#FBF8EE", ["--bg-card"] = "#FFFEF8", ["--text"] = "#1B2A5C", ["--text-secondary"] = "#3D4D80", ["--line"] = "#1B2A5C", ["--border"] = "#C9D9EE", ["--accent"] = "#1B2A5C", ["--on-accent"] = "#FBF8EE", ["--radius"] = "4px", ["--shadow"] = "2px 2px 0 rgba(27, 42, 92, 0.25)", ["--grid"] = "#C9D9EE", ["--font-body"] = "hand", ["--font-display"] = "hand" }),
@@ -124,11 +125,17 @@ public static class NativeThemes
     private static readonly ThemeStyle BaseDark = new(true, C("#0E141F"), C("#1A2230"), C("#F3F2EC"), C("#B8BCC6"), C("#F3F2EC"), C("#2A3345"), C("#7DAAFD"), C("#11161F"), C("#22304A"),
         14, 2, 3, 3, C("#F3F2EC"), "default", "default");
 
+    private static readonly ThemeStyle SobreLight = new(false, C("#F2F4F5"), C("#FBFBFC"), C("#14202B"), C("#5B6975"), C("#D9DEE2"), C("#7C8995"), C("#2F5D7C"), C("#FFFFFF"), C("#E3ECF2"),
+        8, 1, 0, 0, null, "default", "default");
+    private static readonly ThemeStyle SobreDark = new(true, C("#0F1418"), C("#151C22"), C("#E6ECF0"), C("#93A1AD"), C("#26313A"), C("#66788A"), C("#7FB0D0"), C("#0F1418"), C("#1B2A35"),
+        8, 1, 0, 0, null, "default", "default");
+
     private static Rgba C(string hex) => Rgba.Parse(hex)!.Value;
 
     /// <summary>Les variables d'un thème traduites pour l'app. <paramref name="systemDark"/> : le thème Windows, qui décide du clair/sombre de la charte d'origine (id vide) ; un autre thème impose le sien.</summary>
     public static ThemeStyle Style(NativeTheme theme, bool systemDark)
     {
+        if (theme.Id == "sobre") return systemDark ? SobreDark : SobreLight;
         var dark = theme.Id.Length == 0 ? systemDark : theme.Dark;
         var s = dark ? BaseDark : BaseLight;
         if (theme.Id.Length == 0) return s;
@@ -150,6 +157,15 @@ public static class NativeThemes
             Background = BackgroundOf(theme, Color("--bg", s.Bg)), GlowColor = glow?.Color, GlowBlur = glow?.Blur ?? 0
         };
     }
+
+    /// <summary>Traduit une clé de police en famille système, sans dépendance WPF.</summary>
+    public static string FontFamilyForKey(string? key) => key switch
+    {
+        "serif" => "Georgia",
+        "system" => "Segoe UI",
+        "mono" => "DM Mono",
+        _ => "default"
+    };
 
     // Les fonds que le site peint avec du CSS (quadrillé, dégradé, étoiles) : repris ici pour les thèmes qui en ont un. Seuls Cahier, Plan bleu et Néon ont un quadrillé de fond sur le site (la couleur vient de --grid) ; les autres thèmes gardent leur couleur unie.
     private static readonly Dictionary<string, double> GridStep = new() { ["cahier"] = 26, ["blueprint"] = 28, ["neon"] = 34 };

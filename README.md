@@ -139,7 +139,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   carte bleue **Demander à Phiby** (champ + raccourci) ; en dessous les chiffres de la semaine et « aujourd'hui ». Aucune valeur inventée : sans chiffres, les cartes le disent. Contours 2 px, rayon 14,
   ombre dure 3 px, polices embarquées (repli système). **Réglages** : quatre sections (Profil, Sessions et IA, Apparence, Système) en cartes à contour franc, avec des liens vers les pages Phiby et Protection (blocage).
   Aperçus : `NemoPc.exe --preview home|apparence --shot f.png` (`NEMO_PREVIEW_THEME=neon` pour un thème).
-- **Thèmes d'écran natifs** : le catalogue du site (`nemo-https/src/themes.js`, 17 thèmes, paliers de **série de jours** : 0, 1, 3, 5, 7, 10, 14, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200) porté en C# pur et testé
+- **Thèmes d'écran natifs** : le catalogue du site (`nemo-https/src/themes.js`, 18 thèmes, dont Sobre accessible dès le jour 0, paliers de **série de jours** : 0, 1, 3, 5, 7, 10, 14, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200) porté en C# pur et testé
   (`Core/Startup/NativeThemes.cs` : `Resolve(choix, série)` = « auto » (dernier débloqué) ou un thème précis tant qu'il est débloqué, `Style` traduit les variables CSS --bg --bg-card --text --text-secondary --line
   --border --accent --on-accent --accent-bg --radius --stroke --shadow et les polices). `Charte` applique couleurs, rayon, trait, ombre dure et polices (`Charte.ApplyTheme`, `AppThemes`) ; l'accueil et les
   réglages se redessinent à chaud, les autres fenêtres (séance, verrou…) prennent le thème à leur prochaine ouverture. La série vient de `streakDays` (/api/me/overview), gardée dans
@@ -624,3 +624,7 @@ ou `NEMO_THEME=dark|light`), polices embarquées dans `src/NemoPc/Assets/Fonts` 
 (`scripts/make-icon.ps1` régénère `app.ico`). Aperçu sans verrou :
 `NemoPc.exe --preview settings|resume|confirm|cover|lockbar|tray --theme dark|light --shot fichier.png`.
 Les notifications (bulles Windows) et les pages web (WebView2) ne sont pas stylables ici.
+
+## Thème Sobre (13/11/2026)
+
+Les nouveaux profils commencent avec le thème **Sobre**, clair ou sombre selon Windows, sans ombre ni lueur. Les choix déjà enregistrés, dont « Auto », restent inchangés et les thèmes de fête gardent la priorité. Dans Réglages → Apparence, le thème Sobre permet de choisir la police (charte, Georgia, Segoe UI ou DM Mono) et le niveau d'animation (aucune, sobre ou marquée). « Réduire les animations », le réglage de mouvement réduit du profil et l'option Windows coupent les animations.
