@@ -149,11 +149,11 @@ internal static class Charte
         _ => null
     };
 
-    private static FontFamily? SobreFont() => LocalPrefs.Current.FontFamily switch
+    private static FontFamily? SobreFont() => NativeThemes.FontFamilyForKey(LocalPrefs.Current.FontFamily) switch
     {
-        "serif" => new FontFamily("Georgia, Times New Roman"),
-        "system" => new FontFamily("Segoe UI"),
-        "mono" => Mono,
+        "Georgia" => new FontFamily("Georgia, Times New Roman"),
+        "Segoe UI" => new FontFamily("Segoe UI"),
+        "DM Mono" => Mono,
         _ => null
     };
 

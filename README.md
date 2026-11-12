@@ -628,3 +628,7 @@ Les notifications (bulles Windows) et les pages web (WebView2) ne sont pas styla
 ## Thème Sobre (13/11/2026)
 
 Les nouveaux profils commencent avec le thème **Sobre**, clair ou sombre selon Windows, sans ombre ni lueur. Les choix déjà enregistrés, dont « Auto », restent inchangés et les thèmes de fête gardent la priorité. Dans Réglages → Apparence, le thème Sobre permet de choisir la police (charte, Georgia, Segoe UI ou DM Mono) et le niveau d'animation (aucune, sobre ou marquée). « Réduire les animations », le réglage de mouvement réduit du profil et l'option Windows coupent les animations.
+
+Sur l'accueil Sobre, les matières gardent chacune leur teinte claire ou sombre : maths, français, SVT, histoire-géo, langues, physique-chimie/technologie, arts et EPS. La classification ignore accents et majuscules ; une matière inconnue reste neutre. Les barres utilisent la pastille de la palette matière, les libellés sa paire fond/encre.
+
+Les cartes entrent en cascade (420 ms, décalage de 45 ms, glissement de 8 px), les barres de semaine et de matière poussent, l'anneau de note se trace et les compteurs montent en 700 ms. Une seule courbe CubicEase Out, sans rebond. En mode marqué, l'entrée et les barres durent 672 ms, le décalage passe à 72 ms et le glissement à 16 px ; seul le point « session » respire en boucle. Aucune animation ajoutée au verrou ou au blocage. Le dépôt PC ne contient pas l'interface Android « Teste-moi ».

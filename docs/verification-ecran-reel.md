@@ -24,6 +24,9 @@ dotnet run --project src/NemoPc -- --preview home --shot accueil.png
 
 ## À contrôler à la main (non vérifiable depuis cette session)
 
+- [ ] **Sobre** : vérifier clair/sombre Windows, les huit teintes matière (dont EPS et Éducation physique et sportive), matière inconnue neutre, et les quatre polices. Changer de thème puis revenir : accueil complet, navigation utilisable.
+- [ ] **Animations Sobre** : cascade, barres, anneau et compteurs aux trois niveaux ; seul le point session respire en marqué. Activer « Réduire les animations », le mouvement réduit du profil ou désactiver les animations Windows pendant un mouvement : état final immédiat. Vérifier aussi navigation, fermeture et redimensionnement pendant les animations.
+
 À cocher à chaque version qui touche le verrou, le focus ou les fenêtres. Chaque ligne dit quoi faire et ce qu'on doit voir.
 
 - [ ] **Mode focus, un écran** : lancer une séance de 15 min. Le verrou couvre l'écran, la barre du haut montre le temps restant, « Déverrouiller » n'est proposé qu'après la fin ou avec une sortie d'urgence.

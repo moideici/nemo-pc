@@ -16,8 +16,9 @@ internal sealed class RingMark : FrameworkElement
     private readonly Brush _arc;
     private readonly Brush _track;
     private readonly Brush _text;
+    private double _progress = 1;
 
-    public RingMark(double? ratio, double size, double stroke, string? label = null, Brush? textBrush = null, bool onFluo = false)
+    public RingMark(double? ratio, double size, double stroke, string? label = null, Brush? textBrush = null, bool onFluo = false, bool animateHome = false)
     {
         _ratio = ratio is null ? 0 : Math.Clamp(ratio.Value, 0, 1);
         _stroke = stroke;
@@ -29,6 +30,7 @@ internal sealed class RingMark : FrameworkElement
         _text = textBrush ?? (onFluo ? Charte.FixedInkBrush : Charte.InkBrush);
         if (_arc.CanFreeze) _arc.Freeze();
         _track.Freeze();
+        if (animateHome) Motion.HomeProgress(this, value => { _progress = value; InvalidateVisual(); }, counter: true);
     }
 
     /// <summary>La couleur d'une zone : au moins 75 % vert, au moins 50 % jaune foncé, en dessous corail ; sans valeur : gris.</summary>
@@ -46,13 +48,14 @@ internal sealed class RingMark : FrameworkElement
         var radius = (size - _stroke) / 2;
         var center = new Point(ActualWidth / 2, ActualHeight / 2);
         dc.DrawEllipse(null, new Pen(_track, _stroke), center, radius, radius);
-        if (_ratio > 0.0005)
+        var ratio = _ratio * _progress;
+        if (ratio > 0.0005)
         {
             var pen = new Pen(_arc, _stroke) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-            if (_ratio >= 0.999) dc.DrawEllipse(null, pen, center, radius, radius);
+            if (ratio >= 0.999) dc.DrawEllipse(null, pen, center, radius, radius);
             else
             {
-                var angle = _ratio * 2 * Math.PI;
+                var angle = ratio * 2 * Math.PI;
                 var start = new Point(center.X, center.Y - radius);
                 var end = new Point(center.X + radius * Math.Sin(angle), center.Y - radius * Math.Cos(angle));
                 var figure = new PathFigure { StartPoint = start, IsClosed = false };
