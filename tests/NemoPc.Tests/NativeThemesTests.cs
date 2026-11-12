@@ -5,16 +5,17 @@ namespace NemoPc.Tests;
 public class NativeThemesTests
 {
     [Fact]
-    public void Le_catalogue_a_les_17_themes_du_site_dans_l_ordre_des_paliers()
+    public void Le_catalogue_a_les_18_themes_dans_l_ordre_des_paliers()
     {
-        Assert.Equal(17, NativeThemes.Catalog.Count);
+        Assert.Equal(18, NativeThemes.Catalog.Count);
         Assert.Equal("", NativeThemes.Catalog[0].Id);
         Assert.Equal(0, NativeThemes.Catalog[0].Days);
         Assert.Equal(NativeThemes.Catalog.Select(t => t.Days).OrderBy(d => d), NativeThemes.Catalog.Select(t => t.Days));
         Assert.Equal(NativeThemes.Catalog.Count, NativeThemes.Catalog.Select(t => t.Id).Distinct().Count());
         Assert.Equal(200, NativeThemes.Catalog[^1].Days);
-        Assert.Equal(["epure", "pastel", "cahier", "tableau", "blueprint", "terminal", "arcade", "sable", "neon", "foret", "ocean", "crepuscule", "or", "cosmos", "glace", "encre"],
+        Assert.Equal(["sobre", "epure", "pastel", "cahier", "tableau", "blueprint", "terminal", "arcade", "sable", "neon", "foret", "ocean", "crepuscule", "or", "cosmos", "glace", "encre"],
             NativeThemes.Catalog.Skip(1).Select(t => t.Id));
+        Assert.Equal("sobre", NativeThemes.Resolve("sobre", 0).Id);
     }
 
     [Fact]
@@ -32,14 +33,14 @@ public class NativeThemesTests
     }
 
     [Theory]
-    [InlineData(0, "")]
+    [InlineData(0, "sobre")]
     [InlineData(2, "epure")]
     [InlineData(3, "pastel")]
     [InlineData(9, "tableau")]
     [InlineData(10, "blueprint")]
     [InlineData(200, "encre")]
     [InlineData(5000, "encre")]
-    [InlineData(-4, "")]
+    [InlineData(-4, "sobre")]
     public void Auto_donne_le_dernier_theme_debloque(int days, string expected) => Assert.Equal(expected, NativeThemes.Resolve("auto", days).Id);
 
     [Fact]
@@ -64,7 +65,7 @@ public class NativeThemesTests
         Assert.Equal("encore 2 jours", NativeThemes.LockText(NativeThemes.ById("pastel"), 1));
         Assert.Equal("encore 1 jour", NativeThemes.LockText(NativeThemes.ById("pastel"), 2));
         Assert.Equal("débloqué", NativeThemes.LockText(NativeThemes.ById("pastel"), 3));
-        Assert.Equal(2, NativeThemes.Unlocked(1).Count);
+        Assert.Equal(3, NativeThemes.Unlocked(1).Count);
     }
 
     [Fact]
@@ -145,8 +146,47 @@ public class NativeThemesTests
         Assert.Equal("neon", back.ThemeChoice);
         Assert.Equal(31, back.StreakDays);
         var old = LocalPrefsData.Parse("{\"reduceMotion\":true}");
-        Assert.Equal("auto", old.ThemeChoice);
+        Assert.Equal("sobre", old.ThemeChoice);
         Assert.Equal(0, old.StreakDays);
+        Assert.Equal("sobre", new LocalPrefsData().ThemeChoice);
+        Assert.Equal("auto", LocalPrefsData.Parse("{\"themeChoice\":\"auto\"}").ThemeChoice);
+    }
+
+    [Fact]
+    public void Sobre_suit_le_theme_windows_et_a_les_palettes_demandees_sans_ombre()
+    {
+        var light = NativeThemes.Style(NativeThemes.ById("sobre"), false);
+        var dark = NativeThemes.Style(NativeThemes.ById("sobre"), true);
+        Assert.Equal("#F2F4F5", light.Bg.Hex); Assert.Equal("#FBFBFC", light.Card.Hex);
+        Assert.Equal("#14202B", light.Text.Hex); Assert.Equal("#5B6975", light.Muted.Hex);
+        Assert.Equal("#7C8995", light.Border.Hex); Assert.Equal("#D9DEE2", light.Line.Hex);
+        Assert.Equal("#2F5D7C", light.Accent.Hex); Assert.Equal("#E3ECF2", light.AccentBg.Hex); Assert.Equal("#FFFFFF", light.OnAccent.Hex);
+        Assert.Equal("#0F1418", dark.Bg.Hex); Assert.Equal("#151C22", dark.Card.Hex);
+        Assert.Equal("#E6ECF0", dark.Text.Hex); Assert.Equal("#93A1AD", dark.Muted.Hex);
+        Assert.Equal("#66788A", dark.Border.Hex); Assert.Equal("#26313A", dark.Line.Hex);
+        Assert.Equal("#7FB0D0", dark.Accent.Hex); Assert.Equal("#1B2A35", dark.AccentBg.Hex); Assert.Equal("#0F1418", dark.OnAccent.Hex);
+        Assert.All(new[] { light, dark }, s => { Assert.Equal(8, s.Radius); Assert.Equal(1, s.Stroke); Assert.Null(s.ShadowColor); Assert.False(s.HasGlow); });
+        Assert.True(Contrast(light.Text, light.Bg) >= 4.5); Assert.True(Contrast(dark.Text, dark.Bg) >= 4.5);
+        Assert.True(Contrast(light.Border, light.Bg) >= 3); Assert.True(Contrast(dark.Border, dark.Bg) >= 3);
+    }
+
+    [Theory]
+    [InlineData("default", "default")]
+    [InlineData("serif", "Georgia")]
+    [InlineData("system", "Segoe UI")]
+    [InlineData("mono", "DM Mono")]
+    [InlineData("unknown", "default")]
+    public void Les_cles_de_police_sont_traduites_sans_WPF(string key, string family) => Assert.Equal(family, NativeThemes.FontFamilyForKey(key));
+
+    private static double Contrast(Rgba a, Rgba b)
+    {
+        static double L(byte r, byte g, byte b)
+        {
+            static double C(byte c) { var x = c / 255.0; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+            return 0.2126 * C(r) + 0.7152 * C(g) + 0.0722 * C(b);
+        }
+        var x = L(a.R, a.G, a.B); var y = L(b.R, b.G, b.B);
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
     }
 
     private static ThemeStyle StyleOf(string id) => NativeThemes.Style(NativeThemes.ById(id)!, false);

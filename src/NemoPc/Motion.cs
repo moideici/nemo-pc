@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Controls;
+using NemoPc.Core.Startup;
 
 namespace NemoPc;
 
@@ -12,7 +14,9 @@ namespace NemoPc;
 internal static class Motion
 {
     /// <summary>Faux = aucun mouvement (réglage Windows ou mode confort du profil).</summary>
-    public static bool Enabled => SystemParameters.ClientAreaAnimation && PrefsState.Current.Comfort.Motion != "reduced" && !LocalPrefs.Current.ReduceMotion;
+    public static bool Enabled => SystemParameters.ClientAreaAnimation && PrefsState.Current.Comfort.Motion != "reduced" && !LocalPrefs.Current.ReduceMotion
+        && (AppThemes.Current.Id != "sobre" || LocalPrefs.Current.AnimLevel != "none");
+    private static bool SobreEnabled => Enabled && AppThemes.Current.Id == "sobre" && LocalPrefs.Current.AnimLevel != "none";
 
     private static readonly IEasingFunction Out = new CubicEase { EasingMode = EasingMode.EaseOut };
     private static readonly IEasingFunction Spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.55 };
@@ -21,6 +25,93 @@ internal static class Motion
     public static IEasingFunction OutEase => Out;
     public static IEasingFunction SpringEase => Spring;
     public static IEasingFunction ElasticEase => Elastic;
+
+    /// <summary>Entrée en cascade réservée à l'accueil du thème Sobre.</summary>
+    public static void HomeCascade(IEnumerable<UIElement> elements)
+    {
+        if (!SobreEnabled) return;
+        var plan = SobreAnimations.Plan(LocalPrefs.Current.AnimLevel);
+        var i = 0;
+        foreach (var element in elements) RevealHome(element, i++ * plan.StepMs, plan.Distance, plan.EntryMs);
+    }
+
+    /// <summary>Horloge locale à un élément d'accueil ; arrêt et valeur finale dès que le mouvement est coupé.</summary>
+    public static void HomeProgress(FrameworkElement element, Action<double> update, bool counter = false, int delayMs = 0, int? durationMs = null)
+    {
+        element.Loaded += (_, _) =>
+        {
+            update(1);
+            if (!SobreEnabled) return;
+            var progress = new ProgressClock();
+            var plan = SobreAnimations.Plan(LocalPrefs.Current.AnimLevel);
+            var stopped = false;
+            progress.Changed += (_, _) =>
+            {
+                if (stopped) return;
+                update(SobreEnabled ? progress.Value : 1);
+                if (!SobreEnabled)
+                {
+                    stopped = true;
+                    progress.BeginAnimation(ProgressClock.ValueProperty, null);
+                }
+            };
+            RoutedEventHandler? unloaded = null;
+            unloaded = (_, _) =>
+            {
+                stopped = true;
+                progress.BeginAnimation(ProgressClock.ValueProperty, null);
+                update(1);
+                element.Unloaded -= unloaded;
+            };
+            element.Unloaded += unloaded;
+            progress.SetValue(ProgressClock.ValueProperty, 0.0);
+            progress.BeginAnimation(ProgressClock.ValueProperty, new DoubleAnimation(0, 1,
+                TimeSpan.FromMilliseconds(durationMs ?? (counter ? plan.CounterMs : plan.GrowMs)))
+                { EasingFunction = Out, BeginTime = TimeSpan.FromMilliseconds(delayMs) });
+        };
+    }
+
+    private sealed class ProgressClock : Animatable
+    {
+        public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(nameof(Value), typeof(double), typeof(ProgressClock), new PropertyMetadata(1.0));
+        public double Value => (double)GetValue(ValueProperty);
+        protected override Freezable CreateInstanceCore() => new ProgressClock();
+    }
+
+    public static void HomeGrow(FrameworkElement element, bool vertical = false)
+    {
+        if (AppThemes.Current.Id != "sobre") return;
+        var scale = new ScaleTransform(1, 1);
+        element.RenderTransformOrigin = new Point(0, 1);
+        element.RenderTransform = Combine(element.RenderTransform, scale);
+        HomeProgress(element, value => { if (vertical) scale.ScaleY = value; else scale.ScaleX = value; });
+    }
+
+    public static void HomeCounter(TextBlock element, int target) => HomeProgress(element,
+        value => element.Text = Math.Round(target * value).ToString(System.Globalization.CultureInfo.InvariantCulture), counter: true);
+
+    private static void RevealHome(UIElement element, int delayMs, double fromY, int durationMs)
+    {
+        if (element is not FrameworkElement framework) return;
+        var move = new TranslateTransform();
+        element.RenderTransform = Combine(element.RenderTransform, move);
+        HomeProgress(framework, value => { element.Opacity = value; move.Y = fromY * (1 - value); },
+            delayMs: delayMs, durationMs: durationMs);
+    }
+
+    /// <summary>Respiration infinie uniquement pour le point d'état de session, en niveau « marquée ».</summary>
+    public static void HomeBreathe(FrameworkElement element)
+    {
+        if (!SobreEnabled || LocalPrefs.Current.AnimLevel != "marked") return;
+        var animation = new DoubleAnimation(0.55, 1, TimeSpan.FromMilliseconds(1200))
+        { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = Out };
+        animation.CurrentTimeInvalidated += (_, _) =>
+        {
+            if (!SobreEnabled || LocalPrefs.Current.AnimLevel != "marked") element.BeginAnimation(UIElement.OpacityProperty, null);
+        };
+        element.BeginAnimation(UIElement.OpacityProperty, animation);
+        element.Unloaded += (_, _) => element.BeginAnimation(UIElement.OpacityProperty, null);
+    }
 
     /// <summary>Fait apparaître l'élément (fondu + léger glissement vers le haut) après <paramref name="delayMs"/>.</summary>
     public static void Reveal(UIElement element, int delayMs = 0, double fromY = 14, int durationMs = 380)
@@ -49,6 +140,7 @@ internal static class Motion
     public static void Pop(FrameworkElement element, double peak = 1.12, int durationMs = 320)
     {
         if (!Enabled) return;
+        if (AppThemes.Current.Id == "sobre") return;
         element.RenderTransformOrigin = new Point(0.5, 0.5);
         var scale = new ScaleTransform(1, 1);
         element.RenderTransform = Combine(element.RenderTransform, scale);
@@ -68,7 +160,7 @@ internal static class Motion
         element.MouseEnter += (_, _) =>
         {
             if (Enabled) move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-lift, TimeSpan.FromMilliseconds(140)) { EasingFunction = Out });
-            else move.Y = -lift;
+            else move.Y = 0;
         };
         element.MouseLeave += (_, _) =>
         {
@@ -80,7 +172,7 @@ internal static class Motion
     /// <summary>Respiration lente et infinie (le bouton principal qui invite à cliquer). Retourne l'animation pour pouvoir l'arrêter.</summary>
     public static void Breathe(FrameworkElement element, double amount = 0.025, int periodMs = 2400)
     {
-        if (!Enabled) return;
+        if (!Enabled || AppThemes.Current.Id == "sobre") return;
         element.RenderTransformOrigin = new Point(0.5, 0.5);
         var scale = new ScaleTransform(1, 1);
         element.RenderTransform = Combine(element.RenderTransform, scale);

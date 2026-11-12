@@ -7,6 +7,7 @@ using System.Windows.Media;
 using NemoPc.Core.Ai;
 using NemoPc.Core.Api;
 using NemoPc.Core.Assistants;
+using NemoPc.Core.Startup;
 
 namespace NemoPc;
 
@@ -34,7 +35,7 @@ internal sealed class HomeDashboard
 {
     private static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
     // Même ordre que le site (ciel, rose, vert, jaune, corail) : une matière garde sa couleur partout.
-    private static readonly Color[] Accents = [Charte.Ciel, Charte.Rose, Charte.Vert, Charte.Jaune, Charte.Corail];
+    private static Color[] Accents => [Charte.Ciel, Charte.Rose, Charte.Vert, Charte.Jaune, Charte.Corail];
 
     private readonly Overview? _data;
     private readonly IReadOnlyList<TaughtItem> _taught;
@@ -130,9 +131,14 @@ internal sealed class HomeDashboard
         var root = new StackPanel();
         root.Children.Add(top);
         root.Children.Add(lower);
-        Motion.Cascade(new List<UIElement> { hero, week, subjects, phiby }, 70);
-        Motion.Cascade(leftBlocks.Concat(sideBlocks), 60, 320);
-        Motion.Breathe(_start, 0.018, 2600);
+        if (AppThemes.Current.Id == "sobre")
+            Motion.HomeCascade(new List<UIElement> { hero, week, subjects, phiby }.Concat(leftBlocks).Concat(sideBlocks));
+        else
+        {
+            Motion.Cascade(new List<UIElement> { hero, week, subjects, phiby }, 70);
+            Motion.Cascade(leftBlocks.Concat(sideBlocks), 60, 320);
+            Motion.Breathe(_start, 0.018, 2600);
+        }
         Tick();
         return root;
     }
@@ -160,6 +166,16 @@ internal sealed class HomeDashboard
         _countdown = new TextBlock { FontFamily = Charte.Mono, FontSize = 13, Foreground = Charte.FixedInkBrush, HorizontalAlignment = HorizontalAlignment.Right };
         DockPanel.SetDock(_countdown, Dock.Right);
         head.Children.Add(_countdown);
+        if (Charte.ThemeId == "sobre")
+        {
+            var sessionDot = new System.Windows.Shapes.Ellipse
+            {
+                Width = 8, Height = 8, Fill = Charte.FixedInkBrush,
+                Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center
+            };
+            head.Children.Add(sessionDot);
+            Motion.HomeBreathe(sessionDot);
+        }
         var caption = next is null
             ? "Ma session"
             : next.InProgress ? $"Session en cours · {next.Start}" : $"Prochaine session · {next.Start.Replace(":", " h ")}";
@@ -299,7 +315,7 @@ internal sealed class HomeDashboard
             return box;
         }
 
-        strip.Children.Add(Stat(0, Charte.Ciel, "Note", new RingMark(has ? w.Rate : null, 58, 8, has ? grade : "–"), has ? $"≈ {grade} / 20" : "Pas encore de note", deltaText, onClick: () => _actions.OpenSite("bilan")));
+        strip.Children.Add(Stat(0, Charte.Ciel, "Note", new RingMark(has ? w.Rate : null, 58, 8, has ? grade : "–", animateHome: true), has ? $"≈ {grade} / 20" : "Pas encore de note", deltaText, onClick: () => _actions.OpenSite("bilan")));
         strip.Children.Add(Stat(1, Charte.Corail, "Série", Big(o.StreakDays), o.StreakDays == 1 ? "1 jour" : $"{o.StreakDays} jours", null, dots));
         strip.Children.Add(Stat(2, Charte.Vert, "Exercices", Big(w.Exercises), "cette semaine", $"{w.ActiveDays} jour{(w.ActiveDays > 1 ? "s" : "")} sur 7"));
         strip.Children.Add(Stat(3, Charte.Jaune, "Questions", Big(w.Answered), "répondues", has && w.Rate is { } rate ? $"{Math.Round(rate * 100)} % de réussite" : "—"));
@@ -308,11 +324,16 @@ internal sealed class HomeDashboard
         return card;
     }
 
-    private static TextBlock Big(int value) => new()
+    private static TextBlock Big(int value)
     {
-        Text = value.ToString(CultureInfo.InvariantCulture), FontFamily = Charte.Display, FontSize = 42, Foreground = Charte.InkBrush,
-        VerticalAlignment = VerticalAlignment.Center, MinWidth = 44, TextAlignment = TextAlignment.Center
-    };
+        var text = new TextBlock
+        {
+            Text = value.ToString(CultureInfo.InvariantCulture), FontFamily = Charte.Display, FontSize = 42, Foreground = Charte.InkBrush,
+            VerticalAlignment = VerticalAlignment.Center, MinWidth = 44, TextAlignment = TextAlignment.Center
+        };
+        Motion.HomeCounter(text, value);
+        return text;
+    }
 
     // ---- la semaine (barres par jour) --------------------------------------------------------------------------------
 
@@ -360,7 +381,7 @@ internal sealed class HomeDashboard
             FrameworkElement bar = on
                 ? new Border
                 {
-                    Background = Charte.B(isToday ? Charte.Jaune : Charte.Ciel), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(8),
+                    Background = Charte.B(Charte.IsSobre ? (isToday ? Charte.Action : Color.FromArgb(150, Charte.Action.R, Charte.Action.G, Charte.Action.B)) : (isToday ? Charte.Jaune : Charte.Ciel)), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(8),
                     ToolTip = $"{date.ToString("dddd d MMMM", Fr)} : {count} exercice{(count > 1 ? "s" : "")}", Cursor = Cursors.Hand
                 }
                 : new System.Windows.Shapes.Rectangle
@@ -369,6 +390,7 @@ internal sealed class HomeDashboard
                     ToolTip = date > today ? date.ToString("dddd d MMMM", Fr) : $"{date.ToString("dddd d MMMM", Fr)} : aucun exercice"
                 };
             if (on) bar.MouseLeftButtonUp += (_, _) => _actions.OpenSite("");
+            if (on) Motion.HomeGrow(bar, vertical: true);
             Grid.SetRow(bar, 1);
             cell.Children.Add(bar);
             bars.Children.Add(cell.WithColumn(i));
@@ -418,14 +440,23 @@ internal sealed class HomeDashboard
     private UIElement SubjectRow(SubjectCard s)
     {
         var accent = Accents[Math.Clamp(s.Accent, 0, 4)];
+        var sobre = Charte.ThemeId == "sobre";
+        var tint = sobre ? SubjectTints.ForSubject(s.Subject, Charte.IsDark) : null;
+        if (sobre) accent = tint is null ? Charte.Muted : Charte.From(tint.Dot);
         var line = new Grid { Margin = new Thickness(0, 0, 0, 9), Cursor = Cursors.Hand, Background = Brushes.Transparent };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.Children.Add(new TextBlock { Text = s.Subject, FontFamily = Charte.Body, FontSize = 13, Foreground = Charte.InkBrush, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+        if (tint is not null && line.Children[0] is TextBlock label)
+        {
+            label.Foreground = Charte.B(Charte.From(tint.Ink));
+            label.Background = Charte.B(Charte.From(tint.Background));
+        }
         var fill = new Border { Background = Charte.B(accent), CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left };
         var frame = new Border { Height = 10, BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(6), Child = new Grid { Children = { fill } } };
         var ratio = s.Latest is { } latest ? Math.Clamp(latest, 0, 1) : 0;
         frame.SizeChanged += (_, e) => fill.Width = Math.Max(0, (e.NewSize.Width - 4) * ratio);
+        Motion.HomeGrow(fill);
         Grid.SetColumn(frame, 1);
         line.Children.Add(frame);
         line.ToolTip = s.Sessions > 0 ? $"{s.Subject} : {Math.Round(ratio * 100)} % · {s.Sessions} résultat{(s.Sessions > 1 ? "s" : "")} · {Ago(s.LastAt)} · {TrendText(s.Trend)}" : $"{s.Subject} : pas encore d'exercice";
@@ -489,7 +520,7 @@ internal sealed class HomeDashboard
             exam.Children.Add(new TextBlock { Text = $"{e.Subject} — {e.Label}", FontFamily = Charte.Body, FontSize = 17, FontWeight = FontWeights.ExtraBold, Foreground = Charte.InkBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
             exam.Children.Add(Charte.Body14(e.TodaySession ? "Une séance du plan t'attend aujourd'hui." : "Ton plan est prêt.", muted: true));
             var progress = Math.Clamp(1 - e.DaysLeft / 14.0, 0.06, 1);
-            var fill = new Border { Background = Charte.B(Charte.Jaune), CornerRadius = new CornerRadius(5) };
+            var fill = new Border { Background = Charte.B(Charte.IsSobre ? Charte.Action : Charte.Jaune), CornerRadius = new CornerRadius(5) };
             var frame = new Border { BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(5), Child = new Grid { Children = { fill } } };
             fill.HorizontalAlignment = HorizontalAlignment.Left;
             frame.SizeChanged += (_, args) => fill.Width = Math.Max(0, (args.NewSize.Width - 4) * progress);

@@ -52,14 +52,26 @@ internal static class Charte
         ThemeChanged?.Invoke();
     }
 
+    internal static void RefreshFonts()
+    {
+        _display = _body = null;
+        ThemeChanged?.Invoke();
+    }
+
     private static Color Hex(string h) => (Color)ColorConverter.ConvertFromString(h);
 
     // Fluos (identiques en clair et en sombre) ; le texte dessus est TOUJOURS EncreFixe.
-    public static readonly Color Jaune = Hex("#F5EA4D");
-    public static readonly Color Corail = Hex("#FF8A6D");
-    public static readonly Color Vert = Hex("#7BE595");
-    public static readonly Color Rose = Hex("#FF99C1");
-    public static readonly Color Ciel = Hex("#BED8FF");
+    // Sous le thème Sobre, les fluos deviennent des teintes douces (les mêmes que les fonds de matière du site) : rien ne crie, le texte reste à l'encre.
+    private static bool Calm => _themeId == "sobre";
+    /// <summary>Vrai sous le thème Sobre : les remplissages de graphiques prennent l'accent du thème (les fluos pastel y seraient presque invisibles).</summary>
+    public static bool IsSobre => Calm;
+    private static readonly Color JauneFluo = Hex("#F5EA4D"), CorailFluo = Hex("#FF8A6D"), VertFluo = Hex("#7BE595"), RoseFluo = Hex("#FF99C1"), CielFluo = Hex("#BED8FF");
+    private static readonly Color JauneDoux = Hex("#F2EBD9"), CorailDoux = Hex("#F4E5DC"), VertDoux = Hex("#E1EFE7"), RoseDoux = Hex("#F1E6EE"), CielDoux = Hex("#E3ECF4");
+    public static Color Jaune => Calm ? JauneDoux : JauneFluo;
+    public static Color Corail => Calm ? CorailDoux : CorailFluo;
+    public static Color Vert => Calm ? VertDoux : VertFluo;
+    public static Color Rose => Calm ? RoseDoux : RoseFluo;
+    public static Color Ciel => Calm ? CielDoux : CielFluo;
     public static readonly Color EncreFixe = Hex("#11161F");
 
     private static bool? _dark;
@@ -143,8 +155,16 @@ internal static class Charte
         _ => null
     };
 
-    public static FontFamily Display => _display ??= (_style is { } st ? Themed(st.DisplayFont) : null) ?? Family("Bricolage Grotesque ExtraBold 14pt", "Segoe UI Black");
-    public static FontFamily Body => _body ??= (_style is { } st ? Themed(st.BodyFont) : null) ?? Family("Atkinson Hyperlegible", "Segoe UI");
+    private static FontFamily? SobreFont() => NativeThemes.FontFamilyForKey(LocalPrefs.Current.FontFamily) switch
+    {
+        "Georgia" => new FontFamily("Georgia, Times New Roman"),
+        "Segoe UI" => new FontFamily("Segoe UI"),
+        "DM Mono" => Mono,
+        _ => null
+    };
+
+    public static FontFamily Display => _display ??= (_themeId == "sobre" ? SobreFont() : null) ?? (_style is { } st ? Themed(st.DisplayFont) : null) ?? Family("Bricolage Grotesque ExtraBold 14pt", "Segoe UI Black");
+    public static FontFamily Body => _body ??= (_themeId == "sobre" ? SobreFont() : null) ?? (_style is { } st ? Themed(st.BodyFont) : null) ?? Family("Atkinson Hyperlegible", "Segoe UI");
     public static FontFamily Mono => _mono ??= Family("DM Mono", "Consolas");
 
     // ---- Texte ---------------------------------------------------------------------------------------------------
@@ -250,7 +270,7 @@ internal static class Charte
         var (bg, fg) = kind switch
         {
             ButtonKind.Primary => (Action, OnAction),
-            ButtonKind.Reward => (Jaune, EncreFixe),
+            ButtonKind.Reward => Calm ? (Action, OnAction) : (JauneFluo, EncreFixe),
             _ => (Card, Ink)
         };
         return new Button

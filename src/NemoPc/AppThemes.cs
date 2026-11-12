@@ -41,6 +41,14 @@ internal static class AppThemes
         Apply();
     }
 
+    public static void SetFont(string key)
+    {
+        LocalPrefs.Update(p => p with { FontFamily = key is "serif" or "system" or "mono" ? key : "default" });
+        Charte.RefreshFonts();
+    }
+
+    public static void SetAnimLevel(string level) => LocalPrefs.Update(p => p with { AnimLevel = level is "none" or "marked" ? level : "sobre" });
+
     /// <summary>« Thèmes de fête automatiques » : activé ou coupé, le thème suit tout de suite.</summary>
     public static void SetFestive(bool enabled)
     {
