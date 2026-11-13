@@ -45,7 +45,7 @@ public class LockSessionTests
     public void Une_session_terminee_deverrouille(bool? completed)
     {
         var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(completed));
+        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(completed, Now.AddMinutes(15)));
         Assert.Equal(LockEnd.Completed, lockSession.Ended);
     }
 
@@ -53,19 +53,19 @@ public class LockSessionTests
     public void Arreter_avant_la_fin_ne_deverrouille_pas()
     {
         var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        Assert.Equal(LockEnd.None, lockSession.OnResultPosted(completed: false));
+        Assert.Equal(LockEnd.None, lockSession.OnResultPosted(completed: false, Now.AddMinutes(15)));
         Assert.Equal(1, lockSession.EarlyStops);
-        Assert.Equal(LockEnd.None, lockSession.OnResultPosted(completed: false));
+        Assert.Equal(LockEnd.None, lockSession.OnResultPosted(completed: false, Now.AddMinutes(15)));
         Assert.Equal(2, lockSession.EarlyStops);
         // ... mais finir vraiment une serie ensuite deverrouille
-        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(completed: true));
+        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(completed: true, Now.AddMinutes(15)));
     }
 
     [Fact]
     public void Apres_un_arret_anticipe_l_heure_de_fin_deverrouille_toujours()
     {
         var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        lockSession.OnResultPosted(false);
+        lockSession.OnResultPosted(false, Now.AddMinutes(15));
         Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(Now.AddMinutes(41)));
     }
 
@@ -77,7 +77,7 @@ public class LockSessionTests
         Assert.Equal(LockEnd.Failed, down.Ended);
 
         var done = new LockSession(Session("s2", Now, 40), Now);
-        done.OnResultPosted(true);
+        done.OnResultPosted(true, Now.AddMinutes(15));
         Assert.Equal(LockEnd.Completed, done.Abort());
     }
 
@@ -86,7 +86,7 @@ public class LockSessionTests
     {
         var lockSession = new LockSession(Session("s1", Now, 40), Now);
         lockSession.Tick(Now.AddMinutes(45));
-        Assert.Equal(LockEnd.SlotEnded, lockSession.OnResultPosted(true));
+        Assert.Equal(LockEnd.SlotEnded, lockSession.OnResultPosted(true, Now.AddMinutes(15)));
     }
 
     // ---- fin de session enregistrée en LOCAL (réseau coupé au dernier écran) ----
@@ -112,7 +112,7 @@ public class LockSessionTests
     {
         var lockSession = new LockSession(Session("s1", Now, 40), Now);
         lockSession.OnLocalResult(true, Now.AddMinutes(10));
-        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(true));
+        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(true, Now.AddMinutes(15)));
         Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(10)));
     }
 
@@ -145,7 +145,7 @@ public class LockSessionTests
         Assert.Equal(LockEnd.Completed, lockSession.Tick(first + LockSession.LocalCompletionGrace));
 
         var done = new LockSession(Session("s2", Now, 40), Now);
-        done.OnResultPosted(true);
+        done.OnResultPosted(true, Now.AddMinutes(15));
         done.OnLocalResult(true, Now);
         Assert.False(done.AwaitingConfirmation);
     }
@@ -188,5 +188,49 @@ public class LockSessionTests
     {
         Assert.InRange(LockSession.LocalCompletionGrace, TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(2));
         Assert.InRange(LockSession.UnreachableGrace, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(10));
+    }
+
+    // ---- libération anticipée : tout fait ET au plus 30 min restantes (règle du 13/11/2026) ----
+    [Fact]
+    public void Tout_fini_avec_plus_de_30_minutes_restantes_ne_libere_pas_le_pc()
+    {
+        var lockSession = new LockSession(Session("s1", Now, 60), Now);
+        Assert.Equal(LockEnd.None, lockSession.OnResultPosted(true, Now.AddMinutes(10))); // 50 min restantes
+        Assert.True(lockSession.FinishedTooEarly);
+        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(29)));
+    }
+
+    [Fact]
+    public void Apres_une_fin_trop_tot_le_pc_se_libere_des_que_30_minutes_restent()
+    {
+        var lockSession = new LockSession(Session("s1", Now, 60), Now);
+        lockSession.OnResultPosted(true, Now.AddMinutes(10));
+        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(29).AddSeconds(59)));
+        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(30)));
+        Assert.False(lockSession.FinishedTooEarly);
+    }
+
+    [Fact]
+    public void Tout_fini_avec_exactement_30_minutes_restantes_libere_tout_de_suite()
+    {
+        var lockSession = new LockSession(Session("s1", Now, 60), Now);
+        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(true, Now.AddMinutes(30)));
+    }
+
+    [Fact]
+    public void Une_fin_locale_trop_tot_n_attend_pas_de_confirmation_et_ne_libere_pas()
+    {
+        var lockSession = new LockSession(Session("s1", Now, 60), Now);
+        lockSession.OnLocalResult(true, Now.AddMinutes(5));
+        Assert.False(lockSession.AwaitingConfirmation);
+        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(20)));
+        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(30)));
+    }
+
+    [Fact]
+    public void Une_session_faite_sur_un_autre_appareil_libere_sans_attendre()
+    {
+        var lockSession = new LockSession(Session("s1", Now, 60), Now);
+        Assert.Equal(LockEnd.Completed, lockSession.ReleaseFromElsewhere());
     }
 }

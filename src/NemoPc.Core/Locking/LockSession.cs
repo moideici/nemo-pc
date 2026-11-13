@@ -37,13 +37,22 @@ public sealed class LockSession
     /// vraiment irrécupérable : on laisse une vraie chance au réseau de revenir avant de renoncer.</summary>
     public static readonly TimeSpan UnreachableGrace = TimeSpan.FromMinutes(3);
 
+    /// <summary>Libération anticipée : toutes les questions faites, le PC ne se libère que s'il reste au plus ce temps avant
+    /// la fin du créneau (règle du propriétaire, 13/11/2026). Au-delà, l'élève enchaîne une nouvelle série et le PC se libère
+    /// dès que ce seuil est franchi.</summary>
+    public static readonly TimeSpan EarlyReleaseWindow = TimeSpan.FromMinutes(30);
+
     private DateTimeOffset? _localCompletionAt;
+    private DateTimeOffset? _finishedAt;
     private DateTimeOffset? _unreachableSince;
 
     public PlanSession Session { get; }
     public DateTimeOffset StartedAt { get; }
     public DateTimeOffset EndsAt { get; }
     public LockEnd Ended { get; private set; } = LockEnd.None;
+
+    /// <summary>Vrai quand tout est fait mais qu'il reste plus de <see cref="EarlyReleaseWindow"/> : le PC reste verrouillé.</summary>
+    public bool FinishedTooEarly => Ended == LockEnd.None && _finishedAt is not null;
 
     /// <summary>Nombre de fois où l'élève a arrêté une série AVANT la fin (le PC reste verrouillé).</summary>
     public int EarlyStops { get; private set; }
@@ -67,6 +76,7 @@ public sealed class LockSession
     public LockEnd Tick(DateTimeOffset now)
     {
         if (Ended == LockEnd.None && now >= EndsAt) Ended = LockEnd.SlotEnded;
+        else if (Ended == LockEnd.None && _finishedAt is not null && Remaining(now) <= EarlyReleaseWindow) Ended = LockEnd.Completed;
         else if (Ended == LockEnd.None && _localCompletionAt is { } at && now - at >= LocalCompletionGrace) Ended = LockEnd.Completed;
         return Ended;
     }
@@ -80,6 +90,7 @@ public sealed class LockSession
     public void OnLocalResult(bool? completed, DateTimeOffset now)
     {
         if (Ended != LockEnd.None || completed == false) return;
+        if (Remaining(now) > EarlyReleaseWindow) { _finishedAt ??= now; return; }
         _localCompletionAt ??= now;
     }
 
@@ -102,9 +113,9 @@ public sealed class LockSession
     /// <summary>
     /// Un résultat vient d'être posté par la page. <paramref name="completed"/> : false = arrêt volontaire avant la fin
     /// (« Terminer maintenant », « Terminer la session ici ») → on reste verrouillé, sinon il suffirait de
-    /// cliquer « terminer » pour s'échapper. null/true = la session est finie.
+    /// cliquer « terminer » pour s'échapper. null/true = la session est finie : libération si au plus 30 minutes restent, sinon le PC reste verrouillé.
     /// </summary>
-    public LockEnd OnResultPosted(bool? completed)
+    public LockEnd OnResultPosted(bool? completed, DateTimeOffset now)
     {
         if (Ended != LockEnd.None) return Ended;
         if (completed == false)
@@ -112,7 +123,20 @@ public sealed class LockSession
             EarlyStops++;
             return LockEnd.None;
         }
+        // Tout est fait, mais il reste plus de 30 min : on ne libère pas (voir EarlyReleaseWindow) ; Tick libère au seuil.
+        if (Remaining(now) > EarlyReleaseWindow)
+        {
+            _finishedAt ??= now;
+            return LockEnd.None;
+        }
         Ended = LockEnd.Completed;
+        return Ended;
+    }
+
+    /// <summary>La session a été faite sur un AUTRE appareil (créneau partagé) : libération immédiate, sans la règle des 30 minutes.</summary>
+    public LockEnd ReleaseFromElsewhere()
+    {
+        if (Ended == LockEnd.None) Ended = LockEnd.Completed;
         return Ended;
     }
 

@@ -413,13 +413,21 @@ internal sealed class LockController
         main.ResultPosted += completed =>
         {
             if (session.Ended != LockEnd.None) return;
-            var end = session.OnResultPosted(completed);
+            var end = session.OnResultPosted(completed, DateTimeOffset.Now);
             if (end == LockEnd.Completed)
             {
                 // Avant : la fenêtre se fermait au tick suivant (250 ms) et Claude s'ouvrait — la page de résultats n'était
                 // jamais vue. Désormais le PC est libéré mais la page reste, avec « Retour à Claude ».
                 finishedHere = true;
                 ReleaseToResults();
+            }
+            else if (session.FinishedTooEarly)
+            {
+                // Tout est fait mais il reste plus de 30 min : pas de libération anticipée, on enchaîne (libération à EndsAt - 30 min).
+                finishedHere = true;
+                var releaseAt = session.EndsAt - LockSession.EarlyReleaseWindow;
+                onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
+                main.ShowNotice($"Série terminée ! Il reste du temps : le PC se libère à {releaseAt.ToLocalTime():HH:mm} (30 min avant la fin). Lance une nouvelle série pour continuer.", "Nouvelle série", offerFinish: false);
             }
             else
             {
