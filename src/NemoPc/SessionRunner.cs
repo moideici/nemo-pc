@@ -569,7 +569,7 @@ internal sealed class SessionRunner
                 && ReferenceEquals(_activeSharedLockSession, locked))
             {
                 Log.Info($"Session {locked.Session.Id} : faite sur un autre appareil — PC déverrouillé.");
-                locked.ReleaseFromElsewhere();
+                locked.ReleaseFromElsewhere(DateTimeOffset.Now);
             }
         }
 
@@ -580,7 +580,7 @@ internal sealed class SessionRunner
             // 1) Un AUTRE PC vient d'annoncer la fin de la session que NOUS verrouillons localement : on se libère
             // (idempotent — sans effet si déjà terminé ici, par ex. c'est NOUS qui venons de la terminer).
             if (_activeSharedLockSession is { } current && activeLock.SessionId == current.Session.Id && activeLock.CompletedAt is not null)
-                current.ReleaseFromElsewhere();
+                current.ReleaseFromElsewhere(DateTimeOffset.Now);
 
             // 2) Cette session est active ailleurs mais PAS ENCORE ici (PC réveillé en plein créneau, horloge
             // légèrement en retard...) : la rejoindre tout de suite plutôt que d'attendre que NOTRE PROPRE

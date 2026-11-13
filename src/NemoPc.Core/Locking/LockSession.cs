@@ -133,10 +133,17 @@ public sealed class LockSession
         return Ended;
     }
 
-    /// <summary>La session a été faite sur un AUTRE appareil (créneau partagé) : libération immédiate, sans la règle des 30 minutes.</summary>
-    public LockEnd ReleaseFromElsewhere()
+    /// <summary>La session a été faite sur un AUTRE appareil (créneau partagé) : même règle que sur ce PC — libération s'il reste au plus
+    /// <see cref="EarlyReleaseWindow"/>, sinon le PC reste verrouillé et <see cref="Tick"/> le libère au seuil (tout l'élève est bloqué partout jusque-là).</summary>
+    public LockEnd ReleaseFromElsewhere(DateTimeOffset now)
     {
-        if (Ended == LockEnd.None) Ended = LockEnd.Completed;
+        if (Ended != LockEnd.None) return Ended;
+        if (Remaining(now) > EarlyReleaseWindow)
+        {
+            _finishedAt ??= now;
+            return LockEnd.None;
+        }
+        Ended = LockEnd.Completed;
         return Ended;
     }
 

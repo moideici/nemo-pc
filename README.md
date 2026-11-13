@@ -64,7 +64,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Prévenu avant le créneau** (notification de la barre des tâches), puis verrou plein écran sur **tous** les écrans.
   Le préavis est réglé par `settings.warnLeadMinutes` du planning (`GET /api/plan/config`), **5 min par défaut**.
   L'ancienne indication « 2 min avant » est obsolète. La pré-construction démarre au même moment.
-- **Libération anticipée (13/11/2026).** Tout fini ne libère le PC que s'il reste **au plus 30 min** avant la fin du créneau (`LockSession.EarlyReleaseWindow`). Avec plus de temps, le PC reste verrouillé, un bandeau propose une **nouvelle série** et la libération se fait d'elle-même 30 min avant la fin. Une session faite sur un autre appareil libère toujours tout de suite (`ReleaseFromElsewhere`).
+- **Libération anticipée (13/11/2026).** Tout fini ne libère le PC que s'il reste **au plus 30 min** avant la fin du créneau (`LockSession.EarlyReleaseWindow`). Avec plus de temps, le PC reste verrouillé, un bandeau propose une **nouvelle série** et la libération se fait d'elle-même 30 min avant la fin. Une session faite sur un autre appareil suit la même règle (`ReleaseFromElsewhere(now)`) : l'élève reste bloqué partout jusqu'à `fin − 30 min`.
 - **Fin de session : la page de résultats reste à l'écran.** Dès que la session est menée au bout, le PC est libéré
   (écrans secondaires rendus, fenêtre ordinaire, plus de premier plan forcé) mais le bilan de la page reste affiché ;
   **« Retour à Claude »** (bouton du bandeau, et bouton de la page elle-même via `backToClaude()`) bascule cette même

@@ -228,9 +228,14 @@ public class LockSessionTests
     }
 
     [Fact]
-    public void Une_session_faite_sur_un_autre_appareil_libere_sans_attendre()
+    public void Une_session_faite_ailleurs_suit_la_meme_regle_des_30_minutes()
     {
         var lockSession = new LockSession(Session("s1", Now, 60), Now);
-        Assert.Equal(LockEnd.Completed, lockSession.ReleaseFromElsewhere());
+        Assert.Equal(LockEnd.None, lockSession.ReleaseFromElsewhere(Now.AddMinutes(5)));
+        Assert.True(lockSession.FinishedTooEarly);
+        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(30)));
+
+        var late = new LockSession(Session("s2", Now, 60), Now);
+        Assert.Equal(LockEnd.Completed, late.ReleaseFromElsewhere(Now.AddMinutes(31)));
     }
 }
