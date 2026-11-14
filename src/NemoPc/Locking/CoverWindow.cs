@@ -22,6 +22,7 @@ internal sealed class CoverWindow : Window
     private readonly TextBlock _spec;
     private readonly TextBlock _score;
     private readonly StackPanel _stagePanel;
+    private readonly CharField? _field;
     private int _correct, _wrong;
 
     public CoverWindow(Forms.Screen screen)
@@ -74,7 +75,12 @@ internal sealed class CoverWindow : Window
         hint.Margin = new Thickness(0, 22, 0, 0);
         hint.HorizontalAlignment = HorizontalAlignment.Center;
         stack.Children.Add(hint);
-        Content = stack;
+        var field = new CharField();
+        _field = field;
+        var layer = new Grid();
+        layer.Children.Add(field);
+        layer.Children.Add(stack);
+        Content = layer;
         Closing += (_, e) =>
         {
             if (!AllowClose) e.Cancel = true;
@@ -100,6 +106,7 @@ internal sealed class CoverWindow : Window
         if (correct) _correct++;
         else _wrong++;
         _logo.React(correct ? LogoReaction.Correct : LogoReaction.Wrong);
+        _field?.Pulse(correct);
         _logo.SetStreak(streak);
         ShowScore(streak);
     }

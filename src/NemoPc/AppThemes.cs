@@ -19,8 +19,8 @@ internal static class AppThemes
     /// <summary>La fête en cours (date de Paris) si les thèmes de fête sont actifs, sinon null.</summary>
     public static NativeThemeEvent? ActiveFestive => LocalPrefs.Current.FestiveThemes ? NativeThemeEvents.ActiveEvent(Today()) : null;
 
-    /// <summary>Le thème de la série (choix de l'élève), sans les fêtes.</summary>
-    public static NativeTheme Chosen => NativeThemes.Resolve(LocalPrefs.Current.ThemeChoice, StreakDays);
+    /// <summary>Interface unique : plus de thème à choisir, le thème de base est toujours l'interface d'origine (id vide) ; seules les fêtes changent les couleurs.</summary>
+    public static NativeTheme Chosen => NativeThemes.ById("");
 
     /// <summary>Le thème réellement appliqué : la fête en cours, sinon le thème de la série.</summary>
     public static NativeTheme Current => ActiveFestive?.ToTheme() ?? Chosen;
@@ -35,10 +35,11 @@ internal static class AppThemes
         Apply();
     }
 
-    public static void Choose(string choice)
+    /// <summary>La couleur d'accent de l'interface unique (voir <see cref="NativeAppearance.Accents"/>) : appliquée tout de suite.</summary>
+    public static void SetAccent(string hex)
     {
-        LocalPrefs.Update(p => p with { ThemeChoice = NativeThemes.NormalizeChoice(choice) });
-        Apply();
+        LocalPrefs.Update(p => p with { Accent = NativeAppearance.NormalizeAccent(hex) });
+        Charte.AccentChanged();
     }
 
     public static void SetFont(string key)

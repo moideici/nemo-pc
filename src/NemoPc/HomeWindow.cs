@@ -88,6 +88,9 @@ internal sealed class HomeWindow : Window
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var field = new CharField();
+        Grid.SetRowSpan(field, 2);
+        root.Children.Add(field); // le fond en caractères, derrière tout
         root.Children.Add(BuildHeader());
         Grid.SetRow(_scroll, 1);
         root.Children.Add(_scroll);

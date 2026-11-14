@@ -89,6 +89,8 @@ public sealed record LocalPrefsData
     public string AnimLevel { get; init; } = "sobre";
     /// <summary>« Thèmes de fête automatiques » : pendant une fête (Noël, Halloween…), son thème passe au-dessus des autres (voir <see cref="NativeThemeEvents"/>). Activé par défaut.</summary>
     public bool FestiveThemes { get; init; } = true;
+    /// <summary>Couleur d'accent de l'interface unique (voir <see cref="NativeAppearance"/>).</summary>
+    public string Accent { get; init; } = NativeAppearance.DefaultAccent;
     /// <summary>La dernière série de jours connue (/api/me/overview) : le thème s'applique dès le lancement, avant que les chiffres arrivent.</summary>
     public int StreakDays { get; init; }
     /// <summary>La progression des décors de fête (clé « decor:fête:année »), copie locale de celle du serveur : le décor s'affiche même hors ligne (voir <see cref="DecorProgress"/>).</summary>

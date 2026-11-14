@@ -1,5 +1,16 @@
 [
   {
+    "id": "2026-11-14-interface-unique",
+    "date": "2026-11-14",
+    "title": "Une seule interface, comme sur le site",
+    "highlights": [
+      { "icon": "●", "title": "Une apparence, deux réglages", "text": "Plus de thèmes à choisir : une seule interface, claire ou sombre selon Windows. Tu règles seulement la couleur d'accent et le mode fêtes (Réglages, Apparence)." },
+      { "icon": "●", "title": "Un fond qui réagit", "text": "Un fond en caractères bouge doucement derrière l'accueil et l'écran de couverture, et réagit à tes bonnes et mauvaises réponses. Il s'arrête avec « Réduire les animations »." },
+      { "icon": "●", "title": "Double écran pour les problèmes", "text": "Sur deux écrans, l'énoncé et les documents d'un problème passent sur l'autre écran, ta réponse reste sur le premier." },
+      { "icon": "●", "title": "Jeux et programmes lourds", "text": "Pendant une session verrouillée, les jeux et les programmes qui chauffent le PC sans fin sont fermés." }
+    ]
+  },
+  {
     "id": "2026-11-13-theme-sobre",
     "date": "2026-11-13",
     "title": "Un thème Sobre pour commencer",
