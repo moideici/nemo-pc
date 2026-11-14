@@ -389,6 +389,16 @@ Pendant une session verrouillée, rien de ce qui tourne derrière la page de ré
 - **Autre programme avec fenêtre** qui reste à 50 % du processeur ou plus pendant 3 minutes de suite : fermeture douce (il peut proposer d'enregistrer), forcée seulement s'il tourne encore et reste lourd.
 - **Jamais touchés** : système, sécurité, Nemo et son affichage, terminal, outils de travail (éditeurs, `node`, `dotnet`, `git`, assistants). Un nom de processus par ligne dans `hog-exceptions.txt` (dossier de données de l'app) ajoute des exceptions (`#` pour un commentaire).
 - Actif seulement pendant le verrou ; arrêté à la libération. Chaque action est écrite au journal.
+## Double écran des tâches complexes (14/11/2026)
+
+Une tâche complexe sur documents (problème avec énoncé, 2 à 4 documents et une réponse) se lit mal en alternant des onglets. Avec **deux écrans**, le travail reste sur l'écran principal et **l'énoncé et les documents passent sur l'autre écran** (le plus grand si plusieurs) ; les écrans en trop restent des couvertures. Rien n'est jamais ajouté pour les autres exercices : QCM, calcul, formule, leçon… gardent un seul écran, l'autre reste la couverture.
+
+- **Qui décide** : la page. Elle annonce `workspace("problem")` quand elle est une tâche complexe, `workspace("single")` sinon. Avec un seul écran, ou si l'élève a cliqué « Tout regrouper », rien ne change : la page se range avec ses onglets Documents / Travail.
+- **Fenêtre des documents** (`Locking/DocsWindow.cs`) : la même page d'exercice avec `#pane=docs` (l'adresse part de l'URL courante de confiance, jamais d'une adresse fournie par la page), mêmes protections que la fenêtre principale (un seul hôte, aucune nouvelle fenêtre, pas de raccourcis du navigateur). Elle remplace la couverture seulement une fois chargée ; si elle ne s'ouvre pas, tout est regroupé sur l'écran principal (jamais d'élève sans énoncé).
+- **Synchronisation** : les deux pages se parlent par l'app (relais borné et nettoyé par `DualScreen.SanitizeSync` : document affiché, étape, défilement, zoom, passage surligné, 2 Ko max). Citer « document 2 » dans la réponse affiche ce document sur l'autre écran.
+- **Branchement/débranchement** en pleine session : le plan est recalculé (écran retiré → tout est regroupé ; écran ajouté → « Séparer sur 2 écrans » proposé). Un clic sur les documents leur donne le focus sans que le verrou le reprenne ; la réponse le retrouve au clic suivant.
+- **Contrat page** (`window.nemoDual`, fourni par `WebShim.cs`) : `state {role: all|work|docs, available}`, `onSet`, `onReceive`, `send`, `merge`, `workspace`. Référence et essai sans l'app : `nemo-https/docs/maquettes/interface/dual.js` (`?dual=work` et `?dual=docs` dans deux onglets).
+- Code : logique pure dans `NemoPc.Core/Locking/DualScreen.cs` (`DualScreenTests`), fenêtres dans `NemoPc/Locking`. Pas encore branché sur la révision libre (« Réviser maintenant »).
 
 ## Garde-fous (pour ne jamais t'enfermer)
 

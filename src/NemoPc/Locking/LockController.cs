@@ -91,6 +91,10 @@ internal sealed class LockController
             : pendingBuild is not null && waitingPageUrl is not null ? new Uri(waitingPageUrl).Host
             : main.Assistant.Host;
         var covers = new List<CoverWindow>();
+        // Double écran des tâches complexes : l'énoncé et les documents passent sur l'autre écran (voir DualScreen).
+        DocsWindow? docs = null;
+        var workspace = WorkspaceKind.Single;
+        var dualMerged = false; // l'élève a regroupé sur un écran : tient pour la session
         var done = new TaskCompletionSource<LockEnd>();
         var buildPhaseCts = new CancellationTokenSource();
         CancellationTokenSource? activeBuild = null;
@@ -161,6 +165,7 @@ internal sealed class LockController
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             main.AllowClose = true;
             foreach (var c in covers) c.AllowClose = true;
+            CloseDocs();
             main.Close();
             foreach (var c in covers) c.Close();
             IsLocked = false;
@@ -184,6 +189,8 @@ internal sealed class LockController
                 c.Close();
             }
             covers.Clear();
+            CloseDocs();
+            main.SetDual("all", false);
             main.EnterResultsMode($"Session terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief.");
             var claudeUrl = ClaudeConversationUrl ?? main.Assistant.NewChatUrl;
             var gone = false;
@@ -208,7 +215,7 @@ internal sealed class LockController
         void RefreshCovers()
         {
             if (done.Task.IsCompleted) return;
-            var wanted = Forms.Screen.AllScreens.Where(s => s.DeviceName != mainScreenDeviceName).ToList();
+            var wanted = Forms.Screen.AllScreens.Where(s => s.DeviceName != mainScreenDeviceName && s.DeviceName != docs?.DeviceName).ToList();
             for (var i = covers.Count - 1; i >= 0; i--)
             {
                 if (wanted.Any(s => s.DeviceName == covers[i].DeviceName)) continue;
@@ -225,7 +232,71 @@ internal sealed class LockController
                 cover.ApplyBounds();
             }
         }
-        void OnDisplaySettingsChanged(object? sender, EventArgs e) => RefreshCovers();
+        void CloseDocs()
+        {
+            if (docs is null) return;
+            var d = docs;
+            docs = null;
+            d.AllowClose = true;
+            d.Close();
+        }
+
+        // Applique le plan double écran : ouvre / ferme la fenêtre des documents, dit à la page principale comment se ranger.
+        // Jamais d'élève sans énoncé : si la fenêtre des documents ne s'ouvre pas, on regroupe tout sur l'écran principal.
+        void ApplyDualPlan()
+        {
+            if (done.Task.IsCompleted) return;
+            var screens = Forms.Screen.AllScreens.Select(s => new ScreenInfo(s.DeviceName, new NemoPc.Core.Ai.PixelRect(s.Bounds.X, s.Bounds.Y, s.Bounds.Width, s.Bounds.Height), s.Primary)).ToList();
+            var others = screens.Count(s => s.Name != mainScreenDeviceName);
+            var plan = DualScreen.Plan(screens, mainScreenDeviceName, workspace, dualMerged);
+            var docsUrl = plan.Split ? DualScreen.DocsUrl(main.CurrentUrl, exerciseServerUrl) : null;
+            if (plan.Split && docsUrl is null) plan = DualPlan.None(screens.Where(s => s.Name != mainScreenDeviceName).Select(s => s.Name));
+            if (docs is not null && (!plan.Split || docs.DeviceName != plan.DocsScreen)) CloseDocs();
+            if (plan.Split && docs is null)
+            {
+                var screen = Forms.Screen.AllScreens.First(s => s.DeviceName == plan.DocsScreen);
+                var w = new DocsWindow(screen);
+                docs = w;
+                var covered = covers.FirstOrDefault(c => c.DeviceName == screen.DeviceName);
+                w.SyncReceived += json => main.SendDualSync(json);
+                w.MergeRequested += () => { dualMerged = true; ApplyDualPlan(); };
+                w.Show();
+                w.ApplyBounds();
+                _ = OpenDocsAsync(w, covered, docsUrl!);
+            }
+            else if (docs is not null && docsUrl is not null && !string.Equals(docs.CurrentUrl, docsUrl, StringComparison.Ordinal)) docs.Navigate(docsUrl);
+            main.SetDual(plan.Split && docs is not null ? "work" : "all", others > 0);
+            RefreshCovers();
+        }
+
+        async Task OpenDocsAsync(DocsWindow w, CoverWindow? covered, string url)
+        {
+            try
+            {
+                var init = w.InitializeAsync(new Uri(url).Host);
+                if (await Task.WhenAny(init, Task.Delay(InitTimeout)) != init) throw new TimeoutException("WebView2 des documents pas prêt.");
+                await init;
+                w.Navigate(url);
+                // La couverture de cet écran n'est retirée qu'une fois les documents prêts : l'écran n'est jamais libre un instant.
+                if (covered is not null && covers.Remove(covered))
+                {
+                    covered.AllowClose = true;
+                    covered.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Fenêtre des documents impossible : tout est regroupé sur l'écran principal. " + ex.Message);
+                if (docs == w) { dualMerged = true; ApplyDualPlan(); }
+                else { w.AllowClose = true; w.Close(); }
+            }
+        }
+
+        void OnDisplaySettingsChanged(object? sender, EventArgs e)
+        {
+            RefreshCovers();
+            if (workspace == WorkspaceKind.Problem || docs is not null) ApplyDualPlan();
+        }
 
         /// <summary>Navigue et attend le chargement (ou le délai, ou la fin du verrou) — jamais un blocage indéfini.</summary>
         async Task NavigateAndWaitLoadedAsync(string url)
@@ -410,7 +481,10 @@ internal sealed class LockController
         {
             main.ApplyBounds();
             foreach (var c in covers) c.ApplyBounds();
-            if (NativeMethods.GetForegroundWindow() != main.Handle) NativeMethods.ForceForeground(main.Handle);
+            docs?.ApplyBounds();
+            // Un clic sur l'énoncé (onglet de document, zoom) lui donne le focus : on le laisse, la réponse reprend la main au clic suivant.
+            var foreground = NativeMethods.GetForegroundWindow();
+            if (foreground != main.Handle && (docs is null || foreground != docs.Handle)) NativeMethods.ForceForeground(main.Handle);
         };
         tick.Start();
         focus.Start();
@@ -470,6 +544,21 @@ internal sealed class LockController
         main.SessionEndReceived += () =>
         {
             foreach (var c in covers) c.OnSessionEnd();
+            workspace = WorkspaceKind.Single;
+            if (docs is not null) ApplyDualPlan();
+        };
+        // La page dit si elle est une tâche complexe (documents + réponse) : seulement alors, et seulement avec un second écran,
+        // l'énoncé passe sur l'autre écran. Un changement de page qui n'est plus un exercice ferme la fenêtre des documents.
+        main.WorkspaceReceived += kind =>
+        {
+            workspace = kind;
+            ApplyDualPlan();
+        };
+        main.DualSyncReceived += json => docs?.SendSync(json);
+        main.DualMergeRequested += () =>
+        {
+            dualMerged = !dualMerged;
+            ApplyDualPlan();
         };
         main.OfflineReadyChanged += ready => session.OfflineReady = ready;
         main.LocalResult += completed => session.OnLocalResult(completed, DateTimeOffset.Now);
@@ -480,6 +569,12 @@ internal sealed class LockController
         main.PageLoaded += () =>
         {
             session.OnPageReachable();
+            // La fenêtre principale n'est plus sur un exercice (attente, Claude, résultats) : plus de documents à montrer à côté.
+            if (docs is not null && DualScreen.DocsUrl(main.CurrentUrl, exerciseServerUrl) is null)
+            {
+                workspace = WorkspaceKind.Single;
+                ApplyDualPlan();
+            }
             if (unreachableNotice)
             {
                 unreachableNotice = false;
