@@ -42,6 +42,21 @@ internal static class WebShim
         }
         return promise;
       };
+      // Double écran (tâches complexes) : la page se range selon `state` ({role: all|work|docs, available}) et se parle
+      // avec l'autre fenêtre via l'app (send/receive, bornés côté app). Sans l'app PC, ce stub n'existe pas : la page reste
+      // en mode « tout dans la page » (onglets Documents / Travail).
+      var dualState = function () { return window.__nemoDualInit || { role: 'all', available: false }; };
+      window.nemoDual = {
+        _l: [], _r: [],
+        get state() { return dualState(); },
+        set: function (s) { window.__nemoDualInit = s; this._l.forEach(function (f) { try { f(s); } catch (e) {} }); },
+        receive: function (m) { this._r.forEach(function (f) { try { f(m); } catch (e) {} }); },
+        onSet: function (f) { this._l.push(f); try { f(dualState()); } catch (e) {} },
+        onReceive: function (f) { this._r.push(f); },
+        send: function (data) { post({ type: 'dualSync', data: data }); },
+        merge: function () { post({ type: 'dualMerge' }); },
+        workspace: function (kind) { post({ type: 'workspace', kind: kind === 'problem' ? 'problem' : 'single' }); }
+      };
       window.NemoAndroid = {
         onResultPosted: function () { post({ type: 'resultPosted', completed: lastCompleted }); },
         backToClaude: function () { post({ type: 'backToClaude' }); },

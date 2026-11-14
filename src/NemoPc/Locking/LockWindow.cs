@@ -7,6 +7,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using NemoPc.Core.Assistants;
+using NemoPc.Core.Locking;
 using Microsoft.Web.WebView2.Wpf;
 using Forms = System.Windows.Forms;
 
@@ -234,6 +235,12 @@ internal sealed class LockWindow : Window
     public event Action? SessionEndReceived;
     /// <summary>« Retour à Claude » cliqué (bouton de la page de résultats ou du bandeau).</summary>
     public event Action? BackToClaudeRequested;
+    /// <summary>La page dit ce qu'elle est : tâche simple ou tâche complexe sur documents (événement « workspace »).</summary>
+    public event Action<WorkspaceKind>? WorkspaceReceived;
+    /// <summary>La page de travail a changé quelque chose que la page des documents doit suivre (JSON déjà borné).</summary>
+    public event Action<string>? DualSyncReceived;
+    /// <summary>« Tout regrouper sur un écran » cliqué dans la page de travail.</summary>
+    public event Action? DualMergeRequested;
     /// <summary>Message du script « Ajouter Nemo à ChatGPT » (JSON brut, lu par ChatGptConnector.ParseReport).</summary>
     public event Action<string>? GptSetupReported;
 
@@ -573,6 +580,40 @@ internal sealed class LockWindow : Window
         Navigate(url);
     }
 
+    // Double écran : dit à la page comment se ranger. « all » = tout dans la page (un écran, ou regroupé), « work » = les
+    // documents sont sur l'autre écran. `available` : un autre écran existe (la page propose alors « Séparer » / « Regrouper »).
+    private string _dualRole = "all";
+    private bool _dualAvailable;
+    public void SetDual(string role, bool available)
+    {
+        _dualRole = role;
+        _dualAvailable = available;
+        ApplyDual();
+    }
+    private string? _dualInitScript;
+    private void ApplyDual()
+    {
+        if (_closed || _web.CoreWebView2 is null) return;
+        var role = _dualRole is "work" ? "work" : "all";
+        var state = $"{{role:'{role}',available:{(_dualAvailable ? "true" : "false")}}}";
+        // Les pages qui s'ouvrent ensuite naissent déjà rangées (pas de saut de mise en page) ; la page ouverte est prévenue tout de suite.
+        var core = _web.CoreWebView2;
+        var previous = _dualInitScript;
+        Dispatcher.BeginInvoke(async () =>
+        {
+            if (_closed) return;
+            if (previous is not null) core.RemoveScriptToExecuteOnDocumentCreated(previous);
+            _dualInitScript = await core.AddScriptToExecuteOnDocumentCreatedAsync($"window.__nemoDualInit={state};");
+        });
+        _ = core.ExecuteScriptAsync($"window.nemoDual&&window.nemoDual.set&&window.nemoDual.set({state})");
+    }
+    /// <summary>Relaie à la page de travail un changement venu de la page des documents (déjà nettoyé).</summary>
+    public void SendDualSync(string cleanJson)
+    {
+        if (_closed || _web.CoreWebView2 is null) return;
+        _ = _web.CoreWebView2.ExecuteScriptAsync($"window.nemoDual&&window.nemoDual.receive&&window.nemoDual.receive({cleanJson})");
+    }
+
     public Task<string> RunScriptAsync(string script) => _web.CoreWebView2.ExecuteScriptAsync(script);
 
     private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -631,6 +672,15 @@ internal sealed class LockWindow : Window
                 case "gptSetup":
                     GptSetupReported?.Invoke(root.GetRawText());
                     break;
+                case "workspace":
+                    WorkspaceReceived?.Invoke(DualScreen.ParseKind(root));
+                    break;
+                case "dualSync":
+                    if (root.TryGetProperty("data", out var dualData) && DualScreen.SanitizeSync(dualData.GetRawText()) is { } cleanSync) DualSyncReceived?.Invoke(cleanSync);
+                    break;
+                case "dualMerge":
+                    DualMergeRequested?.Invoke();
+                    break;
                 case "backToClaude":
                     Log.Info("« Retour à Claude » cliqué sur la page de résultats.");
                     BackToClaudeRequested?.Invoke();
@@ -657,6 +707,7 @@ internal sealed class LockWindow : Window
         {
             _navigationRetry?.Stop();
             _loadFailures = 0;
+            ApplyDual();
             PageLoaded?.Invoke();
             return;
         }
