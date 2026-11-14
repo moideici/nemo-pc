@@ -18,7 +18,7 @@ internal enum LogoReaction { Correct, Wrong, Hop, Done }
 /// </summary>
 internal sealed class LogoMark : Grid
 {
-    private readonly SolidColorBrush _fill = new(Charte.Corail);
+    private readonly SolidColorBrush _fill = new(Charte.Bubble);
     private readonly ScaleTransform _scale = new(1, 1);
     private readonly TranslateTransform _move = new();
     private readonly Border _streak;
@@ -38,12 +38,6 @@ internal sealed class LogoMark : Grid
         var left = nem.WidthIncludingTrailingWhitespace + fontSize * 0.05;
 
         var word = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-        if (!Charte.IsDark)
-            word.Children.Add(new Border
-            {
-                Background = Charte.B(Charte.Jaune), Height = fontSize * 0.2, VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 0, fontSize * 0.2)
-            });
         word.Children.Add(new TextBlock { Text = "nem", FontFamily = Charte.Display, FontSize = fontSize, Foreground = Charte.InkBrush });
         Children.Add(word);
 
@@ -60,7 +54,7 @@ internal sealed class LogoMark : Grid
         _streakText = new TextBlock { Foreground = Charte.FixedInkBrush, FontFamily = Charte.Mono, FontSize = Math.Max(10, fontSize * 0.42), VerticalAlignment = VerticalAlignment.Center };
         _streak = new Border
         {
-            Background = Charte.B(Charte.Corail), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(Math.Max(1.5, stroke * 0.8)),
+            Background = Charte.B(Charte.Bubble), BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(Math.Max(1.5, stroke * 0.8)),
             CornerRadius = new CornerRadius(Math.Max(8, fontSize * 0.36)), Padding = new Thickness(fontSize * 0.22, 0, fontSize * 0.22, fontSize * 0.04),
             Child = _streakText, Visibility = Visibility.Collapsed,
             RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1)
@@ -91,14 +85,14 @@ internal sealed class LogoMark : Grid
         var generation = ++_generation;
         var color = kind switch
         {
-            LogoReaction.Correct => Charte.Vert,
-            LogoReaction.Wrong => Charte.Rose,
-            LogoReaction.Done => Charte.Jaune,
-            _ => Charte.Corail
+            LogoReaction.Correct => Charte.OkColor,
+            LogoReaction.Wrong => Charte.KoColor,
+            LogoReaction.Done => Charte.Action,
+            _ => Charte.Bubble
         };
         _fill.BeginAnimation(SolidColorBrush.ColorProperty, null);
         _fill.Color = color;
-        if (color != Charte.Corail)
+        if (color != Charte.Bubble)
         {
             // Retour au corail : seulement si aucune réaction plus récente n'a eu lieu entre-temps.
             var back = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(kind == LogoReaction.Done ? 1600 : 900) };
@@ -106,7 +100,7 @@ internal sealed class LogoMark : Grid
             {
                 back.Stop();
                 if (generation != _generation) return;
-                _fill.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(Charte.Corail, TimeSpan.FromMilliseconds(260)));
+                _fill.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(Charte.Bubble, TimeSpan.FromMilliseconds(260)));
             };
             back.Start();
         }

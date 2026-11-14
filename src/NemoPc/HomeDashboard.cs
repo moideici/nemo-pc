@@ -374,9 +374,9 @@ internal sealed class HomeDashboard
             var count = counts.GetValueOrDefault(date);
             var isToday = date == today;
             var on = count > 0 && date <= today;
-            var frac = on ? 0.2 + 0.8 * count / max : 0.1;
+            var frac = on ? Math.Clamp(0.2 + 0.8 * count / max, 0.1, 1.0) : 0.1; // borné : à 1,0000000000000002 la ligne du haut devenait négative et l'accueil plantait
             var cell = new Grid { Margin = new Thickness(i == 0 ? 0 : 6, 0, i == 6 ? 0 : 6, 0) };
-            cell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1 - frac, GridUnitType.Star) });
+            cell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Math.Max(0, 1 - frac), GridUnitType.Star) });
             cell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(frac, GridUnitType.Star) });
             FrameworkElement bar = on
                 ? new Border

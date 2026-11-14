@@ -19,17 +19,27 @@ internal enum StatusKind { Info, Ok, Error, Highlight }
 internal static class Charte
 {
     // Rayon, trait et ombre dure : ceux de la charte, ou ceux du thème choisi (voir ApplyTheme).
-    public static double Radius => _style?.Radius ?? 14;
-    public static double Stroke => _style?.Stroke ?? 2;
-    /// <summary>Décalage de l'ombre dure (horizontal, vertical) ; 0 = pas d'ombre.</summary>
-    public static double ShadowX => _style is { } st ? (st.ShadowColor is null ? 0 : st.ShadowX) : 3;
-    public static double ShadowY => _style is { } st ? (st.ShadowColor is null ? 0 : st.ShadowY) : 3;
-    public static double Shadow => Math.Max(ShadowX, ShadowY);
-    public static bool HasShadow => ShadowX != 0 || ShadowY != 0;
+    // Interface unique : surfaces plates (aucune ombre, aucun halo), cartes très arrondies, boutons en pilule, trait fin. Les fêtes ne changent que les couleurs.
+    public static double Radius => 24;
+    public static double FieldRadius => 16;
+    public static double PillRadius => 20; // un bouton fait ~40 px de haut : 20 = une vraie pilule (WPF ne plafonne pas un rayon trop grand)
+    public static double Stroke => 1;
+    /// <summary>Plus d'ombre dure (gardé à 0 pour le code qui réserve encore une marge).</summary>
+    public static double ShadowX => 0;
+    public static double ShadowY => 0;
+    public static double Shadow => 0;
+    public static bool HasShadow => false;
 
     private static ThemeStyle? _style;
     private static string _themeId = "";
     public static string ThemeId => _themeId;
+
+    /// <summary>La couleur d'accent a changé (réglage d'apparence) : les pinceaux sont relus à la prochaine construction des fenêtres.</summary>
+    public static void AccentChanged()
+    {
+        _buttonTemplate = null;
+        ThemeChanged?.Invoke();
+    }
 
     /// <summary>Un thème a été appliqué : les fenêtres ouvertes se redessinent (l'accueil le fait ; les autres le prennent à leur prochaine ouverture).</summary>
     public static event Action? ThemeChanged;
@@ -62,17 +72,23 @@ internal static class Charte
 
     // Fluos (identiques en clair et en sombre) ; le texte dessus est TOUJOURS EncreFixe.
     // Sous le thème Sobre, les fluos deviennent des teintes douces (les mêmes que les fonds de matière du site) : rien ne crie, le texte reste à l'encre.
-    private static bool Calm => _themeId == "sobre";
+    private static bool Calm => true;
     /// <summary>Vrai sous le thème Sobre : les remplissages de graphiques prennent l'accent du thème (les fluos pastel y seraient presque invisibles).</summary>
     public static bool IsSobre => Calm;
     private static readonly Color JauneFluo = Hex("#F5EA4D"), CorailFluo = Hex("#FF8A6D"), VertFluo = Hex("#7BE595"), RoseFluo = Hex("#FF99C1"), CielFluo = Hex("#BED8FF");
-    private static readonly Color JauneDoux = Hex("#F2EBD9"), CorailDoux = Hex("#F4E5DC"), VertDoux = Hex("#E1EFE7"), RoseDoux = Hex("#F1E6EE"), CielDoux = Hex("#E3ECF4");
-    public static Color Jaune => Calm ? JauneDoux : JauneFluo;
-    public static Color Corail => Calm ? CorailDoux : CorailFluo;
-    public static Color Vert => Calm ? VertDoux : VertFluo;
-    public static Color Rose => Calm ? RoseDoux : RoseFluo;
-    public static Color Ciel => Calm ? CielDoux : CielFluo;
-    public static readonly Color EncreFixe = Hex("#11161F");
+    // Les anciens fonds de couleur (jaune, corail, vert, rose, ciel) sont devenus UN neutre : l'interface ne crie plus, le texte dessus est l'encre du thème.
+    private static Color Neutral => _style is { } st ? Of(st.Card) : Hex(IsDark ? NativeAppearance.Dark.Neutral : NativeAppearance.Light.Neutral);
+    public static Color Jaune => Neutral;
+    public static Color Corail => Neutral;
+    public static Color Vert => Neutral;
+    public static Color Rose => Neutral;
+    public static Color Ciel => Neutral;
+    public static Color EncreFixe => Ink;
+    /// <summary>La bulle du logo : le corail de la marque, dans tous les modes.</summary>
+    public static Color Bubble => Hex("#FF8A6D");
+    /// <summary>Juste / faux (interface unique) : vert et rouge sobres, lisibles en clair et en sombre.</summary>
+    public static Color OkColor => Hex(IsDark ? "#6FDCA6" : "#1E7B52");
+    public static Color KoColor => Hex(IsDark ? "#F59A80" : "#B23A22");
 
     private static bool? _dark;
     /// <summary>Clair/sombre de la charte d'origine (Windows, ou forcé par le mode confort / un aperçu) : un thème d'écran peut imposer le sien, le thème d'origine le retrouve.</summary>
@@ -103,14 +119,16 @@ internal static class Charte
     // Paires du thème.
     public static Color From(Rgba c) => Of(c);
     private static Color Of(Rgba c) => Color.FromArgb(c.A, c.R, c.G, c.B);
-    public static Color Bg => _style is { } st ? Of(st.Bg) : IsDark ? Hex("#0E141F") : Hex("#FCFAF4");          // Nuit / Papier
-    public static Color Card => _style is { } st ? Of(st.Card) : IsDark ? Hex("#1A2230") : Hex("#FFFFFF");        // Ardoise / Feuille
-    public static Color Ink => _style is { } st ? Of(st.Text) : IsDark ? Hex("#F3F2EC") : Hex("#11161F");         // Craie / Encre : le TEXTE
+    private static NativeAppearance.Tokens Tok => IsDark ? NativeAppearance.Dark : NativeAppearance.Light;
+    public static Color Bg => _style is { } st ? Of(st.Bg) : Hex(Tok.Bg);
+    public static Color Card => _style is { } st ? Of(st.Card) : Hex(Tok.Card);
+    public static Color Ink => _style is { } st ? Of(st.Text) : Hex(Tok.Ink);         // le TEXTE
     /// <summary>La couleur des TRAITS (contours, ombre) : l'encre dans la charte, mais un thème peut avoir un trait d'une autre couleur que son texte.</summary>
-    public static Color Line => _style is { } st ? Of(st.Line) : Ink;
-    public static Color Muted => _style is { } st ? Of(st.Muted) : IsDark ? Hex("#B8BCC6") : Hex("#4B5361");       // texte atténué (>= 4.5:1 sur fond et carte)
-    public static Color Action => _style is { } st ? Of(st.Accent) : IsDark ? Hex("#7DAAFD") : Hex("#1D54C1");      // Bleu nuit / Bleu Nemo
-    public static Color OnAction => _style is { } st ? Of(st.OnAccent) : IsDark ? Hex("#11161F") : Hex("#FFFFFF");    // texte sur le bouton d'action
+    public static Color Line => _style is { } st ? Of(st.Line) : Hex(Tok.Line);
+    public static Color Muted => _style is { } st ? Of(st.Muted) : Hex(Tok.Muted);       // texte atténué (>= 4.5:1 sur fond et carte)
+    private static string AccentHex => NativeAppearance.NormalizeAccent(LocalPrefs.Current.Accent);
+    public static Color Action => _style is { } st ? Of(st.Accent) : Hex(AccentHex);      // la couleur d'accent choisie (réglage d'apparence)
+    public static Color OnAction => _style is { } st ? Of(st.OnAccent) : Hex(NativeAppearance.OnAccent(AccentHex));    // texte sur le bouton d'action
     public static Color ShadowColor => _style?.ShadowColor is { } sc ? Of(sc) : Line;
 
     public static Brush B(Color c)
@@ -163,8 +181,9 @@ internal static class Charte
         _ => null
     };
 
-    public static FontFamily Display => _display ??= (_themeId == "sobre" ? SobreFont() : null) ?? (_style is { } st ? Themed(st.DisplayFont) : null) ?? Family("Bricolage Grotesque ExtraBold 14pt", "Segoe UI Black");
-    public static FontFamily Body => _body ??= (_themeId == "sobre" ? SobreFont() : null) ?? (_style is { } st ? Themed(st.BodyFont) : null) ?? Family("Atkinson Hyperlegible", "Segoe UI");
+    // Interface unique : une seule famille (Segoe UI Variable sur Windows 11, Segoe UI sinon), propre et lisible ; les fêtes peuvent imposer la leur.
+    public static FontFamily Display => _display ??= (_style is { } st ? Themed(st.DisplayFont) : null) ?? new FontFamily("Segoe UI Variable Display, Segoe UI Semibold, Segoe UI");
+    public static FontFamily Body => _body ??= (_style is { } st ? Themed(st.BodyFont) : null) ?? new FontFamily("Segoe UI Variable Text, Segoe UI");
     public static FontFamily Mono => _mono ??= Family("DM Mono", "Consolas");
 
     // ---- Texte ---------------------------------------------------------------------------------------------------
@@ -212,10 +231,9 @@ internal static class Charte
         if (HasShadow) g.Children.Add(new Border { Margin = new Thickness(ShadowX, ShadowY, 0, 0), Background = B(shadow ?? ShadowColor), CornerRadius = new CornerRadius(Radius) });
         var card = new Border
         {
-            Margin = new Thickness(0, 0, ShadowX, ShadowY), Background = fill is { } f ? B(f) : CardBrush, BorderBrush = LineBrush,
+            Background = fill is { } f ? B(f) : CardBrush, BorderBrush = LineBrush,
             BorderThickness = new Thickness(Stroke), CornerRadius = new CornerRadius(Radius), Padding = new Thickness(padding), Child = content
         };
-        if (GlowEffect() is { } glow) card.Effect = glow;
         g.Children.Add(card);
         return g;
     }
@@ -255,10 +273,10 @@ internal static class Charte
     private static ControlTemplate ButtonTemplate => _buttonTemplate ??= (ControlTemplate)XamlReader.Parse(
         "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>" +
         "<Grid>" +
-        $"<Border x:Name='sh' Margin='{I(ShadowX)},{I(ShadowY)},0,0' Background='{X(ShadowColor)}' CornerRadius='{I(Radius)}' Visibility='{(HasShadow ? "Visible" : "Collapsed")}'/>" +
-        $"<Border x:Name='bd' Margin='0,0,{I(ShadowX)},{I(ShadowY)}' Background='{{TemplateBinding Background}}' BorderBrush='{X(Line)}' BorderThickness='{I(Stroke)}' CornerRadius='{I(Radius)}' Padding='{{TemplateBinding Padding}}'>" +
+        $"<Border x:Name='sh' Margin='{I(ShadowX)},{I(ShadowY)},0,0' Background='{X(ShadowColor)}' CornerRadius='{I(PillRadius)}' Visibility='Collapsed'/>" +
+        $"<Border x:Name='bd' Margin='0,0,{I(ShadowX)},{I(ShadowY)}' Background='{{TemplateBinding Background}}' BorderBrush='{X(Line)}' BorderThickness='{I(Stroke)}' CornerRadius='{I(PillRadius)}' Padding='{{TemplateBinding Padding}}'>" +
         "<ContentPresenter x:Name='cp' HorizontalAlignment='Center' VerticalAlignment='Center' TextElement.Foreground='{TemplateBinding Foreground}'/></Border>" +
-        $"<Rectangle x:Name='dash' Margin='0,0,{I(ShadowX)},{I(ShadowY)}' RadiusX='{I(Radius)}' RadiusY='{I(Radius)}' Stroke='{X(Muted)}' StrokeThickness='2' StrokeDashArray='3 2' Visibility='Collapsed'/>" +
+        $"<Rectangle x:Name='dash' Margin='0,0,{I(ShadowX)},{I(ShadowY)}' RadiusX='{I(18)}' RadiusY='{I(18)}' Stroke='{X(Muted)}' StrokeThickness='2' StrokeDashArray='3 2' Visibility='Collapsed'/>" +
         "</Grid>" +
         "<ControlTemplate.Triggers>" +
         $"<Trigger Property='IsPressed' Value='True'><Setter TargetName='sh' Property='Visibility' Value='Collapsed'/><Setter TargetName='bd' Property='Margin' Value='{I(ShadowX)},{I(ShadowY)},0,0'/></Trigger>" +
@@ -270,7 +288,7 @@ internal static class Charte
         var (bg, fg) = kind switch
         {
             ButtonKind.Primary => (Action, OnAction),
-            ButtonKind.Reward => Calm ? (Action, OnAction) : (JauneFluo, EncreFixe),
+            ButtonKind.Reward => (Action, OnAction),
             _ => (Card, Ink)
         };
         return new Button
@@ -283,7 +301,7 @@ internal static class Charte
 
     private static ControlTemplate FieldTemplate(string target) => (ControlTemplate)XamlReader.Parse(
         $"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{target}'>" +
-        $"<Border x:Name='bd' Background='{X(Card)}' BorderBrush='{X(Line)}' BorderThickness='{I(Stroke)}' CornerRadius='{I(Radius)}' Padding='10,7,10,8'>" +
+        $"<Border x:Name='bd' Background='{X(Card)}' BorderBrush='{X(Line)}' BorderThickness='{I(Stroke)}' CornerRadius='{I(FieldRadius)}' Padding='12,8,12,9'>" +
         "<ScrollViewer x:Name='PART_ContentHost' Focusable='False' HorizontalScrollBarVisibility='Hidden' VerticalScrollBarVisibility='Hidden'/></Border>" +
         $"<ControlTemplate.Triggers><Trigger Property='IsKeyboardFocusWithin' Value='True'><Setter TargetName='bd' Property='BorderBrush' Value='{X(Action)}'/></Trigger></ControlTemplate.Triggers>" +
         "</ControlTemplate>");
@@ -326,11 +344,7 @@ internal static class Charte
     /// </summary>
     public static System.Windows.Media.Effects.DropShadowEffect? GlowEffect()
     {
-        if (_style is not { HasGlow: true } st || !Motion.Enabled) return null;
-        var c = st.GlowColor!.Value;
-        var effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(c.R, c.G, c.B), BlurRadius = st.GlowBlur, ShadowDepth = 0, Opacity = c.A / 255.0 };
-        effect.Freeze();
-        return effect;
+        return null; // interface unique : aucun halo lumineux
     }
 
     private static Brush? _themedBackground;
@@ -381,17 +395,6 @@ internal static class Charte
         return brush;
     }
 
-    /// <summary>Quadrillage fin du fond « papier » (accueil/hero de la charte), ou le fond du thème choisi.</summary>
-    public static Brush GridBrush()
-    {
-        if (ThemedBackground() is { } themed) return themed;
-        var line = B(IsDark ? Color.FromArgb(0x18, 0xF3, 0xF2, 0xEC) : Color.FromArgb(0x16, 0x11, 0x16, 0x1F));
-        var g = new DrawingGroup();
-        g.Children.Add(new GeometryDrawing(BgBrush, null, new RectangleGeometry(new Rect(0, 0, 32, 32))));
-        g.Children.Add(new GeometryDrawing(line, null, new RectangleGeometry(new Rect(0, 0, 32, 1))));
-        g.Children.Add(new GeometryDrawing(line, null, new RectangleGeometry(new Rect(0, 0, 1, 32))));
-        var brush = new DrawingBrush(g) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 32, 32), ViewportUnits = BrushMappingMode.Absolute };
-        brush.Freeze();
-        return brush;
-    }
+    /// <summary>Le fond des fenêtres plein écran : plat (interface unique) ; le fond en caractères vit dans <see cref="CharField"/>.</summary>
+    public static Brush GridBrush() => PageBrush;
 }

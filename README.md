@@ -400,6 +400,14 @@ Une tâche complexe sur documents (problème avec énoncé, 2 à 4 documents et 
 - **Contrat page** (`window.nemoDual`, fourni par `WebShim.cs`) : `state {role: all|work|docs, available}`, `onSet`, `onReceive`, `send`, `merge`, `workspace`. Référence et essai sans l'app : `nemo-https/docs/maquettes/interface/dual.js` (`?dual=work` et `?dual=docs` dans deux onglets).
 - Code : logique pure dans `NemoPc.Core/Locking/DualScreen.cs` (`DualScreenTests`), fenêtres dans `NemoPc/Locking`. Pas encore branché sur la révision libre (« Réviser maintenant »).
 
+## Interface unique (14/11/2026)
+
+L'interface native suit celle du site (nemo-https, `public/static/interface/tokens.css`) : **une seule apparence**, claire ou sombre selon Windows, surfaces plates (aucune ombre, aucun halo), cartes à 24 px, boutons en pilule, trait fin, **aucun emoji**. Les thèmes d'écran (Sobre, terminal, Néon…) ne se choisissent plus ; Réglages → Apparence ne propose que la **couleur d'accent** (6, les mêmes que le site et l'app Android, `NativeAppearance`) et le **mode fêtes** (les 21 fêtes gardent leurs couleurs). Les anciens fonds de couleur (jaune, corail, vert, rose, ciel) sont devenus un neutre ; la bulle du logo garde son corail. Police : Segoe UI Variable (Segoe UI sinon).
+
+- **Fond en caractères** (`CharField.cs`) : grille de glyphes qui bouge doucement derrière l'accueil et l'écran de couverture du second écran, vague verte ou rouge sur une bonne ou mauvaise réponse ; ~7 images par seconde, arrêtée quand la fenêtre est cachée, figée avec « Réduire les animations ».
+- **Code** : `Charte.cs` (jetons, pilules, aucun halo), `AppThemes.cs` (le thème de base est toujours l'interface d'origine ; seules les fêtes changent les couleurs), `AppearanceSettingsUi.cs`, `NemoPc.Core/Startup/NativeAppearance.cs` (accents, contraste AA vérifié par test).
+- Les pages affichées pendant une session sont les pages du site : elles ont la même interface.
+
 ## Garde-fous (pour ne jamais t'enfermer)
 
 Ils sont dans le cœur testé (`NemoPc.Core`) :
