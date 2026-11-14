@@ -382,6 +382,13 @@ Les thèmes d'écran reprennent ce que le site peint en CSS (`ThemeStyle` dans `
 - Les fenêtres de séance et de verrou utilisent les mêmes pinceaux de la charte : le thème les atteint sans toucher à la logique de blocage.
 - Limite : les boutons gardent leur ombre dure (pas de lueur sur les contrôles), et la police manuscrite peut rogner un libellé long.
 
+## Programmes lourds sans fin pendant un verrou (14/11/2026)
+
+Pendant une session verrouillée, rien de ce qui tourne derrière la page de révision n'est utilisable : un jeu laissé ouvert ou un programme qui calcule en boucle ne fait que chauffer le PC, parfois « à vie ». Une surveillance (`Focus/HogWatchdog.cs`, règle pure dans `NemoPc.Core/Focus/HogPolicy.cs`) les ferme :
+- **Jeux** (dossier d'une boutique : Steam, Epic, GOG, Riot, Battle.net, Xbox…, ou nom connu) : fermeture douce 20 s après le début du verrou, forcée à la passe suivante (30 s) s'ils sont encore là.
+- **Autre programme avec fenêtre** qui reste à 50 % du processeur ou plus pendant 3 minutes de suite : fermeture douce (il peut proposer d'enregistrer), forcée seulement s'il tourne encore et reste lourd.
+- **Jamais touchés** : système, sécurité, Nemo et son affichage, terminal, outils de travail (éditeurs, `node`, `dotnet`, `git`, assistants). Un nom de processus par ligne dans `hog-exceptions.txt` (dossier de données de l'app) ajoute des exceptions (`#` pour un commentaire).
+- Actif seulement pendant le verrou ; arrêté à la libération. Chaque action est écrite au journal.
 ## Double écran des tâches complexes (14/11/2026)
 
 Une tâche complexe sur documents (problème avec énoncé, 2 à 4 documents et une réponse) se lit mal en alternant des onglets. Avec **deux écrans**, le travail reste sur l'écran principal et **l'énoncé et les documents passent sur l'autre écran** (le plus grand si plusieurs) ; les écrans en trop restent des couvertures. Rien n'est jamais ajouté pour les autres exercices : QCM, calcul, formule, leçon… gardent un seul écran, l'autre reste la couverture.

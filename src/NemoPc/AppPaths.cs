@@ -12,6 +12,8 @@ internal static class AppPaths
     /// <summary>Fichier séparé de <see cref="State"/> (pas partagé avec SessionRunner) : deux StateStore sur le
     /// même fichier écraseraient silencieusement les changements l'un de l'autre (chacun garde sa propre copie
     /// en mémoire) — voir FocusRunner.</summary>
+    /// <summary>Noms de processus (un par ligne) que la surveillance des programmes lourds ne ferme jamais pendant un verrou.</summary>
+    public static string HogExceptions => Path.Combine(DataDir, "hog-exceptions.txt");
     public static string FocusState => Path.Combine(DataDir, "focus-state.json");
     /// <summary>Domaines à bloquer, écrit par le process normal (droits utilisateur), lu par la tâche
     /// planifiée élevée qui édite le fichier hosts — voir HostsBlocker. Pur relais entre les deux, pas un

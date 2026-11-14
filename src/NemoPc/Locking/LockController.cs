@@ -139,6 +139,9 @@ internal sealed class LockController
             return true;
         }
 
+        // Jeux et programmes qui tournent « à vie » derrière le verrou : fermés (voir HogWatchdog).
+        var hogs = new NemoPc.Focus.HogWatchdog();
+        hogs.Start();
         var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var focus = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
 
@@ -156,6 +159,7 @@ internal sealed class LockController
         {
             if (done.Task.IsCompleted) return;
             buildPhaseCts.Cancel();
+            hogs.Dispose();
             tick.Stop();
             focus.Stop();
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
@@ -175,6 +179,7 @@ internal sealed class LockController
         {
             if (done.Task.IsCompleted) return;
             buildPhaseCts.Cancel();
+            hogs.Dispose();
             tick.Stop();
             focus.Stop();
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
