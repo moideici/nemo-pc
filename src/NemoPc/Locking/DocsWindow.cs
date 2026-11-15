@@ -165,7 +165,7 @@ internal sealed class DocsWindow : Window
         core.ProcessFailed += (_, _) => Dispatcher.BeginInvoke(() => { if (!_closed) _web.Reload(); });
     }
 
-    private static string RoleScript(SideRole role) => $"window.__nemoDualInit={{role:'{DualScreen.RoleName(role)}',available:true}};";
+    private static string RoleScript(SideRole role) => $"window.__nemoDualInit={{role:'{DualScreen.RoleName(role)}',available:true,contract:{DualScreen.Contract}}};";
 
     /// <summary>Un chargement est en cours (ouverture, changement de rôle ou d'exercice) : le plan attend qu'il finisse.</summary>
     public bool Busy => _busy > 0;

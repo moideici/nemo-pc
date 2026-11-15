@@ -95,6 +95,12 @@ public static class DualScreen
     /// </summary>
     public static string? DocsUrl(string? currentUrl, string? serverUrl) => SideUrl(currentUrl, serverUrl, SideRole.Docs);
 
+    /// <summary>
+    /// Version du contrat du relais, donnée à la page (<c>state.contract</c>) : 2 = état de séance partagé et commandes (15/11/2026).
+    /// La page n'emploie le nouveau contrat que si l'app l'annonce : une app plus ancienne garde l'ancien comportement.
+    /// </summary>
+    public const int Contract = 2;
+
     /// <summary>Taille maximale d'un message entre les deux fenêtres (le brouillon libre en est le plus gros champ).</summary>
     public const int MaxSyncBytes = 16384;
     /// <summary>Brouillon libre relayé : 4000 caractères au plus (comme le carnet de la page, game/combo.js).</summary>

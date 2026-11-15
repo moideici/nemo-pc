@@ -712,7 +712,7 @@ internal sealed class LockWindow : Window
     {
         if (_closed || _web.CoreWebView2 is null) return;
         var role = _dualRole is "work" ? "work" : "all";
-        var state = $"{{role:'{role}',available:{(_dualAvailable ? "true" : "false")}}}";
+        var state = $"{{role:'{role}',available:{(_dualAvailable ? "true" : "false")},contract:{DualScreen.Contract}}}";
         // Les pages qui s'ouvrent ensuite naissent déjà rangées (pas de saut de mise en page) ; la page ouverte est prévenue tout de suite.
         var core = _web.CoreWebView2;
         var previous = _dualInitScript;

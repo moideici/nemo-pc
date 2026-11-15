@@ -37,6 +37,12 @@ public class DualSyncContractTests
     }
 
     [Fact]
+    public void Version_du_contrat_annoncee_a_la_page()
+        // nemo-https (sessionDual.js) n'emploie l'état partagé et les commandes que si state.contract >= 2 : une app plus ancienne
+        // (qui filtrerait ces champs) garde l'ancien comportement au lieu d'un 2e écran figé sur « --:-- ».
+        => Assert.Equal(2, DualScreen.Contract);
+
+    [Fact]
     public void Le_brouillon_est_borne()
     {
         Assert.Equal("""{"from":"aside"}""", DualScreen.SanitizeSync(JsonSerializer.Serialize(new { draft = new string('a', DualScreen.MaxDraftChars + 1) }), "aside"));
