@@ -7,14 +7,15 @@ namespace NemoPc;
 
 /// <summary>
 /// Le fond en caractères de l'interface unique (comme sur le site, voir public/static/interface/chars.js) : une grille de chiffres, de lettres et de symboles qui bouge
-/// lentement derrière le contenu. Sobre : jamais plus d'un millier de glyphes, ~7 images par seconde, arrêté quand la fenêtre est cachée, figé avec « Réduire les animations ».
+/// lentement derrière le contenu. Sobre : jamais plus d'un millier de glyphes, 4 images par seconde au repos (7 pendant une vague de réponse), arrêté quand la
+/// fenêtre est cachée, figé avec « Réduire les animations » et sur batterie (voir <see cref="NemoPc.Core.CharFieldCadence"/>).
 /// Réagit aux réponses (<see cref="Pulse"/> : une vague verte ou rouge, discrète).
 /// </summary>
 internal sealed class CharField : FrameworkElement
 {
     private const string Glyphs = "0123456789+-×÷=<>∑πθΔ√∞abcxyz{}[]()%";
     private const double CellW = 26, CellH = 32, Size = 15;
-    private readonly DispatcherTimer _timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(140) };
+    private readonly DispatcherTimer _timer = new(DispatcherPriority.Background) { Interval = NemoPc.Core.CharFieldCadence.Idle };
     private readonly DateTime _start = DateTime.UtcNow;
     private FormattedText[][]? _cache; // [niveau][glyphe]
     private DateTime _pulseAt = DateTime.MinValue;
@@ -25,18 +26,37 @@ internal sealed class CharField : FrameworkElement
     {
         IsHitTestVisible = false;
         SnapsToDevicePixels = true;
-        _timer.Tick += (_, _) => InvalidateVisual();
+        _timer.Tick += (_, _) => { InvalidateVisual(); UpdateTimer(redraw: false); };
         IsVisibleChanged += (_, _) => UpdateTimer();
-        Loaded += (_, _) => { Charte.ThemeChanged += OnTheme; UpdateTimer(); };
-        Unloaded += (_, _) => { Charte.ThemeChanged -= OnTheme; _timer.Stop(); };
+        Loaded += (_, _) => { Charte.ThemeChanged += OnTheme; Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerMode; UpdateTimer(); };
+        Unloaded += (_, _) => { Charte.ThemeChanged -= OnTheme; Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerMode; _timer.Stop(); };
     }
+
+    /// <summary>Branché / débranché du secteur : la cadence change (figé sur batterie). L'événement arrive sur un autre fil.</summary>
+    private void OnPowerMode(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.StatusChange) Dispatcher.BeginInvoke(() => UpdateTimer());
+    }
+
+    private static bool OnBattery => SystemParameters.PowerLineStatus == PowerLineStatus.Offline;
 
     private void OnTheme() => Dispatcher.BeginInvoke(() => { _cache = null; InvalidateVisual(); });
 
-    private void UpdateTimer()
+    private void UpdateTimer(bool redraw = true)
     {
-        if (IsVisible && Motion.Enabled) _timer.Start(); else _timer.Stop();
-        InvalidateVisual();
+        var pulsing = DateTime.UtcNow - _pulseAt < NemoPc.Core.CharFieldCadence.PulseLength;
+        var next = IsVisible ? NemoPc.Core.CharFieldCadence.Next(Motion.Enabled, OnBattery, pulsing) : null;
+        if (next is { } interval)
+        {
+            if (_timer.Interval != interval) _timer.Interval = interval;
+            if (!_timer.IsEnabled) _timer.Start();
+        }
+        else if (_timer.IsEnabled)
+        {
+            _timer.Stop();
+            redraw = true; // dernière image : la vague finie, le fond se fige proprement
+        }
+        if (redraw) InvalidateVisual();
     }
 
     /// <summary>Une réponse juste ou fausse : la grille prend brièvement la couleur du résultat.</summary>
@@ -44,7 +64,7 @@ internal sealed class CharField : FrameworkElement
     {
         _pulseAt = DateTime.UtcNow;
         _pulseOk = correct;
-        InvalidateVisual();
+        UpdateTimer(); // la vague s'anime même sur batterie, puis le fond se fige de nouveau
     }
 
     private FormattedText[][] Build()

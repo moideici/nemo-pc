@@ -15,7 +15,9 @@ namespace NemoPc.Focus;
 /// </summary>
 internal sealed class FocusRunner
 {
-    private static readonly TimeSpan ConfigRefreshInterval = TimeSpan.FromMinutes(5);
+    /// <summary>Relecture de sécurité (15 min) : un changement fait sur le site arrive plus tôt, par la révision du sync de présence
+    /// (voir <see cref="RefreshSoon"/> et <c>ConfigRevisions</c>).</summary>
+    private static readonly TimeSpan ConfigRefreshInterval = NemoPc.Core.Scheduling.ConfigRevisions.FocusRefresh;
     private static readonly TimeSpan ModeCheckInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan EnforceInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan LimitCheckInterval = TimeSpan.FromSeconds(5);
@@ -103,6 +105,14 @@ internal sealed class FocusRunner
         _ = RefreshConfigAsync();
         // Ancienne tâche de blocage (NemoPc.exe élevé depuis le dossier de l'élève) : remplacée par le surveillant protégé.
         _ = Task.Run(HostsBlocker.MigrateLegacyIfNeeded);
+    }
+
+    /// <summary>Le mode concentration a changé sur le site (révision rapportée par le sync de présence) : relu tout de suite, sur le fil des fenêtres.</summary>
+    public void RefreshSoon()
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess()) _ = RefreshConfigAsync();
+        else dispatcher.BeginInvoke(new Action(() => _ = RefreshConfigAsync()));
     }
 
     public void Stop()

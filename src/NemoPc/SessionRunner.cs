@@ -57,7 +57,14 @@ internal sealed class SessionRunner
     /// prioritaire sur la pré-construction silencieuse pour LA session concernée.</summary>
     private readonly Dictionary<string, string> _customizedForSession = new();
     private readonly DispatcherTimer _schedulerTimer = new() { Interval = TimeSpan.FromSeconds(15) };
-    private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromMinutes(5) };
+    /// <summary>Relecture de sécurité du planning (15 min) : un changement fait sur le site arrive plus tôt, par la révision du sync
+    /// (voir <see cref="ConfigRevisions"/>).</summary>
+    private readonly DispatcherTimer _refreshTimer = new() { Interval = ConfigRevisions.PlanRefresh };
+    private readonly ConfigRevisions _revisions = new();
+    /// <summary>Une relecture déclenchée par la révision est en cours : pas une seconde par-dessus.</summary>
+    private bool _revisionRefreshing;
+    /// <summary>Le mode concentration a changé sur le site (révision du sync) : branché par l'application sur <c>FocusRunner.RefreshSoon</c>.</summary>
+    public event Action? FocusConfigChanged;
     /// <summary>« Sync » avec le serveur : témoin de présence, réglages du verrouillage à jour et demandes
     /// « Commencer sur le PC » (voir <see cref="PcSyncAsync"/>). Le PC ne peut pas être joint directement : il interroge.</summary>
     private readonly DispatcherTimer _syncTimer = new() { Interval = SyncSchedule.Fast };
@@ -554,7 +561,7 @@ internal sealed class SessionRunner
     }
 
     /// <summary>Applique tout de suite l'interrupteur et la pause du verrouillage (le reste des plafonds n'est relu que
-    /// toutes les 5 min) et les retient pour un redémarrage hors ligne. N'a AUCUN effet sur un verrou déjà en cours.</summary>
+    /// toutes les 15 min ou quand sa révision change) et les retient pour un redémarrage hors ligne. N'a AUCUN effet sur un verrou déjà en cours.</summary>
     private void ApplyLockPreferences(bool lockEnabled, DateTimeOffset? pausedUntil)
     {
         if (_schedulerOptions.LockEnabled == lockEnabled && _schedulerOptions.PausedUntil == pausedUntil) return;
@@ -611,6 +618,15 @@ internal sealed class SessionRunner
         }
         ApplyLockPreferences(response.LockEnabled, response.PausedUntil);
         _lockPrefsSyncedAt = DateTimeOffset.Now;
+        // Planning ou concentration modifiés sur le site : relus maintenant, au lieu d'attendre la relecture de sécurité (15 min).
+        var (planChanged, focusChanged) = _revisions.Observe(response.PlanRev, response.FocusRev);
+        if (planChanged && !_revisionRefreshing)
+        {
+            Log.Info($"Planning modifié sur le site (révision {response.PlanRev}) : relecture.");
+            _revisionRefreshing = true;
+            _ = Guarded(async () => { try { await RefreshPlanAsync(); } finally { _revisionRefreshing = false; } }, "Rafraîchissement du planning");
+        }
+        if (focusChanged) FocusConfigChanged?.Invoke();
         // La demande est déjà réclamée côté serveur : elle est traitée (et acquittée) quoi qu'il arrive au-dessus.
         if (response.Request is { } request) _ = HandleRemoteStartAsync(request);
 
