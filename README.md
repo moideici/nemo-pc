@@ -170,6 +170,12 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
   `GenerationView` montre le texte de génération en direct derrière deux jeux pour patienter (**Bulles**, **Paires**) ;
   `StreamPreview` rend aussi lisibles les arguments d'outils reçus en flux. La séance s'ouvre dès sa publication.
+- **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
+  `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
+  puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du
+  prompt serveur, plus recopiés dans l'app (environ 450 à 550 caractères ; le prompt sans commande, repli du menu, environ 750 au lieu de 2 000 à 3 000).
+  Le PC ouvre la **première** session publiée (10 s sans nouvelle publication, ou le lien du créneau, où le premier lien gagne) :
+  le prompt demande donc de compléter la séance avant l'unique `publish_session` et de ne pas republier, même si `sessionLength.short`.
 - **Assistant sans modèle** : ouvre Claude ou ChatGPT dans Nemo sans remplir ni envoyer de message. La détection
   de publication reste active. Après « Retour à l'assistant », elle reprend pour permettre de demander un autre test.
   Les liens d'anciens exercices et les boutons ChatGPT restent utilisables pendant toute la conversation.
