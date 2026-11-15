@@ -266,8 +266,9 @@ public sealed class NemoApiClient
     }
 
     /// <summary>Créneau partagé (voir <see cref="SlotPolicy"/>) : réclame le créneau pour ce PC — builder, waiter, ready ou done.</summary>
-    public Task<SlotResponse> ClaimSlotAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
-        SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/claim") { Content = JsonContent.Create(new { sessionId, deviceId, device = "pc" }) }, Plan.Json, ct);
+    /// <param name="endsAt">Fin du créneau (facultatif) : le serveur valide d'abord le créneau d'une séance suffisante faite plus tôt le même jour (rôle done).</param>
+    public Task<SlotResponse> ClaimSlotAsync(string sessionId, string deviceId, CancellationToken ct = default, DateTimeOffset? endsAt = null) =>
+        SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/claim") { Content = JsonContent.Create(new { sessionId, deviceId, device = "pc", endsAt = endsAt?.ToUniversalTime().ToString("O") }) }, Plan.Json, ct);
 
     /// <summary>L'état du créneau, sans rien réclamer.</summary>
     public Task<SlotResponse> GetSlotAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
@@ -281,9 +282,14 @@ public sealed class NemoApiClient
     public Task<ReleaseResponse> ReleaseSlotAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
         SendAsync<ReleaseResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/release") { Content = JsonContent.Create(new { sessionId, deviceId }) }, Plan.Json, ct);
 
-    /// <summary>La session du créneau est finie ici : elle l'est partout.</summary>
-    public Task<SlotResponse> DoneSlotAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
-        SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/done") { Content = JsonContent.Create(new { sessionId, deviceId }) }, Plan.Json, ct);
+    /// <summary>La session du créneau est finie ici : elle l'est partout. <paramref name="exerciseId"/> : la séance finie, que le serveur
+    /// vérifie (statut confirmé, rattachée au créneau) avant de marquer le créneau CONFIRMÉ — seul un créneau confirmé libère les autres appareils.</summary>
+    public Task<SlotResponse> DoneSlotAsync(string sessionId, string deviceId, CancellationToken ct = default, string? exerciseId = null) =>
+        SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/done") { Content = JsonContent.Create(new { sessionId, deviceId, device = "pc", exerciseId }) }, Plan.Json, ct);
+
+    /// <summary>La fin de la séance <paramref name="exerciseId"/> confirmée par le serveur (voir <see cref="SessionStatusPolicy"/>).</summary>
+    public Task<SessionStatus> GetSessionStatusAsync(string exerciseId, CancellationToken ct = default) =>
+        SendAsync<SessionStatus>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/session/{Uri.EscapeDataString(exerciseId)}/status"), Plan.Json, ct);
 
     public Task<ReleaseResponse> ReleaseLeaseAsync(string sessionId, string deviceId, CancellationToken ct = default)
     {

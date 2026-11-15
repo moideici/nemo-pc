@@ -4,7 +4,10 @@ namespace NemoPc.Core.Api;
 public sealed record SlotBuilding(string? Device, bool Mine);
 
 /// <summary>Réponse de /api/slot (claim, get, publish, done) : le rôle de CET appareil et l'état partagé du créneau.</summary>
-public sealed record SlotResponse(string? SessionId, string? Role, string? ExerciseUrl, bool Done, string? DoneBy, SlotBuilding? Building);
+/// <c>Confirmed</c> / <c>SinceConfirmedMs</c> : la fin est vérifiée par le serveur (séance du profil rattachée au créneau, statut confirmé) —
+/// seule une fin confirmée libère un PC verrouillé « depuis ailleurs » ; absent (vieux serveur) = non confirmé.
+public sealed record SlotResponse(string? SessionId, string? Role, string? ExerciseUrl, bool Done, string? DoneBy, SlotBuilding? Building,
+    bool? Confirmed = null, long? SinceConfirmedMs = null);
 
 public enum SlotActionKind
 {
@@ -65,10 +68,13 @@ public static class SlotPolicy
 /// </summary>
 public static class Slots
 {
-    public static Task<SlotResponse?> ClaimAsync(NemoApiClient api, string sessionId, string deviceId) => Guarded(ct => api.ClaimSlotAsync(sessionId, deviceId, ct));
+    public static Task<SlotResponse?> ClaimAsync(NemoApiClient api, string sessionId, string deviceId, DateTimeOffset? endsAt = null) => Guarded(ct => api.ClaimSlotAsync(sessionId, deviceId, ct, endsAt));
     public static Task<SlotResponse?> GetAsync(NemoApiClient api, string sessionId, string deviceId) => Guarded(ct => api.GetSlotAsync(sessionId, deviceId, ct));
     public static Task<SlotResponse?> PublishAsync(NemoApiClient api, string sessionId, string deviceId, string exerciseUrl) => Guarded(ct => api.PublishSlotAsync(sessionId, deviceId, exerciseUrl, ct));
-    public static Task<SlotResponse?> DoneAsync(NemoApiClient api, string sessionId, string deviceId) => Guarded(ct => api.DoneSlotAsync(sessionId, deviceId, ct));
+    public static Task<SlotResponse?> DoneAsync(NemoApiClient api, string sessionId, string deviceId, string? exerciseId = null) => Guarded(ct => api.DoneSlotAsync(sessionId, deviceId, ct, exerciseId));
+
+    /// <summary>« Faite ailleurs » ne libère que sur une fin CONFIRMÉE par le serveur (jamais sur un simple <c>done</c>).</summary>
+    public static bool ConfirmedDone(SlotResponse? slot) => slot is { Done: true, Confirmed: true, SinceConfirmedMs: not null };
 
     public static async Task ReleaseAsync(NemoApiClient api, string sessionId, string deviceId) =>
         await Guarded<object>(async ct => { await api.ReleaseSlotAsync(sessionId, deviceId, ct).ConfigureAwait(false); return new object(); }).ConfigureAwait(false);

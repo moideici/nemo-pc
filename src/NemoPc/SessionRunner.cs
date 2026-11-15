@@ -81,7 +81,7 @@ internal sealed class SessionRunner
     /// <summary>Le <see cref="LockSession"/> du verrou COURANT, si c'en est un partageable avec d'autres PC (une
     /// vraie <see cref="PlanSession"/> du planning — pas une session à la demande, voir BeginSessionAsync). Permet
     /// à <see cref="PcSyncAsync"/> de le libérer depuis l'extérieur quand un AUTRE PC annonce la fin (voir
-    /// <see cref="LockSession.OnResultPosted"/>, idempotent : sans effet si déjà terminé localement).</summary>
+    /// <see cref="LockSession.ReleaseFromElsewhere"/>, idempotent : sans effet si déjà terminé localement).</summary>
     private LockSession? _activeSharedLockSession;
     /// <summary>Dernière vérification « faite sur un autre appareil ? » du créneau verrouillé (voir PcSyncAsync).</summary>
     private DateTimeOffset _slotDoneCheckedAt = DateTimeOffset.MinValue;
@@ -94,6 +94,16 @@ internal sealed class SessionRunner
     private SchedulerOptions _schedulerOptions = new();
     private TimeSpan _lockMaxDuration = LockSession.MaxDuration;
     private bool _starting;
+    /// <summary>Un démarrage planifié est EN COURS de préparation (annonce, créneau, bail : plusieurs attentes réseau) : posé dès
+    /// l'entrée, avant tout await, pour que le tour suivant du planificateur (15 s) n'en lance pas un second (critique tour 2, M1).</summary>
+    private bool _launching;
+    /// <summary>Écart avec l'heure du serveur (sync) : on planifie et on verrouille à l'heure du serveur quand le PC dérive de plus de
+    /// 2 min (heure de Windows reculée = plus aucun verrou de la journée, avant ; critique tour 2, M3).</summary>
+    private TimeSpan _serverOffset = TimeSpan.Zero;
+    /// <summary>L'horloge (monotone) du verrou en cours, pour les décisions prises depuis le sync.</summary>
+    private LockClock? _activeLockClock;
+    private DateTimeOffset ServerNow() => DateTimeOffset.Now + _serverOffset;
+    private DateTimeOffset LockNow() => _activeLockClock?.Now ?? ServerNow();
 
     public SessionRunner(AppConfig config, TrayController tray, bool devEscape)
     {
@@ -382,7 +392,8 @@ internal sealed class SessionRunner
     /// </summary>
     private async Task<bool> ShouldAnnounceWarnAsync(string sessionId)
     {
-        if (PrefsState.QuietNow())
+        // Un verrou VA tomber : le préavis part toujours, heures calmes comprises (critique « Léa », M7 : verrou surprise).
+        if (PrefsState.QuietNow() && !_schedulerOptions.LockEnabled)
         {
             Log.Info($"Session {sessionId} : préavis non annoncé (heures calmes).");
             return false;
@@ -616,6 +627,12 @@ internal sealed class SessionRunner
             _syncFailing = false;
             Log.Info("Synchronisation avec le serveur rétablie.");
         }
+        if (ServerClock.Offset(response.ServerTime == default ? null : response.ServerTime, DateTimeOffset.Now) is { } offset)
+        {
+            if ((offset - _serverOffset).Duration() >= ServerClock.Threshold)
+                Log.Warn($"Heure du PC décalée de {offset.TotalMinutes:0} min par rapport au serveur : planning et verrou suivent l'heure du serveur.");
+            if (offset == TimeSpan.Zero || (offset - _serverOffset).Duration() >= ServerClock.Threshold) _serverOffset = offset;
+        }
         ApplyLockPreferences(response.LockEnabled, response.PausedUntil);
         _lockPrefsSyncedAt = DateTimeOffset.Now;
         // Planning ou concentration modifiés sur le site : relus maintenant, au lieu d'attendre la relecture de sécurité (15 min).
@@ -634,11 +651,13 @@ internal sealed class SessionRunner
         if (_activeSharedLockSession is { } locked && DateTimeOffset.Now - _slotDoneCheckedAt >= SlotPolicy.DoneCheck)
         {
             _slotDoneCheckedAt = DateTimeOffset.Now;
-            if (await Slots.GetAsync(_api, locked.Session.Id, _state.DeviceId) is { Done: true } doneSlot && doneSlot.DoneBy != _state.DeviceId
+            // Seule une fin CONFIRMÉE par le serveur (séance rattachée, vraies réponses) libère : un simple « fait » annoncé ne suffit plus.
+            if (await Slots.GetAsync(_api, locked.Session.Id, _state.DeviceId) is { } doneSlot && Slots.ConfirmedDone(doneSlot) && doneSlot.DoneBy != _state.DeviceId
                 && ReferenceEquals(_activeSharedLockSession, locked))
             {
-                Log.Info($"Session {locked.Session.Id} : faite sur un autre appareil — PC déverrouillé.");
-                locked.ReleaseFromElsewhere(DateTimeOffset.Now);
+                var now = LockNow();
+                locked.ReleaseFromElsewhere(SessionStatusPolicy.FinishedAt(now, doneSlot.SinceConfirmedMs), now);
+                Log.Info($"Session {locked.Session.Id} : faite (et confirmée) sur un autre appareil — PC libéré à {locked.ReleaseAt.ToLocalTime():HH:mm:ss}.");
             }
         }
 
@@ -648,13 +667,14 @@ internal sealed class SessionRunner
         {
             // 1) Un AUTRE PC vient d'annoncer la fin de la session que NOUS verrouillons localement : on se libère
             // (idempotent — sans effet si déjà terminé ici, par ex. c'est NOUS qui venons de la terminer).
+            // (la confirmation vient du créneau partagé : on avance seulement sa prochaine vérification, voir plus haut)
             if (_activeSharedLockSession is { } current && activeLock.SessionId == current.Session.Id && activeLock.CompletedAt is not null)
-                current.ReleaseFromElsewhere(DateTimeOffset.Now);
+                _slotDoneCheckedAt = DateTimeOffset.MinValue;
 
             // 2) Cette session est active ailleurs mais PAS ENCORE ici (PC réveillé en plein créneau, horloge
             // légèrement en retard...) : la rejoindre tout de suite plutôt que d'attendre que NOTRE PROPRE
             // planificateur en décide indépendamment — plus robuste à un léger décalage d'horloge entre PC.
-            if (!_lock.IsLocked && !_starting && activeLock.CompletedAt is null
+            if (!_lock.IsLocked && !_starting && !_launching && activeLock.CompletedAt is null
                 && _plan?.AllSessions.FirstOrDefault(s => s.Id == activeLock.SessionId) is { } matched
                 && !_state.Handled.Contains(activeLock.SessionId) && _schedulerOptions.CanLock(DateTimeOffset.Now))
             {
@@ -822,7 +842,7 @@ internal sealed class SessionRunner
                 await BeginSessionAsync(session,
                     onStarted: lockSession =>
                     {
-                        _tray.Notify("Séance lancée depuis ton planning", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
+                        _tray.Notify("Séance lancée depuis ton planning", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou 5 min après la fin de ta séance.");
                         _ = AckAsync(request.Id, RemoteAck.Started, null, null);
                     },
                     onFailed: Failed,
@@ -932,11 +952,11 @@ internal sealed class SessionRunner
 
     private async Task TickAsync()
     {
-        var now = DateTimeOffset.Now;
+        var now = ServerNow();
         // Pendant un verrou, la session à reprendre garde la trace du temps déjà fait (voir SessionScheduler.ResumeMinutes).
         if (_lock.IsLocked && _state.LoadResumable() is { } active && now - active.SavedAt >= TimeSpan.FromMinutes(1))
             _state.SaveResumable(active with { SavedAt = now });
-        if (_lock.IsLocked || _starting) return;
+        if (_lock.IsLocked || _starting || _launching) return;
         if (!_schedulerOptions.CanLock(now)) NoteNoAutoStart(now, now);
         var action = SessionScheduler.Decide(_plan, _planObtainedAt, now, _state.Handled, _state.Warned, _schedulerOptions);
         LogSchedulerDiagnostic(now);
@@ -953,14 +973,16 @@ internal sealed class SessionRunner
                 if (await ShouldAnnounceWarnAsync(action.Session.Id))
                     _tray.NotifyActionable("Ta séance de révision se prépare",
                         _schedulerOptions.LockEnabled
-                            ? $"En arrière-plan, jusqu'à {action.Session.StartsAt.ToLocalTime():HH:mm}. Clique pour ajouter des précisions avant qu'elle démarre."
+                            ? $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, le PC se verrouille jusqu'à {action.Session.EndsAt.ToLocalTime():HH:mm} (ou 5 min après la fin de ta séance). Déjà révisé aujourd'hui ? Une séance suffisante faite avant valide le créneau. Clique pour ajouter des précisions."
                             : $"En arrière-plan, pour {action.Session.StartsAt.ToLocalTime():HH:mm}. Le verrouillage est désactivé : elle te sera proposée, sans verrou. Clique pour ajouter des précisions.",
                         () => _ = CustomizeUpcomingSessionAsync(action.Session));
                 break;
             case ActionKind.Start:
                 if (_nextAttempt.TryGetValue(action.Session!.Id, out var retryAt) && now < retryAt) return;
                 Log.Info($"Session {action.Session.Id} : démarrage du verrou (créneau {action.Session.StartsAt.ToLocalTime():HH:mm}–{action.Session.EndsAt.ToLocalTime():HH:mm}).");
-                await BeginSharedSessionAsync(action.Session);
+                _launching = true; // AVANT les attentes réseau de l'annonce et du créneau : jamais deux démarrages du même créneau
+                try { await BeginSharedSessionAsync(action.Session); }
+                finally { _launching = false; }
                 break;
             case ActionKind.OfferStart:
                 // Verrouillage désactivé (interrupteur de /planning), ou créneau actif pendant une pause / couvert par une
@@ -1069,6 +1091,13 @@ internal sealed class SessionRunner
         Action<LockSession>? onStarted = null, Action<Exception>? onFailed = null, string? subject = null,
         Func<Task<string?>>? remoteWait = null)
     {
+        // Déjà verrouillé ou un démarrage en cours : un second appel ne doit RIEN toucher (ni bail, ni état) — avant, son échec rendait
+        // dans son finally le bail du verrou en cours (même sessionId, même appareil : critique tour 2, M1).
+        if (_lock.IsLocked || _starting)
+        {
+            Log.Warn($"Session {session.Id} : démarrage ignoré, un verrou est déjà actif ou en préparation.");
+            return;
+        }
         _starting = true;
         var leaseHeld = false; // bail du verrou unique (téléphone + PC) obtenu : à rendre à la fin
         var lockRan = false; // le verrou a-t-il DÉJÀ tourné jusqu'au bout ? Une exception après ne veut pas dire « démarrage impossible »
@@ -1102,7 +1131,8 @@ internal sealed class SessionRunner
             var reserve = _state.LoadReserveExercise();
             var reserveUrl = reserve is not null && DateTimeOffset.Now - reserve.CachedAt < ReserveMaxAge ? reserve.ExerciseUrl : null;
 
-            var lockSession = new LockSession(session, DateTimeOffset.Now, _lockMaxDuration);
+            var lockClock = new LockClock(ServerNow());
+            var lockSession = new LockSession(session, lockClock.Now, _lockMaxDuration);
             // Verrou UNIQUE téléphone + PC : on demande le bail AVANT de verrouiller. Refus explicite = on ne verrouille pas ;
             // panne / délai (4 s) / route absente = on verrouille comme avant (jamais d'enfermement ni d'attente bloquante).
             var lease = await LockLease.AcquireAsync(_api, session.Id, _state.DeviceId, lockSession.EndsAt);
@@ -1118,8 +1148,9 @@ internal sealed class SessionRunner
             if (lease.Outcome == LeaseOutcome.Fallback)
                 Log.Warn($"Session {session.Id} : bail du verrou indisponible ({lease.Detail}) — on verrouille quand même.");
             _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
+            _activeLockClock = lockClock;
             if (onStarted is not null) onStarted(lockSession);
-            else _tray.Notify("Séance de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
+            else _tray.Notify("Séance de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou 5 min après la fin de ta séance.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
                 resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject,
                 exerciseServerUrl: _config.ServerUrl,
@@ -1129,10 +1160,20 @@ internal sealed class SessionRunner
                 // Pause d'urgence = sortie d'urgence du profil (comme sur Android) ; même clé que le mode concentration n'est pas
                 // nécessaire : le serveur rend idempotent un double appel (appareil, session) dans les 10 s.
                 requestPause: now => EmergencyExits.UseAsync(_api, _state, _state.DeviceId, $"{session.Id}@{now:yyyyMMddHHmm}", now),
-                pausesRemaining: () => EmergencyExits.RemainingAsync(_api, _state, DateTimeOffset.Now));
+                pausesRemaining: () => EmergencyExits.RemainingAsync(_api, _state, DateTimeOffset.Now),
+                checkStatus: id => SessionStatuses.GetAsync(_api, id),
+                clock: lockClock);
             lockRan = true;
 
-            _state.MarkHandled(session.Id, DateTimeOffset.Now);
+            // Page impossible à afficher (WebView2) : PAS « traitée » — le créneau pourra reverrouiller plus tard, après le délai habituel
+            // entre deux essais (critique tour 2 : après Failed puis MarkHandled, plus aucun verrou n'était reposé).
+            if (end == LockEnd.Failed)
+            {
+                _nextAttempt[session.Id] = DateTimeOffset.Now + RetryDelay;
+                _attempts[session.Id] = _attempts.GetValueOrDefault(session.Id) + 1;
+                if (_attempts[session.Id] >= MaxStartAttempts) _state.MarkHandled(session.Id, DateTimeOffset.Now);
+            }
+            else _state.MarkHandled(session.Id, DateTimeOffset.Now);
             _state.ClearResumable();
             _tray.Notify(
                 end == LockEnd.Completed ? "Séance terminée" : "PC déverrouillé",
@@ -1154,7 +1195,7 @@ internal sealed class SessionRunner
                 // libèrent à leur prochain sync — sans effet si aucun verrou partagé n'existait pour elle.
                 _ = CompleteSharedLockAsync(session.Id);
                 // Créneau partagé (téléphone compris) : faite ici = faite partout, les autres appareils ne la génèrent plus et se débloquent.
-                _ = Slots.DoneAsync(_api, session.Id, _state.DeviceId);
+                _ = Slots.DoneAsync(_api, session.Id, _state.DeviceId, _lock.CompletedExerciseId);
             }
             _ = RefreshPlanAsync();
         }
@@ -1179,6 +1220,7 @@ internal sealed class SessionRunner
         {
             _starting = false;
             _activeSharedLockSession = null;
+            _activeLockClock = null;
             if (leaseHeld) _ = LockLease.ReleaseAsync(_api, session.Id, _state.DeviceId); // fin, sortie ou abandon : on rend le bail
         }
     }
@@ -1230,7 +1272,7 @@ internal sealed class SessionRunner
         var waiting = false;
         while (!ct.IsCancellationRequested)
         {
-            var state = await Slots.ClaimAsync(_api, session.Id, _state.DeviceId);
+            var state = await Slots.ClaimAsync(_api, session.Id, _state.DeviceId, session.EndsAt);
             var action = SlotPolicy.Decide(state);
             if (action.Kind == SlotActionKind.Open)
             {
@@ -1663,13 +1705,13 @@ internal sealed class SessionRunner
             });
         }
 
-        window.ResultPosted += completed =>
+        window.ResultPosted += result =>
         {
-            var restartReason = completed == false ? BuildReason.EarlyStopRestart : BuildReason.CompletionRestart;
+            var restartReason = result.Completed == false ? BuildReason.EarlyStopRestart : BuildReason.CompletionRestart;
             onRestart = () => _ = EnterBuildAsync(restartReason);
             window.ShowNotice(
-                completed == false ? $"Série arrêtée — lis ton bilan, puis retourne voir {assistant.Label} (ou recommence plus facile)." : $"Terminé — bravo ! Lis ton bilan, puis « Retour à {assistant.Label} » pour le débrief.",
-                completed == false ? "Recommencer plus facile" : "Continuer plus loin", offerFinish: true, finishLabel: $"Retour à {assistant.Label}");
+                result.Completed == false ? $"Série arrêtée — lis ton bilan, puis retourne voir {assistant.Label} (ou recommence plus facile)." : $"Terminé — bravo ! Lis ton bilan, puis « Retour à {assistant.Label} » pour le débrief.",
+                result.Completed == false ? "Recommencer plus facile" : "Continuer plus loin", offerFinish: true, finishLabel: $"Retour à {assistant.Label}");
         };
         window.RestartRequested += () => onRestart();
         // « Retour à Claude » (bandeau ou bouton de la page de résultats) : la page de résultats est restée affichée
@@ -1753,8 +1795,8 @@ internal sealed class SessionRunner
         void Back() => window.GoToClaude(conversation ?? window.Assistant.NewChatUrl);
         window.BackToClaudeRequested += Back;
         window.FinishRequested += Back;
-        window.ResultPosted += completed => window.ShowNotice(
-            completed == false ? "Série arrêtée — lis ton bilan." : "Terminé — lis ton bilan, puis retourne à ton assistant.",
+        window.ResultPosted += result => window.ShowNotice(
+            result.Completed == false ? "Série arrêtée — lis ton bilan." : "Terminé — lis ton bilan, puis retourne à ton assistant.",
             null, offerFinish: true, finishLabel: $"Retour à {window.Assistant.Label}");
     }
 

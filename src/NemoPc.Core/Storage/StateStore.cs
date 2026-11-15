@@ -53,11 +53,23 @@ public sealed class StateStore
     private readonly object _gate = new();
     private State _state;
 
-    public StateStore(string path)
+    /// <summary>Chiffrement du fichier (DPAPI dans l'app, voir AppPaths) : une modification à la main (« session traitée », réglages du
+    /// verrou) ne se déchiffre plus et l'état repart de zéro — donc AVEC les verrous (critique sécurité tour 2). Null = JSON en clair (tests).</summary>
+    public static ISecretProtector? DefaultProtector { get; set; }
+    /// <summary>En-tête d'un fichier chiffré.</summary>
+    public const string ProtectedPrefix = "NEMO-STATE-1:";
+    private readonly ISecretProtector? _protector;
+
+    public StateStore(string path, ISecretProtector? protector = null)
     {
         _path = path;
-        _state = Load(path);
+        _protector = protector ?? DefaultProtector;
+        _state = Load(path, _protector);
     }
+
+    /// <summary>Marqueur posé au premier enregistrement chiffré : ensuite, un fichier en clair n'est plus accepté (sinon il suffirait de
+    /// réécrire le JSON en clair). Avant (mise à jour depuis une version sans chiffrement) : le JSON en clair est repris une fois.</summary>
+    private static string MarkerOf(string path) => path + ".protected";
 
     public IReadOnlySet<string> Handled { get { lock (_gate) return _state.Handled.Keys.ToHashSet(); } }
     public IReadOnlySet<string> Warned { get { lock (_gate) return _state.Warned.Keys.ToHashSet(); } }
@@ -194,19 +206,35 @@ public sealed class StateStore
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
         var temp = _path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(_state));
+        var json = JsonSerializer.Serialize(_state);
+        if (_protector is not null)
+        {
+            File.WriteAllText(temp, ProtectedPrefix + Convert.ToBase64String(_protector.Protect(System.Text.Encoding.UTF8.GetBytes(json))));
+            if (!File.Exists(MarkerOf(_path))) File.WriteAllText(MarkerOf(_path), "1");
+        }
+        else File.WriteAllText(temp, json);
         File.Move(temp, _path, overwrite: true);
     }
 
-    private static State Load(string path)
+    private static State Load(string path, ISecretProtector? protector)
     {
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<State>(File.ReadAllText(path)) ?? new State() : new State();
+            if (!File.Exists(path)) return new State();
+            var text = File.ReadAllText(path);
+            if (text.StartsWith(ProtectedPrefix, StringComparison.Ordinal))
+            {
+                if (protector is null) return new State();
+                var plain = protector.Unprotect(Convert.FromBase64String(text[ProtectedPrefix.Length..]));
+                return JsonSerializer.Deserialize<State>(System.Text.Encoding.UTF8.GetString(plain)) ?? new State();
+            }
+            // JSON en clair : accepté sans chiffrement (tests), ou une seule fois à la mise à jour ; réécrit à la main ensuite = ignoré.
+            if (protector is not null && File.Exists(MarkerOf(path))) return new State();
+            return JsonSerializer.Deserialize<State>(text) ?? new State();
         }
-        catch (Exception ex) when (ex is JsonException or IOException)
+        catch (Exception ex) when (ex is JsonException or IOException or FormatException or System.Security.Cryptography.CryptographicException)
         {
-            return new State(); // fichier abîmé : on repart de zéro plutôt que de planter au démarrage
+            return new State(); // fichier abîmé ou modifié : on repart de zéro (verrous compris) plutôt que de planter au démarrage
         }
     }
 

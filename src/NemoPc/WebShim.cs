@@ -2,9 +2,9 @@ namespace NemoPc;
 
 /// <summary>
 /// Le même « pont » que l'app Android (NemoAndroidBridge) : les pages de nemo appellent
-/// window.NemoAndroid.onResultPosted() quand une session est TERMINÉE (voir nemoNotifyAndroid, shared.js).
-/// Ce script, injecté avant chaque page, le fournit et le relie à l'app via WebView2. Il observe aussi l'envoi du
-/// résultat pour savoir si l'élève a VRAIMENT fini (completed) ou arrêté en cours de route (« Terminer maintenant »).
+/// window.NemoAndroid.onResultPostedFor(exerciseId) (ou onResultPosted() pour une vieille page) quand une session est TERMINÉE (voir
+/// nemoNotifyAndroid, shared.js). Ce script, injecté avant chaque page, le fournit et le relie à l'app via WebView2. Il ne lit plus le
+/// corps posté : seul « Arrêter ici » (?finish=1) est repéré ; la fin elle-même est confirmée par le serveur (LockController).
 ///
 /// Second canal, propre à l'app PC : window.NemoAndroid.onNemoEvent(json), que les pages n'appellent QUE si la méthode
 /// existe (l'app Android ne la connaît pas). Il remonte trois choses, toutes liées à la robustesse hors ligne :
@@ -28,22 +28,22 @@ internal static class WebShim
     (function () {
       if (window.__nemoPcShim) return;
       window.__nemoPcShim = true;
-      var lastCompleted = null;
+      // Dernier envoi de résultat vu : seul « Arrêter ici » (?finish=1) dit quelque chose (completed:false) ; le corps posté par la page
+      // n'est plus lu — la fin d'une séance, c'est le SERVEUR qui la confirme (GET /api/session/:id/status, voir LockController).
+      var lastStop = {};
       function post(obj) { try { window.chrome.webview.postMessage(JSON.stringify(obj)); } catch (e) {} }
       var origFetch = window.fetch;
       window.fetch = function (input, init) {
         var url = typeof input === 'string' ? input : ((input && input.url) || '');
         var promise = origFetch.apply(this, arguments);
-        if (/\/api\/exercise\/[0-9a-f]{16}\/result/.test(url) && init && init.method === 'POST') {
-          var completed = null;
-          if (/[?&]finish=1/.test(url)) completed = false;
-          else if (typeof init.body === 'string') {
-            try { var body = JSON.parse(init.body); if (typeof body.completed === 'boolean') completed = body.completed; } catch (e) {}
-          }
-          promise.then(function (res) { if (res && res.ok) lastCompleted = completed; }, function () {});
+        var m = /\/api\/exercise\/([0-9a-f]{16})\/result/.exec(url);
+        if (m && init && init.method === 'POST') {
+          var stop = /[?&]finish=1/.test(url);
+          promise.then(function (res) { if (res && res.ok) lastStop[m[1]] = stop; }, function () {});
         }
         return promise;
       };
+      function pageExercise() { var m = /\/(?:exercise|fiche)\/([0-9a-f]{16})/.exec(location.pathname); return m ? m[1] : null; }
       // Double écran : la page se range selon `state` ({role: all|work|docs|aside, available}) et se parle
       // avec l'autre fenêtre via l'app (send/receive, bornés côté app). Sans l'app PC, ce stub n'existe pas : la page reste
       // en mode « tout dans la page » (onglets Documents / Travail).
@@ -64,9 +64,23 @@ internal static class WebShim
       // Contrat : la page signe en montrant un élément .session-lock du lecteur de séance (jauge de sortie, #session-exit) ou tout
       // élément [data-nemo-lock] (autre gabarit qui affiche le temps restant), VISIBLE ; sinon (page qui ne charge pas, hors ligne,
       // erreur, jauge masquée faute d'heure de fin) l'app garde sa barre complète avec le temps restant. Revu toutes les 5 s.
+      // Seuls les éléments DU LECTEUR comptent (critique sécurité tour 2) : la jauge #session-exit du lecteur de séance, la pastille
+      // #pb-pill du lecteur de problèmes ; un [data-nemo-lock] glissé dans le CONTENU d'un exercice ne masque plus la barre native.
       var lockShown = null;
+      function readerLock() {
+        var ids = ['session-exit', 'pb-pill'];
+        for (var i = 0; i < ids.length; i++) {
+          var el = document.getElementById(ids[i]);
+          if (!el) continue;
+          if (ids[i] === 'session-exit' && !(el.classList.contains('session-lock') && el.closest('#nemo-session'))) continue;
+          if (ids[i] === 'pb-pill' && !el.hasAttribute('data-nemo-lock')) continue;
+          if (document.querySelectorAll('#' + ids[i]).length !== 1) continue; // un doublon d'identifiant venu du contenu : on ne croit personne
+          return el;
+        }
+        return null;
+      }
       function probeLock() {
-        var el = document.querySelector('#nemo-session .session-lock, [data-nemo-lock]');
+        var el = readerLock();
         var handled = !!el && !el.hidden && !(el.closest && el.closest('[hidden]'));
         if (handled !== lockShown) { lockShown = handled; post({ type: 'pageLock', handled: handled }); }
       }
@@ -77,7 +91,12 @@ internal static class WebShim
       setTimeout(probeLock, 800);
       setTimeout(probeLock, 3000);
       window.NemoAndroid = {
-        onResultPosted: function () { post({ type: 'resultPosted', completed: lastCompleted }); },
+        // Ancienne page (sans identifiant) : l'exercice affiché. L'app ignore un exercice qui n'est pas celui qu'elle montre.
+        onResultPosted: function () { var id = pageExercise(); post({ type: 'resultPosted', exerciseId: id, completed: id && lastStop[id] ? false : null }); },
+        onResultPostedFor: function (id) {
+          var clean = typeof id === 'string' && /^[0-9a-f]{16}$/.test(id) ? id : null;
+          post({ type: 'resultPosted', exerciseId: clean, completed: clean && lastStop[clean] ? false : null });
+        },
         backToClaude: function () { post({ type: 'backToClaude' }); },
         onNemoEvent: function (json) {
           try {

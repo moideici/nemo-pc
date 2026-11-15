@@ -4,6 +4,9 @@ namespace NemoPc;
 /// build Debug seulement (BuildFlags) : en Release, un autre dossier remettrait à zéro l'état du verrou et les compteurs locaux.</summary>
 internal static class AppPaths
 {
+    // L'état (sessions traitées, réglages du verrou…) est chiffré avec DPAPI dès que l'app touche à ses chemins (voir StateStore).
+    static AppPaths() => NemoPc.Core.Storage.StateStore.DefaultProtector = new DpapiProtector();
+
     public static string DataDir { get; } = BuildFlags.DevEnvironment("NEMO_PC_DATA") is { Length: > 0 } custom
         ? custom
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NemoPc");

@@ -1,3 +1,4 @@
+using NemoPc.Core.Api;
 using NemoPc.Core.Locking;
 using static NemoPc.Tests.TestData;
 
@@ -39,203 +40,127 @@ public class LockSessionTests
         Assert.Equal(TimeSpan.Zero, lockSession.Remaining(Now.AddHours(2)));
     }
 
+    // ---- Règle de sortie (contrat nemo-https docs/verrou-fin-confirmee.md) : créneau de 90 min, fin T = Now + 90 ----
+    private static LockSession Slot90() => new(Session("s1", Now, 90), Now, TimeSpan.FromMinutes(120));
+    private static DateTimeOffset T => Now.AddMinutes(90);
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(null)]
-    public void Une_session_terminee_deverrouille(bool? completed)
+    [InlineData(60, 55)] // fini à T-60 : sortie à T-55
+    [InlineData(31, 26)] // T-31 : T-26
+    [InlineData(34, 29)] // le délai n'est jamais raccourci par la fenêtre
+    [InlineData(30, 30)] // T-30 : tout de suite
+    [InlineData(5, 5)]   // T-5 : tout de suite
+    public void Fin_confirmee_par_le_serveur_sortie_selon_la_regle(int finishedBefore, int releaseBefore)
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(completed, Now.AddMinutes(15)));
-        Assert.Equal(LockEnd.Completed, lockSession.Ended);
+        var lockSession = Slot90();
+        var finished = T.AddMinutes(-finishedBefore);
+        Assert.True(lockSession.OnPageFinished(true, finished), "la page demande une vérification");
+        Assert.Equal(LockEnd.None, lockSession.Tick(finished.AddSeconds(1)));
+        lockSession.OnServerConfirmed(finished, finished.AddSeconds(2));
+        Assert.Equal(T.AddMinutes(-releaseBefore), lockSession.ReleaseAt);
+        if (releaseBefore != finishedBefore)
+        {
+            Assert.True(lockSession.WaitingRelease);
+            Assert.Equal(LockEnd.None, lockSession.Tick(T.AddMinutes(-releaseBefore).AddSeconds(-1)));
+            Assert.Equal("Fini : sortie dans 4:32", lockSession.ExitLabel(finished.AddSeconds(28)));
+        }
+        Assert.Equal(LockEnd.Completed, lockSession.Tick(T.AddMinutes(-releaseBefore)));
     }
 
     [Fact]
-    public void Arreter_avant_la_fin_ne_deverrouille_pas()
+    public void Regle_pure_releaseAt()
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        Assert.Equal(LockEnd.None, lockSession.OnResultPosted(completed: false, Now.AddMinutes(15)));
-        Assert.Equal(1, lockSession.EarlyStops);
-        Assert.Equal(LockEnd.None, lockSession.OnResultPosted(completed: false, Now.AddMinutes(15)));
-        Assert.Equal(2, lockSession.EarlyStops);
-        // ... mais finir vraiment une serie ensuite deverrouille
-        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(completed: true, Now.AddMinutes(15)));
+        Assert.Equal(T, ReleaseRule.ReleaseAt(T, null));
+        Assert.Equal(T.AddMinutes(-55), ReleaseRule.ReleaseAt(T, T.AddMinutes(-60)));
+        Assert.Equal(T.AddMinutes(-30), ReleaseRule.ReleaseAt(T, T.AddMinutes(-30)));
+        Assert.Equal(T, ReleaseRule.ReleaseAt(T, T.AddMinutes(3)));
+        Assert.Equal(TimeSpan.FromMinutes(30), ReleaseRule.Window);
+        Assert.Equal(TimeSpan.FromMinutes(5), ReleaseRule.Delay);
     }
-
-    [Fact]
-    public void Apres_un_arret_anticipe_l_heure_de_fin_deverrouille_toujours()
-    {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        lockSession.OnResultPosted(false, Now.AddMinutes(15));
-        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(Now.AddMinutes(41)));
-    }
-
-    [Fact]
-    public void Une_page_inaccessible_libere_le_pc_sans_ecraser_une_fin_deja_actee()
-    {
-        var down = new LockSession(Session("s1", Now, 40), Now);
-        Assert.Equal(LockEnd.Failed, down.Abort());
-        Assert.Equal(LockEnd.Failed, down.Ended);
-
-        var done = new LockSession(Session("s2", Now, 40), Now);
-        done.OnResultPosted(true, Now.AddMinutes(15));
-        Assert.Equal(LockEnd.Completed, done.Abort());
-    }
-
-    [Fact]
-    public void Un_resultat_tardif_ne_change_pas_la_raison_de_fin()
-    {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        lockSession.Tick(Now.AddMinutes(45));
-        Assert.Equal(LockEnd.SlotEnded, lockSession.OnResultPosted(true, Now.AddMinutes(15)));
-    }
-
-    // ---- fin de session enregistrée en LOCAL (réseau coupé au dernier écran) ----
 
     [Theory]
     [InlineData(true)]
     [InlineData(null)]
-    public void Une_fin_enregistree_en_local_attend_la_confirmation_puis_libere_le_pc_apres_le_delai_de_grace(bool? completed)
+    public void Fin_annoncee_par_la_page_sans_le_serveur_ne_libere_jamais(bool? completed)
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        var at = Now.AddMinutes(10);
-        lockSession.OnLocalResult(completed, at);
-
+        // hors ligne, serveur qui ne confirme pas, ou résultat forgé : la page dit « fini », le verrou tient jusqu'à l'heure de fin
+        var lockSession = Slot90();
+        lockSession.OnPageFinished(completed, Now.AddMinutes(10));
         Assert.True(lockSession.AwaitingConfirmation);
-        Assert.Equal(at, lockSession.LocalCompletionAt);
-        Assert.Equal(LockEnd.None, lockSession.Tick(at + LockSession.LocalCompletionGrace - TimeSpan.FromSeconds(1)));
-        Assert.Equal(LockEnd.Completed, lockSession.Tick(at + LockSession.LocalCompletionGrace));
-        Assert.False(lockSession.AwaitingConfirmation, "une fois fini, plus rien n'est attendu");
+        Assert.Equal("Fini : confirmation du serveur en attente…", lockSession.ExitLabel(Now.AddMinutes(11)));
+        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(89)));
+        Assert.Equal(T, lockSession.ReleaseAt);
+        // fin du créneau : la séance finie ICI compte comme faite (bilan gardé, « fait partout », rapport M4)
+        Assert.Equal(LockEnd.Completed, lockSession.Tick(T));
     }
 
     [Fact]
-    public void La_confirmation_du_serveur_libere_tout_de_suite_sans_attendre_le_delai_de_grace()
+    public void Arret_volontaire_ne_change_rien_et_le_creneau_finit_en_SlotEnded()
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        lockSession.OnLocalResult(true, Now.AddMinutes(10));
-        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(true, Now.AddMinutes(15)));
-        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(10)));
-    }
-
-    [Fact]
-    public void Un_arret_volontaire_enregistre_en_local_ne_libere_jamais_le_pc()
-    {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        lockSession.OnLocalResult(completed: false, Now.AddMinutes(10));
+        var lockSession = Slot90();
+        Assert.False(lockSession.OnPageFinished(false, Now.AddMinutes(10)));
+        Assert.Equal(1, lockSession.EarlyStops);
         Assert.False(lockSession.AwaitingConfirmation);
-        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddHours(0.5))); // bien après le délai de grâce
-        // ... et seule l'heure de fin libère, comme pour tout arrêt anticipé
-        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(Now.AddMinutes(40)));
+        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(T));
     }
 
     [Fact]
-    public void L_heure_de_fin_du_creneau_passe_avant_le_delai_de_grace()
+    public void Fini_apres_la_fin_du_creneau_le_creneau_a_deja_libere()
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        lockSession.OnLocalResult(true, Now.AddMinutes(39).AddSeconds(30));
-        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(Now.AddMinutes(40)));
+        var lockSession = Slot90();
+        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(T));
+        Assert.False(lockSession.OnPageFinished(true, T.AddMinutes(1)));
+        Assert.Equal(LockEnd.SlotEnded, lockSession.OnServerConfirmed(T.AddMinutes(1), T.AddMinutes(1)));
     }
 
     [Fact]
-    public void Un_deuxieme_signal_local_ne_repousse_pas_l_echeance_ni_ne_touche_une_session_finie()
+    public void Faite_ailleurs_et_confirmee_meme_regle_avec_l_ecart_du_serveur()
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        var first = Now.AddMinutes(10);
-        lockSession.OnLocalResult(true, first);
-        lockSession.OnLocalResult(true, first.AddSeconds(30)); // ne doit pas relancer le compte à rebours
-        Assert.Equal(LockEnd.Completed, lockSession.Tick(first + LockSession.LocalCompletionGrace));
-
-        var done = new LockSession(Session("s2", Now, 40), Now);
-        done.OnResultPosted(true, Now.AddMinutes(15));
-        done.OnLocalResult(true, Now);
-        Assert.False(done.AwaitingConfirmation);
+        var lockSession = Slot90();
+        var now = T.AddMinutes(-50);
+        // le téléphone a fini il y a 3 min (sinceConfirmedMs) : sortie dans 2 min, pas 5
+        Assert.Equal(LockEnd.None, lockSession.ReleaseFromElsewhere(SessionStatusPolicy.FinishedAt(now, 180_000), now));
+        Assert.True(lockSession.FinishedElsewhere);
+        Assert.Equal(now.AddMinutes(2), lockSession.ReleaseAt);
+        var late = Slot90();
+        Assert.Equal(LockEnd.Completed, late.ReleaseFromElsewhere(T.AddMinutes(-20), T.AddMinutes(-20)));
     }
 
-    // ---- page injoignable en pleine session (coupure réseau) ----
+    [Fact]
+    public void Une_fin_confirmee_dans_le_futur_est_ramenee_a_maintenant()
+    {
+        var lockSession = Slot90();
+        lockSession.OnServerConfirmed(Now.AddHours(5), Now.AddMinutes(10));
+        Assert.Equal(Now.AddMinutes(10), lockSession.FinishedAt);
+    }
 
     [Fact]
-    public void Coupure_avec_le_parcours_deja_en_memoire_ne_libere_jamais_le_pc()
+    public void Coupure_reseau_ne_libere_jamais_le_pc()
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now) { OfflineReady = true };
+        var lockSession = Slot90();
         Assert.False(lockSession.ShouldAbortOnUnreachable(Now.AddMinutes(1)));
-        Assert.False(lockSession.ShouldAbortOnUnreachable(Now.AddMinutes(30)), "même après très longtemps : la session reste finissable");
-        // ... l'heure de fin, elle, libère toujours
-        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(Now.AddMinutes(40)));
+        Assert.False(lockSession.ShouldAbortOnUnreachable(Now.AddMinutes(60)));
+        Assert.Equal(LockEnd.Failed, lockSession.Abort()); // seule une page impossible à afficher (WebView2) libère
     }
 
     [Fact]
-    public void Coupure_sans_pre_chargement_laisse_une_chance_au_reseau_puis_libere_apres_le_delai_de_grace()
+    public void Libelles_du_verrou_avant_la_fin()
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now); // OfflineReady = false
-        var firstFailure = Now.AddMinutes(5);
-        Assert.False(lockSession.ShouldAbortOnUnreachable(firstFailure));
-        Assert.False(lockSession.ShouldAbortOnUnreachable(firstFailure + LockSession.UnreachableGrace - TimeSpan.FromSeconds(1)));
-        Assert.True(lockSession.ShouldAbortOnUnreachable(firstFailure + LockSession.UnreachableGrace));
+        var lockSession = Slot90();
+        Assert.Matches(@"^Sortie à \d\d:\d\d — ou 5 min après avoir tout fini$", lockSession.ExitLabel(Now.AddMinutes(10)));
+        Assert.Matches(@"^Sortie à \d\d:\d\d — ou dès que tu as tout fini$", lockSession.ExitLabel(Now.AddMinutes(70)));
+        Assert.Equal("Créneau terminé : tu peux sortir", lockSession.ExitLabel(T));
     }
 
     [Fact]
-    public void Une_page_qui_recharge_remet_le_delai_de_grace_a_zero()
+    public void Horloge_du_verrou_monotone_changer_l_heure_de_windows_n_y_change_rien()
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        Assert.False(lockSession.ShouldAbortOnUnreachable(Now.AddMinutes(1)));
-        lockSession.OnPageReachable(); // le réseau est revenu un instant
-        // nouvelle coupure bien plus tard : le compte repart de zéro, pas de libération immédiate
-        Assert.False(lockSession.ShouldAbortOnUnreachable(Now.AddMinutes(20)));
-        Assert.False(lockSession.ShouldAbortOnUnreachable(Now.AddMinutes(20) + LockSession.UnreachableGrace - TimeSpan.FromSeconds(1)));
-    }
-
-    [Fact]
-    public void Les_delais_de_grace_restent_bornes_et_raisonnables()
-    {
-        Assert.InRange(LockSession.LocalCompletionGrace, TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(2));
-        Assert.InRange(LockSession.UnreachableGrace, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(10));
-    }
-
-    // ---- libération anticipée : tout fait ET au plus 30 min restantes (règle du 13/11/2026) ----
-    [Fact]
-    public void Tout_fini_avec_plus_de_30_minutes_restantes_ne_libere_pas_le_pc()
-    {
-        var lockSession = new LockSession(Session("s1", Now, 60), Now);
-        Assert.Equal(LockEnd.None, lockSession.OnResultPosted(true, Now.AddMinutes(10))); // 50 min restantes
-        Assert.True(lockSession.FinishedTooEarly);
-        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(29)));
-    }
-
-    [Fact]
-    public void Apres_une_fin_trop_tot_le_pc_se_libere_des_que_30_minutes_restent()
-    {
-        var lockSession = new LockSession(Session("s1", Now, 60), Now);
-        lockSession.OnResultPosted(true, Now.AddMinutes(10));
-        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(29).AddSeconds(59)));
-        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(30)));
-        Assert.False(lockSession.FinishedTooEarly);
-    }
-
-    [Fact]
-    public void Tout_fini_avec_exactement_30_minutes_restantes_libere_tout_de_suite()
-    {
-        var lockSession = new LockSession(Session("s1", Now, 60), Now);
-        Assert.Equal(LockEnd.Completed, lockSession.OnResultPosted(true, Now.AddMinutes(30)));
-    }
-
-    [Fact]
-    public void Une_fin_locale_trop_tot_n_attend_pas_de_confirmation_et_ne_libere_pas()
-    {
-        var lockSession = new LockSession(Session("s1", Now, 60), Now);
-        lockSession.OnLocalResult(true, Now.AddMinutes(5));
-        Assert.False(lockSession.AwaitingConfirmation);
-        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(20)));
-        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(30)));
-    }
-
-    [Fact]
-    public void Une_session_faite_ailleurs_suit_la_meme_regle_des_30_minutes()
-    {
-        var lockSession = new LockSession(Session("s1", Now, 60), Now);
-        Assert.Equal(LockEnd.None, lockSession.ReleaseFromElsewhere(Now.AddMinutes(5)));
-        Assert.True(lockSession.FinishedTooEarly);
-        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(30)));
-
-        var late = new LockSession(Session("s2", Now, 60), Now);
-        Assert.Equal(LockEnd.Completed, late.ReleaseFromElsewhere(Now.AddMinutes(31)));
+        long ticks = 1_000;
+        var clock = new LockClock(Now, () => ticks);
+        ticks += 60_000;
+        Assert.Equal(Now.AddMinutes(1), clock.Now);
+        Assert.Null(ServerClock.Offset(null, Now));
+        Assert.Equal(TimeSpan.Zero, ServerClock.Offset(Now.AddSeconds(30), Now));
+        Assert.Equal(TimeSpan.FromDays(1), ServerClock.Offset(Now.AddDays(1), Now));
     }
 }

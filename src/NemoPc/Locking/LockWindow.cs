@@ -253,8 +253,12 @@ internal sealed class LockWindow : Window
     /// </summary>
     public bool RestrictNavigation { get; set; } = true;
 
-    /// <summary>La page a posté un résultat. Paramètre : false = arrêt avant la fin, sinon fini (voir WebShim).</summary>
-    public event Action<bool?>? ResultPosted;
+    /// <summary>La page a posté un résultat final. <see cref="PageResult.Completed"/> : false = arrêt avant la fin ; null/true = à
+    /// faire confirmer par le serveur (voir WebShim, LockSession.OnPageFinished) ; <see cref="PageResult.ExerciseId"/> : l'exercice du
+    /// résultat (une entrée rejouée depuis la file peut être celle d'un AUTRE exercice).</summary>
+    public event Action<PageResult>? ResultPosted;
+    /// <summary>La phrase de sortie calculée par la page (événement « exit »), relayée telle quelle dans le bandeau.</summary>
+    public event Action<string>? ExitLabelReceived;
     public event Action? RestartRequested;
     public event Action? FinishRequested;
     /// <summary>La page reste inaccessible après plusieurs essais (serveur en panne, hors ligne).</summary>
@@ -263,7 +267,7 @@ internal sealed class LockWindow : Window
     public event Action? PageLoaded;
     /// <summary>La page annonce la fin de la session EN LOCAL (résultat enregistré dans sa file d'envoi, peut-être pas
     /// encore reçu par le serveur). Paramètre : false = arrêt volontaire, sinon fini (voir WebShim, LockSession).</summary>
-    public event Action<bool?>? LocalResult;
+    public event Action<PageResult>? LocalResult;
     /// <summary>Le service worker a (ou n'a PAS pu) pré-charger tout le parcours affiché pour l'usage hors ligne.</summary>
     public event Action<bool>? OfflineReadyChanged;
     /// <summary>Nombre de résultats que la page n'a pas encore pu envoyer au serveur.</summary>
@@ -769,13 +773,16 @@ internal sealed class LockWindow : Window
 
     // Contrat de verrou du lecteur de séance (PageLockContract) : heure de fin envoyée à chaque page.
     private DateTimeOffset? _lockEndsAt;
+    private DateTimeOffset? _lockReleaseAt;
     private string? _lockInitScript;
-    /// <summary>Donne à la page l'heure de fin du verrou (null : contrat retiré, p. ex. à la libération).</summary>
+    /// <summary>Donne à la page l'heure de fin du verrou (null : contrat retiré, p. ex. à la libération) et, une fois la fin confirmée par
+    /// le serveur, l'heure de sortie (<paramref name="releaseAt"/>, délai de 5 min compris).</summary>
     private bool _lockApplied;
-    public void SetLockEnd(DateTimeOffset? endsAt)
+    public void SetLockEnd(DateTimeOffset? endsAt, DateTimeOffset? releaseAt = null)
     {
-        if (_lockApplied && _lockEndsAt == endsAt) return;
+        if (_lockApplied && _lockEndsAt == endsAt && _lockReleaseAt == releaseAt) return;
         _lockEndsAt = endsAt;
+        _lockReleaseAt = endsAt is null ? null : releaseAt;
         _ = ApplyLockEndAsync();
     }
     private async Task ApplyLockEndAsync()
@@ -784,11 +791,12 @@ internal sealed class LockWindow : Window
         _lockApplied = true;
         var core = _web.CoreWebView2;
         var endsAt = _lockEndsAt;
-        _ = core.ExecuteScriptAsync(PageLockContract.UpdateScript(endsAt));
+        var releaseAt = _lockReleaseAt;
+        _ = core.ExecuteScriptAsync(PageLockContract.UpdateScript(endsAt, releaseAt));
         if (_lockInitScript is { } previous) { _lockInitScript = null; core.RemoveScriptToExecuteOnDocumentCreated(previous); }
-        var id = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageLockContract.InitScript(endsAt));
+        var id = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageLockContract.InitScript(endsAt, releaseAt));
         if (_closed) return;
-        if (_lockEndsAt != endsAt) { core.RemoveScriptToExecuteOnDocumentCreated(id); return; } // un appel plus récent a pris la main
+        if (_lockEndsAt != endsAt || _lockReleaseAt != releaseAt) { core.RemoveScriptToExecuteOnDocumentCreated(id); return; } // un appel plus récent a pris la main
         _lockInitScript = id;
     }
 
@@ -827,15 +835,21 @@ internal sealed class LockWindow : Window
             bool? completed = root.TryGetProperty("completed", out var c) && c.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False
                 ? c.GetBoolean()
                 : null;
+            var exerciseId = root.TryGetProperty("exerciseId", out var ex) && ex.ValueKind == System.Text.Json.JsonValueKind.String
+                && ex.GetString() is { Length: 16 } id && id.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f') ? id : null;
             switch (type.GetString())
             {
                 case "resultPosted":
-                    Log.Info($"Résultat posté par la page (completed={(completed?.ToString() ?? "null")}).");
-                    ResultPosted?.Invoke(completed);
+                    Log.Info($"Résultat posté par la page (completed={(completed?.ToString() ?? "null")}, exercice {exerciseId ?? "?"}).");
+                    ResultPosted?.Invoke(new PageResult(completed, exerciseId));
                     break;
                 case "localResult":
-                    Log.Info($"Fin de session enregistrée localement par la page (completed={(completed?.ToString() ?? "null")}) — confirmation du serveur attendue.");
-                    LocalResult?.Invoke(completed);
+                    Log.Info($"Fin de session enregistrée localement par la page (completed={(completed?.ToString() ?? "null")}, exercice {exerciseId ?? "?"}) — confirmation du serveur attendue.");
+                    LocalResult?.Invoke(new PageResult(completed, exerciseId));
+                    break;
+                case "exit":
+                    if (root.TryGetProperty("label", out var label) && label.ValueKind == System.Text.Json.JsonValueKind.String
+                        && label.GetString() is { Length: > 0 and <= 160 } text) ExitLabelReceived?.Invoke(text);
                     break;
                 case "offlineReady":
                     var ready = root.TryGetProperty("ready", out var r) && r.ValueKind == System.Text.Json.JsonValueKind.True;
@@ -965,3 +979,6 @@ internal sealed class LockWindow : Window
         };
     }
 }
+
+/// <summary>Une fin annoncée par la page : <c>Completed</c> false = arrêt volontaire ; <c>ExerciseId</c> = l'exercice concerné (null : vieille page).</summary>
+internal sealed record PageResult(bool? Completed, string? ExerciseId);
