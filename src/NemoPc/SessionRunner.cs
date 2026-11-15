@@ -1053,7 +1053,11 @@ internal sealed class SessionRunner
                 exerciseServerUrl: _config.ServerUrl,
                 onGenerated: () => _tray.Notify("Ta session Nemo est prête", "La génération est terminée : ta révision est ouverte."),
                 onExerciseLink: OpenLinkedExercise,
-                onHomeRequested: () => _tray.OnOpenHome?.Invoke());
+                onHomeRequested: () => _tray.OnOpenHome?.Invoke(),
+                // Pause d'urgence = sortie d'urgence du profil (comme sur Android) ; même clé que le mode concentration n'est pas
+                // nécessaire : le serveur rend idempotent un double appel (appareil, session) dans les 10 s.
+                requestPause: now => EmergencyExits.UseAsync(_api, _state, _state.DeviceId, $"{session.Id}@{now:yyyyMMddHHmm}", now),
+                pausesRemaining: () => EmergencyExits.RemainingAsync(_api, _state, DateTimeOffset.Now));
             lockRan = true;
 
             _state.MarkHandled(session.Id, DateTimeOffset.Now);

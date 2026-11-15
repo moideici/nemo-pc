@@ -17,6 +17,8 @@ namespace NemoPc;
 /// série — la vraie, gardée entre les étapes, envoyée par game/combo.js), transition (question suivante), stage (matière,
 /// ce qu'on va voir, annonce ou non, gameBar : la page a son propre bandeau de jeu), sessionEnd.
 ///
+/// pageLock : le lecteur de séance affiche déjà le temps restant (la barre native retire sa pastille).
+///
 /// Troisième méthode, backToClaude() : la page de résultats l'appelle depuis son bouton « Retour à Claude » (le bouton
 /// n'apparaît que si la méthode existe) — la page de résultats reste affichée tant que l'élève ne l'a pas cliqué.
 /// </summary>
@@ -57,6 +59,18 @@ internal static class WebShim
         merge: function () { post({ type: 'dualMerge' }); },
         workspace: function (kind) { post({ type: 'workspace', kind: kind === 'problem' ? 'problem' : 'single' }); }
       };
+      // Le lecteur de séance de nemo-https monte lui-même son temps restant et son bandeau de verrou (.session-lock) quand l'app lui
+      // donne window.NEMO_LOCK : on le dit à l'app, qui retire alors sa pastille de compte à rebours (pas de double affichage).
+      var lockShown = null;
+      function probeLock() {
+        var handled = !!document.querySelector('#nemo-session .session-lock');
+        if (handled !== lockShown) { lockShown = handled; post({ type: 'pageLock', handled: handled }); }
+      }
+      document.addEventListener('DOMContentLoaded', probeLock);
+      window.addEventListener('load', probeLock);
+      document.addEventListener('nemo:lock', probeLock);
+      setTimeout(probeLock, 800);
+      setTimeout(probeLock, 3000);
       window.NemoAndroid = {
         onResultPosted: function () { post({ type: 'resultPosted', completed: lastCompleted }); },
         backToClaude: function () { post({ type: 'backToClaude' }); },
