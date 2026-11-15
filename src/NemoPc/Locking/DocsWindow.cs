@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using NemoPc.Core.Locking;
@@ -57,16 +58,37 @@ internal sealed class DocsWindow : Window
 
     public string? CurrentUrl => _web.CoreWebView2?.Source;
 
+    /// <summary>Une navigation de la page vient de finir (vrai si réussie), qu'on l'attende ou non (chargement plus lent que 20 s, rechargement après un plantage).</summary>
+    public event Action<bool>? PageLoaded;
+
+    /// <summary>État pour <see cref="SideWindowPlanner"/>.</summary>
+    public SideState State(bool opening) =>
+        new(opening ? SidePhase.Opening : Busy ? SidePhase.Loading : SidePhase.Ready, DeviceName, Role, CurrentUrl, Ready);
+
     public void ApplyBounds()
     {
         if (!IsVisible) return; // masquée (pause) : un recalage ne doit jamais la réafficher
         ScreenFit.Apply(Handle, _screen.DeviceName);
+        LogPlacement();
     }
+
+    // Journal de placement : écrit seulement quand il change (le recalage passe toutes les 500 ms). Sert à diagnostiquer un écran mal
+    // couvert au prochain essai : bornes de l'écran, rectangle réel de la fenêtre, échelle.
+    private string? _placement;
+    private void LogPlacement()
+    {
+        var text = ScreenFit.Describe(Handle, _screen.DeviceName, VisualTreeHelper.GetDpi(this).PixelsPerInchX);
+        if (text == _placement) return;
+        _placement = text;
+        Log.Info($"2e fenêtre ({DualScreen.RoleName(Role)}) : {text}.");
+    }
+
     // Fenêtre passée sur un écran à autre échelle (125 % / 150 %…) : Windows la redimensionne APRÈS notre SetWindowPos
     // (WM_DPICHANGED) ; sans ce rappel elle dépassait de l'écran — bas de page invisible et défilement hors d'atteinte.
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
+        Log.Info($"2e fenêtre : échelle {oldDpi.PixelsPerInchX:0} -> {newDpi.PixelsPerInchX:0} DPI, recalage.");
         Dispatcher.BeginInvoke(ApplyBounds);
     }
 
@@ -83,6 +105,11 @@ internal sealed class DocsWindow : Window
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.IsZoomControlEnabled = false;
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        // Pas de boîte « Quitter le site ? » : la copie du lecteur de séance croit protéger un verrou (lockEnds dans l'adresse) et
+        // bloquait le rechargement demandé par l'app (changement de rôle) — la fenêtre restait sur l'ancienne page, « lente à charger ».
+        // Les autres boîtes (alert, confirm) n'ont rien à faire dans cette copie : refusées.
+        core.Settings.AreDefaultScriptDialogsEnabled = false;
+        core.ScriptDialogOpening += (_, e) => { if (e.Kind == CoreWebView2ScriptDialogKind.Beforeunload) e.Accept(); };
         await core.AddScriptToExecuteOnDocumentCreatedAsync(WebShim.Script);
         _roleScript = await core.AddScriptToExecuteOnDocumentCreatedAsync(RoleScript(Role));
         core.WebMessageReceived += OnWebMessage;
@@ -90,9 +117,27 @@ internal sealed class DocsWindow : Window
         core.NavigationStarting += (_, e) =>
         {
             if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && uri.Scheme != "about" &&
-                !string.Equals(uri.Host, _allowedHost, StringComparison.OrdinalIgnoreCase)) e.Cancel = true;
+                !string.Equals(uri.Host, _allowedHost, StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; return; }
+            // Cette fenêtre ne montre QUE la page que l'app lui a donnée : un lien cliqué dans la copie (étape suivante, « Quitter »),
+            // ou un script de la page qui change d'adresse, la ferait diverger de la fenêtre principale. Les redirections du serveur passent.
+            if (!e.IsRedirected && _expected is not null && !string.Equals(WorkspaceTracker.Key(e.Uri), WorkspaceTracker.Key(_expected), StringComparison.Ordinal))
+            {
+                Log.Info($"2e fenêtre : navigation de la page vers {e.Uri} refusée (elle reste sur {_expected}).");
+                e.Cancel = true;
+                return;
+            }
+            if (!_load.Task.IsCompleted) _loadNavigation = e.NavigationId; // le chargement qu'on attend
         };
-        core.NavigationCompleted += (_, e) => { Ready = e.IsSuccess; _load.TrySetResult(e.IsSuccess); };
+        core.NavigationCompleted += (_, e) =>
+        {
+            // Navigation refusée ci-dessus, ou remplacée par la suivante : la page affichée ne change pas, et surtout ce n'est pas la fin
+            // du chargement attendu (avant, l'annulation de l'ancien chargement terminait aussitôt le nouveau en échec).
+            if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled && e.NavigationId != _loadNavigation) return;
+            Ready = e.IsSuccess;
+            if (e.NavigationId == _loadNavigation) _load.TrySetResult(e.IsSuccess);
+            if (!e.IsSuccess) Log.Warn($"2e fenêtre : chargement échoué ({e.WebErrorStatus}) sur {core.Source}.");
+            PageLoaded?.Invoke(e.IsSuccess);
+        };
         core.ProcessFailed += (_, _) => Dispatcher.BeginInvoke(() => { if (!_closed) _web.Reload(); });
     }
 
@@ -102,9 +147,13 @@ internal sealed class DocsWindow : Window
     public bool Busy => _busy > 0;
     private int _busy;
 
+    private string? _expected;
+    private ulong _loadNavigation;
+
     public void Navigate(string url)
     {
         if (_closed || _web.CoreWebView2 is null) return;
+        _expected = url;
         // Un chargement remplacé par un autre se termine tout de suite (faux) : personne n'attend 20 s un chargement abandonné.
         var previous = _load;
         _load = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -131,6 +180,21 @@ internal sealed class DocsWindow : Window
             Navigate(url);
             var load = _load.Task;
             return await Task.WhenAny(load, Task.Delay(timeout)) == load && await load;
+        }
+        finally { _busy--; }
+    }
+
+    /// <summary>
+    /// Changement de rôle et/ou de page d'un seul tenant : la fenêtre est « occupée » DÈS le changement de rôle (avant, le plan pouvait
+    /// relancer un 2e chargement pendant l'attente du script de rôle, qui faisait échouer le 1er).
+    /// </summary>
+    public async Task<bool> SwitchAsync(SideRole role, string url, TimeSpan timeout)
+    {
+        _busy++;
+        try
+        {
+            await SetRoleAsync(role);
+            return await NavigateAndWaitAsync(url, timeout);
         }
         finally { _busy--; }
     }

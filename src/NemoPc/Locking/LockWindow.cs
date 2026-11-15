@@ -248,10 +248,14 @@ internal sealed class LockWindow : Window
     public event Action? SessionEndReceived;
     /// <summary>« Retour à Claude » cliqué (bouton de la page de résultats ou du bandeau).</summary>
     public event Action? BackToClaudeRequested;
-    /// <summary>La page dit ce qu'elle est : tâche simple ou tâche complexe sur documents (événement « workspace »).</summary>
-    public event Action<WorkspaceKind>? WorkspaceReceived;
-    /// <summary>Une nouvelle page commence à se charger dans la fenêtre principale (navigation acceptée).</summary>
-    public event Action? PageNavigating;
+    /// <summary>La page dit ce qu'elle est : tâche simple ou tâche complexe sur documents (événement « workspace »), avec l'adresse
+    /// du document qui l'a dit (<c>WebMessageReceived.Source</c> : une ancienne page qui se ferme ne parle pas pour la nouvelle).</summary>
+    public event Action<WorkspaceKind, string?>? WorkspaceReceived;
+    /// <summary>Un nouveau document naît dans la fenêtre principale (ContentLoading, avant tout script de la page). Levé SANS
+    /// différé : il passe toujours avant les messages de la nouvelle page (bug du 15/11 : la remise à zéro différée arrivait après).</summary>
+    public event Action<string?>? DocumentStarted;
+    /// <summary>Même document, autre adresse (ancre, history.pushState).</summary>
+    public event Action<string?>? SameDocumentNavigated;
     /// <summary>La page de travail a changé quelque chose que la page des documents doit suivre (JSON déjà borné).</summary>
     public event Action<string>? DualSyncReceived;
     /// <summary>« Tout regrouper sur un écran » cliqué dans la page de travail.</summary>
@@ -412,9 +416,12 @@ internal sealed class LockWindow : Window
             // Chaque nouvelle page redit si elle a son bandeau de jeu (événement « stage ») : d'ici là, bandeau natif complet.
             if (_pageGameBar) Dispatcher.BeginInvoke(() => SetPageGameBar(false));
             if (_pageShowsLock) Dispatcher.BeginInvoke(() => SetPageShowsLock(false));
-            // Et redit si elle est une tâche complexe (événement « workspace ») : d'ici là, page ordinaire.
-            Dispatcher.BeginInvoke(() => PageNavigating?.Invoke());
         };
+        // Et redit si elle est une tâche complexe (événement « workspace ») : d'ici là, page ordinaire. Remise à zéro à la NAISSANCE du
+        // document (une navigation commencée peut encore être annulée : la page affichée resterait alors un problème), sur le fil des
+        // fenêtres, sans différé : WebView2 lève ContentLoading avant d'exécuter le moindre script de la nouvelle page.
+        core.ContentLoading += (_, _) => { if (!_closed) DocumentStarted?.Invoke(core.Source); };
+        core.SourceChanged += (_, e) => { if (!_closed && !e.IsNewDocument) SameDocumentNavigated?.Invoke(core.Source); };
         core.NavigationCompleted += OnNavigationCompleted;
         core.ProcessFailed += (_, e) =>
         {
@@ -645,8 +652,11 @@ internal sealed class LockWindow : Window
     // documents sont sur l'autre écran. `available` : un autre écran existe (la page propose alors « Séparer » / « Regrouper »).
     private string _dualRole = "all";
     private bool _dualAvailable;
+    /// <summary>Rôle donné en dernier à la page (« work » ou « all ») : c'est ce qu'elle montre.</summary>
+    public string DualRole => _dualRole;
     public void SetDual(string role, bool available)
     {
+        if (_dualRole == role && _dualAvailable == available && _dualInitScript is not null) return; // rien de neuf : pas de script en plus
         _dualRole = role;
         _dualAvailable = available;
         ApplyDual();
@@ -764,7 +774,7 @@ internal sealed class LockWindow : Window
                     SetPageShowsLock(root.TryGetProperty("handled", out var handled) && handled.ValueKind == System.Text.Json.JsonValueKind.True);
                     break;
                 case "workspace":
-                    WorkspaceReceived?.Invoke(DualScreen.ParseKind(root));
+                    WorkspaceReceived?.Invoke(DualScreen.ParseKind(root), e.Source);
                     break;
                 case "dualSync":
                     if (root.TryGetProperty("data", out var dualData) && DualScreen.SanitizeSync(dualData.GetRawText()) is { } cleanSync) DualSyncReceived?.Invoke(cleanSync);

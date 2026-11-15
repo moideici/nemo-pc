@@ -25,4 +25,19 @@ internal static class ScreenFit
             NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_NOACTIVATE | (same ? NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE : 0));
         return true;
     }
+
+    /// <summary>
+    /// Pour le journal : l'écran (bornes physiques), le rectangle réel de la fenêtre et son échelle. « calée » si les deux coïncident.
+    /// Note : une capture Windows de TOUS les écrans montre en noir la zone hors écran ; un 2e écran moins haut (1360×768 à côté d'un
+    /// 1920×1080) y paraît donc entouré de bandes noires alors que la fenêtre le couvre exactement (constaté le 15/11/2026).
+    /// </summary>
+    public static string Describe(IntPtr hwnd, string deviceName, double dpi)
+    {
+        var screen = Find(deviceName);
+        var s = screen is null ? "absent" : $"{screen.Bounds.Width}×{screen.Bounds.Height} en ({screen.Bounds.X},{screen.Bounds.Y})";
+        if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(hwnd, out var r)) return $"écran {deviceName} {s}, fenêtre pas encore créée";
+        var w = $"{r.Right - r.Left}×{r.Bottom - r.Top} en ({r.Left},{r.Top})";
+        var fit = screen is not null && r.Left == screen.Bounds.X && r.Top == screen.Bounds.Y && r.Right - r.Left == screen.Bounds.Width && r.Bottom - r.Top == screen.Bounds.Height;
+        return $"écran {deviceName} {s}, fenêtre {w}, {dpi:0} DPI ({dpi / 96:P0}) — {(fit ? "calée" : "DÉCALÉE")}";
+    }
 }
