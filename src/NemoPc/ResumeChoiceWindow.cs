@@ -19,7 +19,7 @@ internal sealed class ResumeChoiceWindow : Window
     /// « Ta session libre en cours ».</param>
     /// <param name="freshLabel">Texte du bouton « repartir de 0 » — le sens diffère selon l'appelant (nouvelle
     /// session programmée vs. nouvelle session libre).</param>
-    public ResumeChoiceWindow(string description, string freshLabel = "Nouvelle session de 0")
+    public ResumeChoiceWindow(string description, string freshLabel = "Recommencer à zéro")
     {
         Title = "Nemo — session de révision interrompue";
         Width = 480;
@@ -37,22 +37,23 @@ internal sealed class ResumeChoiceWindow : Window
         panel.Children.Add(title);
 
         var card = new StackPanel();
-        card.Children.Add(Charte.Body14($"{description} a été interrompue (PC en veille, fenêtre fermée, ou l'app a planté) avant la fin.", bold: true));
-        var more = Charte.Body14("Tu peux la reprendre là où tu t'es arrêté, en recommencer une nouvelle, ou fermer cette fenêtre pour plus tard.", muted: true);
+        card.Children.Add(Charte.Body14($"{description} s'est arrêtée avant la fin.", bold: true));
+        var more = Charte.Body14("PC en veille, fenêtre fermée ou plantage. Reprends là où tu en étais, ou recommence. Échap : décider plus tard.", muted: true);
         more.Margin = new Thickness(0, 6, 0, 0);
         card.Children.Add(more);
         panel.Children.Add(Charte.Card3(card));
 
-        var resume = Charte.MakeButton("Reprendre la session en cours", ButtonKind.Primary);
+        var resume = Charte.MakeButton("Reprendre", ButtonKind.Primary);
         resume.IsDefault = true;
         var fresh = Charte.MakeButton(freshLabel);
         resume.Click += (_, _) => { Choice = ResumeChoice.Resume; Close(); };
         fresh.Click += (_, _) => { Choice = ResumeChoice.Fresh; Close(); };
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
-        buttons.Children.Add(resume);
-        buttons.Children.Add(fresh);
+        // Retour à la ligne si la place manque : le second bouton était coupé (« Nouvelle session de… ») à 125 % et plus.
+        var buttons = Ui.Buttons(resume, fresh);
+        buttons.Margin = new Thickness(0, 18, 0, 0);
         panel.Children.Add(buttons);
-        Content = panel;
+        Ui.FitDialog(this, panel);
+        Loaded += (_, _) => resume.Focus();
     }
 }

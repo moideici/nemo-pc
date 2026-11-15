@@ -283,6 +283,24 @@ internal static class Charte
         "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='sh' Property='Visibility' Value='Collapsed'/><Setter TargetName='bd' Property='Background' Value='Transparent'/><Setter TargetName='bd' Property='BorderBrush' Value='Transparent'/><Setter TargetName='cp' Property='TextElement.Foreground' Value='"+X(Muted)+"'/><Setter TargetName='dash' Property='Visibility' Value='Visible'/></Trigger>" +
         "</ControlTemplate.Triggers></ControlTemplate>");
 
+    /// <summary>
+    /// L'anneau de focus clavier (Tab) : un trait à la couleur d'accent autour de l'élément, lisible en clair comme en sombre (le pointillé noir de
+    /// Windows disparaissait sur les fonds sombres). Recréé à chaque appel : il suit la couleur d'accent du moment.
+    /// </summary>
+    public static Style FocusRing(double radius = 14)
+    {
+        var key = X(Action) + "/" + I(radius);
+        if (FocusRings.TryGetValue(key, out var cached)) return cached;
+        var style = (Style)XamlReader.Parse(
+            "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Setter Property='Control.Template'><Setter.Value><ControlTemplate>" +
+            $"<Rectangle Margin='-3' Stroke='{X(Action)}' StrokeThickness='2.5' RadiusX='{I(radius)}' RadiusY='{I(radius)}' SnapsToDevicePixels='True'/>" +
+            "</ControlTemplate></Setter.Value></Setter></Style>");
+        style.Seal();
+        return FocusRings[key] = style;
+    }
+
+    private static readonly Dictionary<string, Style> FocusRings = new();
+
     public static Button MakeButton(string text, ButtonKind kind = ButtonKind.Secondary)
     {
         var (bg, fg) = kind switch
@@ -295,7 +313,7 @@ internal static class Charte
         {
             Content = text, Template = ButtonTemplate, Background = B(bg), Foreground = B(fg), FontFamily = Body, FontSize = 15,
             FontWeight = FontWeights.Bold, Padding = new Thickness(18, 8, 18, 9), Cursor = System.Windows.Input.Cursors.Hand,
-            Margin = new Thickness(0, 0, 8, 0)
+            Margin = new Thickness(0, 0, 8, 0), FocusVisualStyle = FocusRing(PillRadius)
         };
     }
 

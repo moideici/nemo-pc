@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -44,19 +45,93 @@ internal static class Ui
                 BorderThickness = new Thickness(Charte.Stroke, Charte.Stroke, i == labels.Count - 1 ? Charte.Stroke : 0, Charte.Stroke),
                 CornerRadius = new CornerRadius(i == 0 ? Charte.Radius : 0, i == labels.Count - 1 ? Charte.Radius : 0, i == labels.Count - 1 ? Charte.Radius : 0, i == 0 ? Charte.Radius : 0)
             };
-            box.MouseLeftButtonUp += (_, _) =>
+            box.Activatable(() =>
             {
                 if (current == index) return;
                 current = index;
                 Paint();
                 Motion.Pop(box, 1.06, 260);
                 onChange(index);
-            };
+            }, labels[i], radius: 6);
             borders.Add((box, text));
             row.Children.Add(box);
         }
         Paint();
         return new Border { Child = row, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 18), Effect = null };
+    }
+
+    /// <summary>
+    /// Rend un élément dessiné (carte, pastille, ligne de liste) utilisable comme un bouton : clic, mais aussi Tab puis Entrée ou Espace, avec l'anneau de
+    /// focus de la charte et un nom lu par le lecteur d'écran. Avant, ces éléments ne répondaient qu'à la souris.
+    /// </summary>
+    public static T Activatable<T>(this T element, Action onClick, string? name = null, double radius = 14) where T : FrameworkElement
+    {
+        element.Focusable = true;
+        KeyboardNavigation.SetIsTabStop(element, true);
+        element.FocusVisualStyle = Charte.FocusRing(radius);
+        element.Cursor = Cursors.Hand;
+        if (!string.IsNullOrEmpty(name)) AutomationProperties.SetName(element, name);
+        element.MouseLeftButtonUp += (_, _) => onClick();
+        element.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Enter or Key.Space)) return;
+            e.Handled = true;
+            onClick();
+        };
+        return element;
+    }
+
+    /// <summary>
+    /// Une fenêtre de dialogue qui tient sur l'écran à tout DPI (100, 125, 150 %) : hauteur bornée à la zone utile, défilement si le contenu dépasse
+    /// (à 150 % sur un écran 1080p, la fenêtre des paramètres perdait ses boutons sous la barre des tâches). Échap ferme la fenêtre si <paramref name="escapeCloses"/>.
+    /// </summary>
+    /// <param name="footer">Les boutons, gardés visibles en bas de la fenêtre pendant que le reste défile.</param>
+    public static void FitDialog(Window window, UIElement content, bool escapeCloses = true, FrameworkElement? footer = null)
+    {
+        window.MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height - 24);
+        var scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        if (footer is null) window.Content = scroll;
+        else
+        {
+            var dock = new DockPanel();
+            DockPanel.SetDock(footer, Dock.Bottom);
+            dock.Children.Add(footer);
+            dock.Children.Add(scroll);
+            window.Content = dock;
+        }
+        if (escapeCloses)
+            window.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Escape) return;
+                e.Handled = true;
+                window.Close();
+            };
+    }
+
+    /// <summary>
+    /// Un bloc « Réglages avancés » replié par défaut : un bouton discret l'ouvre ou le referme. Ce qui sert rarement (modèles, connecteur, diagnostic)
+    /// ne noie plus les réglages courants. <paramref name="isOpen"/> et <paramref name="onToggle"/> gardent l'état quand la page se redessine.
+    /// </summary>
+    public static UIElement Advanced(string title, bool isOpen, Action<bool> onToggle, params UIElement[] children)
+    {
+        var body = new StackPanel { Visibility = isOpen ? Visibility.Visible : Visibility.Collapsed, Margin = new Thickness(0, 14, 0, 0) };
+        foreach (var child in children) body.Children.Add(child);
+        var toggle = Small(Label(isOpen));
+        toggle.HorizontalAlignment = HorizontalAlignment.Left;
+        AutomationProperties.SetName(toggle, title);
+        toggle.Click += (_, _) =>
+        {
+            var open = body.Visibility != Visibility.Visible;
+            body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            toggle.Content = Label(open);
+            onToggle(open);
+        };
+        var box = new StackPanel { Margin = new Thickness(0, 4, 0, 18) };
+        box.Children.Add(toggle);
+        box.Children.Add(body);
+        return box;
+
+        string Label(bool open) => (open ? "Masquer : " : "Afficher : ") + title.ToLower(System.Globalization.CultureInfo.GetCultureInfo("fr-FR"));
     }
 
     /// <summary>

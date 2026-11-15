@@ -60,14 +60,15 @@ internal sealed class TrayController : IDisposable
     public TrayController()
     {
         var menu = new Forms.ContextMenuStrip { Font = TrayTheme.MenuFont(), Renderer = TrayTheme.Renderer(), ShowImageMargin = false, ShowCheckMargin = true };
-        var home = new Forms.ToolStripMenuItem("Ouvrir Nemo");
+        // « Ouvrir Nemo » en gras : c'est l'action par défaut (clic sur l'icône), comme dans les menus de Windows.
+        var home = new Forms.ToolStripMenuItem("Ouvrir Nemo") { Font = new System.Drawing.Font(TrayTheme.MenuFont(), System.Drawing.FontStyle.Bold) };
         home.Click += (_, _) => OnOpenHome?.Invoke();
         var phiby = new Forms.ToolStripMenuItem("Ouvrir Phiby");
         phiby.Click += (_, _) => OnOpenPhiby?.Invoke();
         var openAssistant = new Forms.ToolStripMenuItem();
         openAssistant.Click += (_, _) => OnOpenAssistant?.Invoke();
         var free = new Forms.ToolStripMenuItem("Réviser");
-        var freeNormal = new Forms.ToolStripMenuItem("Session complète");
+        var freeNormal = new Forms.ToolStripMenuItem("Commencer ma séance");
         var freeReview = new Forms.ToolStripMenuItem("Revoir aujourd'hui");
         var freeDeepDive = new Forms.ToolStripMenuItem("Approfondir");
         freeNormal.Click += (_, _) => OnStartFree?.Invoke(BuildReason.FreeNormal);
@@ -164,6 +165,8 @@ internal sealed class TrayController : IDisposable
         };
 
         _icon = new Forms.NotifyIcon { Icon = MakeIcon(), Text = "Nemo — révision espacée", Visible = true, ContextMenuStrip = menu };
+        // Un simple clic gauche ouvre Nemo (comme les autres icônes de Windows) ; le double-clic aussi, et rouvrir une fenêtre ouverte ne fait que la ramener devant.
+        _icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) OnOpenHome?.Invoke(); };
         _icon.DoubleClick += (_, _) => OnOpenHome?.Invoke();
         _icon.BalloonTipClicked += (_, _) =>
         {

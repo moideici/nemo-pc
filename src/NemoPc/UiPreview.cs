@@ -336,19 +336,23 @@ internal static class UiPreview
     private static async Task ShowTrayMenuAsync(string? shotPath)
     {
         var menu = new Forms.ContextMenuStrip { Font = TrayTheme.MenuFont(), Renderer = TrayTheme.Renderer(), ShowImageMargin = false, ShowCheckMargin = true };
+        // Même rangement que le vrai menu (TrayController) : ouvrir, l'état, Réviser / Planning / Assistant, Réglages, Quitter.
+        menu.Items.Add(new Forms.ToolStripMenuItem("Ouvrir Nemo") { Font = new System.Drawing.Font(TrayTheme.MenuFont(), System.Drawing.FontStyle.Bold) });
+        menu.Items.Add(new Forms.ToolStripMenuItem("Ouvrir Phiby   (Ctrl+Alt+P)"));
+        menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(new Forms.ToolStripMenuItem("Prochaine session : Maths à 17:30") { Enabled = false });
         menu.Items.Add(new Forms.ToolStripMenuItem("Connecté au serveur") { Enabled = false });
         menu.Items.Add(new Forms.ToolStripSeparator());
-        var free = new Forms.ToolStripMenuItem("Réviser maintenant (sans verrou)");
-        free.DropDownItems.Add("Session complète");
+        var free = new Forms.ToolStripMenuItem("Réviser");
+        free.DropDownItems.Add("Commencer ma séance");
         menu.Items.Add(free);
-        menu.Items.Add(new Forms.ToolStripMenuItem("Ouvrir mon planning"));
+        menu.Items.Add(new Forms.ToolStripMenuItem("Planning"));
+        menu.Items.Add(new Forms.ToolStripMenuItem("Assistant : Claude"));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(new Forms.ToolStripMenuItem("Paramètres…"));
-        menu.Items.Add(new Forms.ToolStripMenuItem("Démarrer avec Windows") { Checked = true });
-        menu.Items.Add(new Forms.ToolStripMenuItem("Quitter") { Enabled = false });
+        menu.Items.Add(new Forms.ToolStripMenuItem("Réglages"));
+        menu.Items.Add(new Forms.ToolStripMenuItem("Quitter"));
         menu.Show(new System.Drawing.Point(200, 200));
-        menu.Items[4].Select();
+        menu.Items[6].Select();
         await Task.Delay(600);
         if (shotPath is not null)
         {

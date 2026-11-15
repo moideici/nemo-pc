@@ -76,18 +76,20 @@ internal sealed class SettingsWindow : Window
         form.Children.Add(hint);
         _chatGpt.Margin = new Thickness(0, 14, 0, 0);
         form.Children.Add(_chatGpt);
-        var gptHint = Charte.Body14("Ajoute d'abord le connecteur avec « Ajouter Nemo à ChatGPT… ». Le choix s'applique aux prochaines sessions sans redémarrage. Tu peux aussi changer d'assistant dans le menu de l'icône Nemo.", muted: true);
+        var gptHint = Charte.Body14("Ajoute d'abord Nemo à ChatGPT (menu de l'icône Nemo). Pris en compte dès la prochaine session.", muted: true);
         gptHint.FontSize = 13;
         gptHint.Margin = new Thickness(0, 4, 0, 0);
         form.Children.Add(gptHint);
         panel.Children.Add(Charte.Card3(form, Charte.Ink));
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
-        buttons.Children.Add(_test);
-        buttons.Children.Add(_save);
-        panel.Children.Add(buttons);
-        panel.Children.Add(_status);
-        Content = panel;
+        // Enregistrer d'abord (l'action principale), puis tester ; les boutons passent à la ligne si la fenêtre est étroite.
+        var buttons = Ui.Buttons(_save, _test);
+        buttons.Margin = new Thickness(0, 0, 0, 0);
+        var footer = new StackPanel { Margin = new Thickness(24, 10, 24, 18) };
+        footer.Children.Add(buttons);
+        footer.Children.Add(_status);
+        panel.Margin = new Thickness(24, 24, 24, 4);
+        Ui.FitDialog(this, panel, footer: footer);
 
         _link.Click += async (_, _) => await LinkAsync();
         _test.Click += async (_, _) => await TestAsync();

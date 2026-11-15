@@ -190,18 +190,39 @@ internal sealed class SessionRunner
 
     public void Start()
     {
-        _schedulerTimer.Tick += (_, _) => _ = TickAsync();
-        _refreshTimer.Tick += (_, _) => { _ = RefreshPlanAsync(); _ = MaybeScanExamsAsync(); };
+        _dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        _schedulerTimer.Tick += (_, _) => _ = Guarded(TickAsync, "Tour du planificateur");
+        _refreshTimer.Tick += (_, _) => { _ = Guarded(RefreshPlanAsync, "Rafraîchissement du planning"); _ = Guarded(MaybeScanExamsAsync, "Détection des contrôles"); };
         _schedulerTimer.Start();
         _refreshTimer.Start();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
-        _ = RefreshPlanAsync();
+        _ = Guarded(RefreshPlanAsync, "Rafraîchissement du planning");
         ReconcileAfterWake();
-        // APRÈS ReconcileAfterWake (qui peut ouvrir une fenêtre de choix) : pas de demande à distance en même temps.
-        _syncTimer.Tick += (_, _) => { _syncTimer.Interval = NextSyncInterval(); _ = PcSyncAsync(); };
+        // APRÈS ReconcileAfterWake (qui peut annoncer une fenêtre de choix, voir _choosing) : pas de demande à distance en même temps.
+        _syncTimer.Tick += (_, _) => { _syncTimer.Interval = NextSyncInterval(); _ = Guarded(PcSyncAsync, "Synchronisation"); };
         _syncTimer.Start();
-        _ = PcSyncAsync();
+        _ = Guarded(PcSyncAsync, "Synchronisation");
         Log.Info($"Démarré ({_config.ServerUrl}), planning en cache : {(_plan is null ? "aucun" : $"obtenu {_planObtainedAt.ToLocalTime():dd/MM HH:mm}")}.");
+    }
+
+    private System.Windows.Threading.Dispatcher? _dispatcher;
+    /// <summary>Une fenêtre « Session interrompue » est annoncée ou ouverte : un réveil du PC pendant ce temps n'en ouvre pas une seconde.</summary>
+    private bool _resumeChoicePending;
+
+    /// <summary>
+    /// Une tâche lancée sans attente (minuteur, démarrage) : une exception imprévue (disque plein, réponse illisible…) est écrite au journal au lieu
+    /// de disparaître sans trace dans une tâche jamais observée.
+    /// </summary>
+    private static async Task Guarded(Func<Task> work, string what)
+    {
+        try
+        {
+            await work();
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"{what} : échec inattendu", ex);
+        }
     }
 
     public void Stop()
@@ -216,7 +237,8 @@ internal sealed class SessionRunner
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Resume) ReconcileAfterWake();
+        // SystemEvents peut lever l'événement sur son propre fil : la fenêtre de choix doit s'ouvrir sur le fil des fenêtres.
+        if (e.Mode == PowerModes.Resume) _dispatcher?.BeginInvoke(ReconcileAfterWake);
     }
 
     /// <summary>
@@ -228,7 +250,8 @@ internal sealed class SessionRunner
     /// </summary>
     private void ReconcileAfterWake()
     {
-        if (_lock.IsLocked || _state.LoadResumable() is not { } resumable) return;
+        // Un réveil pendant que la fenêtre de choix est ouverte (sa boucle de messages tourne) en ouvrait une seconde par-dessus.
+        if (_resumeChoicePending || _lock.IsLocked || _state.LoadResumable() is not { } resumable) return;
         switch (SessionScheduler.DecideResume(resumable, _plan, DateTimeOffset.Now, _schedulerOptions))
         {
             case SessionScheduler.ResumeDecision.SameSlot:
@@ -244,35 +267,61 @@ internal sealed class SessionRunner
                         () => _ = BeginOrFreeAsync(resumable.Session, resumable.ExerciseUrl));
                 break;
             case SessionScheduler.ResumeDecision.Neutral:
-                var description = string.IsNullOrEmpty(resumable.Session.Start) ? "Ta session de révision" : $"Ta session de révision ({resumable.Session.Start})";
-                var choice = new ResumeChoiceWindow(description);
+                // La fenêtre de choix est MODALE : ouverte ici, elle bloquait la suite du démarrage de l'app (protections, Phiby, accueil) jusqu'à la
+                // réponse de l'élève. Elle s'ouvre juste après, sur le même fil ; « occupé » est annoncé dès maintenant aux demandes à distance.
+                _resumeChoicePending = true;
                 _choosing++; // un démarrage se prépare : une demande à distance recevrait « busy »
-                try
+                (_dispatcher ?? System.Windows.Threading.Dispatcher.CurrentDispatcher).BeginInvoke(() =>
                 {
-                    choice.ShowDialog();
-                }
-                finally
-                {
-                    _choosing--;
-                }
-                if (choice.Choice == ResumeChoice.Resume)
-                {
-                    // Seulement le temps qu'il restait (voir SessionScheduler.ResumeMinutes), pas toute la durée du créneau.
-                    var minutes = SessionScheduler.ResumeMinutes(resumable);
-                    Log.Info($"Session {resumable.Session.Id} reprise : {minutes} min restantes (sur {resumable.Session.Minutes}).");
-                    var resumed = resumable.Session with { StartsAt = DateTimeOffset.Now, EndsAt = DateTimeOffset.Now.AddMinutes(minutes), Minutes = minutes };
-                    _ = BeginOrFreeAsync(resumed, resumable.ExerciseUrl);
-                }
-                else if (choice.Choice == ResumeChoice.Fresh)
-                {
-                    _state.ClearResumable();
-                    var fresh = resumable.Session with { Id = "fresh-" + Guid.NewGuid().ToString("N")[..8], StartsAt = DateTimeOffset.Now, EndsAt = DateTimeOffset.Now.AddMinutes(30) };
-                    _ = BeginOrFreeAsync(fresh, null);
-                }
+                    try
+                    {
+                        AskResumeChoice(resumable);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error("Fenêtre « session interrompue » : échec", ex);
+                    }
+                    finally
+                    {
+                        _resumeChoicePending = false;
+                    }
+                });
                 break;
             case SessionScheduler.ResumeDecision.Stale:
                 _state.ClearResumable();
                 break;
+        }
+    }
+
+    /// <summary>Le choix proposé en heure neutre pour une session interrompue (voir <see cref="ReconcileAfterWake"/>) : reprendre, recommencer ou plus tard.</summary>
+    private void AskResumeChoice(ResumableSession resumable)
+    {
+        var description = string.IsNullOrEmpty(resumable.Session.Start) ? "Ta session de révision" : $"Ta session de révision ({resumable.Session.Start})";
+        ResumeChoice picked;
+        try
+        {
+            if (_lock.IsLocked) return; // un verrou a démarré entre-temps : la question n'a plus lieu d'être
+            var choice = new ResumeChoiceWindow(description);
+            choice.ShowDialog();
+            picked = choice.Choice;
+        }
+        finally
+        {
+            _choosing--;
+        }
+        if (picked == ResumeChoice.Resume)
+        {
+            // Seulement le temps qu'il restait (voir SessionScheduler.ResumeMinutes), pas toute la durée du créneau.
+            var minutes = SessionScheduler.ResumeMinutes(resumable);
+            Log.Info($"Session {resumable.Session.Id} reprise : {minutes} min restantes (sur {resumable.Session.Minutes}).");
+            var resumed = resumable.Session with { StartsAt = DateTimeOffset.Now, EndsAt = DateTimeOffset.Now.AddMinutes(minutes), Minutes = minutes };
+            _ = BeginOrFreeAsync(resumed, resumable.ExerciseUrl);
+        }
+        else if (picked == ResumeChoice.Fresh)
+        {
+            _state.ClearResumable();
+            var fresh = resumable.Session with { Id = "fresh-" + Guid.NewGuid().ToString("N")[..8], StartsAt = DateTimeOffset.Now, EndsAt = DateTimeOffset.Now.AddMinutes(30) };
+            _ = BeginOrFreeAsync(fresh, null);
         }
     }
 

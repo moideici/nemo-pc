@@ -19,6 +19,12 @@ internal static class Program
         Log.Info($"Lancement : pid {Environment.ProcessId}, session {System.Diagnostics.Process.GetCurrentProcess().SessionId}, arguments [{string.Join(' ', args)}], dossier {Environment.CurrentDirectory}.");
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("Plantage (exception non gérée)", e.ExceptionObject as Exception);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Log.Info($"Fin du processus {Environment.ProcessId} (code {Environment.ExitCode}).");
+        // Les tâches lancées sans attente (« _ = …Async() ») qui échouent ne laissaient aucune trace : on les journalise quand le ramasse-miettes les trouve.
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Log.Error("Tâche en arrière-plan en échec (exception non observée)", e.Exception);
+            e.SetObserved();
+        };
         if (args.Contains("--hosts-setup"))
         {
             Focus.HostsBlocker.RunSetupElevated();
