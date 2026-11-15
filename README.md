@@ -427,6 +427,18 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   de révision naît avec `window.NEMO_LOCK = { endsAt: <ms epoch> }` (contrat du lecteur de séance de nemo-https) ; la page ouverte
   est prévenue par l'événement `nemo:lock`. Le lecteur affiche alors le temps restant réel et protège ses sorties. À la libération
   (page de résultats), `endsAt: null` retire cet affichage. Le verrou du PC reste fait par l'app, pas par la page.
+- **Pas de double affichage du temps** (`LockBarPolicy`, événement `pageLock` du `WebShim`) : la page signale qu'elle a monté son
+  bandeau de verrou (`#nemo-session .session-lock`) ; la pastille native « jusqu'à HH:mm · reste mm:ss » s'efface alors et la barre
+  se resserre (marges réduites). Sur les pages sans ce lecteur (attente, Claude, problèmes sur documents) la pastille reste. Un avis
+  long passe sur deux lignes (texte complet en infobulle) au lieu d'être coupé. La barre native reste au-dessus de la page, jamais
+  par-dessus : la page ne perd que sa hauteur.
+- **Pause d'urgence** (`LockPause`, `PauseWindow`, bouton « Pause 5 min (n restantes) » de la barre) : même règle qu'Android, c'est la
+  **sortie d'urgence du profil** (`POST /api/emergency/use`, 2 par jour, 5 min, compteur partagé entre appareils, repli sur le
+  compteur local si le serveur ne répond pas — `EmergencyExits`). Deux appuis (« Confirmer la pause ? », 4 s). Le serveur peut
+  refuser (« Plus de pause aujourd'hui »). Pendant la pause les fenêtres du verrou sont masquées, la surveillance des programmes
+  lourds et le premier plan forcé sont suspendus, et une petite fenêtre en bas à droite affiche le temps restant avec « Reprendre
+  maintenant ». **Le créneau ne s'allonge jamais** : la pause est tronquée à l'heure de fin, qui libère le PC même en pause ; pas de
+  pause dans la dernière minute ; une seule à la fois (un double clic ne consomme qu'une sortie, clé `sessionId@minute`).
 - **Jamais de verrou sans page à afficher** : si la page de révision reste inaccessible (serveur en panne, hors ligne,
   WebView2 qui ne démarre pas en 20 s), le PC est libéré.
 - **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour.

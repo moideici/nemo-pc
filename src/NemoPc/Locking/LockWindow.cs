@@ -33,6 +33,9 @@ internal sealed class LockWindow : Window
     private Button _finish = new();
     private readonly LogoMark _logo;
     private readonly Border _barFrame;
+    private readonly DockPanel _barPanel;
+    private readonly Button _pause = Charte.MakeButton("Pause");
+    private bool _pageShowsLock, _pauseWired;
     private readonly Border _flash = new() { Opacity = 0, IsHitTestVisible = false };
     private readonly Border _countdownPill;
     private readonly TextBlock _stageText = new();
@@ -85,6 +88,7 @@ internal sealed class LockWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var bar = new DockPanel { LastChildFill = true, Margin = new Thickness(12, 8, 12, 8) };
+        _barPanel = bar;
         _logo = Charte.Logo(24);
         _logo.VerticalAlignment = VerticalAlignment.Center;
         _logo.Margin = new Thickness(4, 0, 22, 0);
@@ -142,17 +146,25 @@ internal sealed class LockWindow : Window
         _finish = finish;
         DockPanel.SetDock(_finish, Dock.Right);
 
+        // Pause d'urgence (la même qu'Android : sortie d'urgence du profil) : visible seulement pendant un verrou, voir EnablePause.
+        _pause.Padding = new Thickness(14, 4, 14, 5);
+        _pause.Margin = new Thickness(8, 0, 0, 0);
+        _pause.Visibility = Visibility.Collapsed;
+        _pause.Click += (_, _) => PauseRequested?.Invoke();
+        DockPanel.SetDock(_pause, Dock.Right);
+
         // Avis = surlignage jaune, texte encre fixe.
         _notice.Foreground = Charte.FixedInkBrush;
         _notice.FontFamily = Charte.Body;
         _notice.FontSize = 14;
         _notice.FontWeight = FontWeights.Bold;
-        _notice.TextTrimming = TextTrimming.CharacterEllipsis;
+        _notice.TextWrapping = TextWrapping.Wrap; // un avis long passe sur deux lignes au lieu d'être coupé (le texte complet est aussi en infobulle)
         _noticeHost.Background = Charte.B(Charte.Jaune);
         _noticeHost.BorderBrush = Charte.LineBrush;
         _noticeHost.BorderThickness = new Thickness(Charte.Stroke);
         _noticeHost.CornerRadius = new CornerRadius(Charte.Radius);
         _noticeHost.Padding = new Thickness(12, 3, 12, 4);
+        _noticeHost.MaxHeight = 56;
         _noticeHost.HorizontalAlignment = HorizontalAlignment.Left;
         _noticeHost.VerticalAlignment = VerticalAlignment.Center;
         _noticeHost.Visibility = Visibility.Collapsed;
@@ -164,6 +176,7 @@ internal sealed class LockWindow : Window
         bar.Children.Add(_stagePill);
         bar.Children.Add(_countdownPill);
         bar.Children.Add(_finish);
+        bar.Children.Add(_pause);
         bar.Children.Add(_restart);
         bar.Children.Add(_streakPill);
         bar.Children.Add(_scorePill);
@@ -396,6 +409,7 @@ internal sealed class LockWindow : Window
             }
             // Chaque nouvelle page redit si elle a son bandeau de jeu (événement « stage ») : d'ici là, bandeau natif complet.
             if (_pageGameBar) Dispatcher.BeginInvoke(() => SetPageGameBar(false));
+            if (_pageShowsLock) Dispatcher.BeginInvoke(() => SetPageShowsLock(false));
         };
         core.NavigationCompleted += OnNavigationCompleted;
         core.ProcessFailed += (_, e) =>
@@ -491,6 +505,7 @@ internal sealed class LockWindow : Window
     {
         _waitingText.Text = text;
         _notice.Text = text;
+        _noticeHost.ToolTip = string.IsNullOrWhiteSpace(text) ? null : text;
         _noticeHost.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
         _restart.Content = restartLabel ?? "Nouvelle série";
         _restart.Visibility = restartLabel is null ? Visibility.Collapsed : Visibility.Visible;
@@ -513,7 +528,8 @@ internal sealed class LockWindow : Window
         ResizeMode = ResizeMode.CanResize;
         WindowState = WindowState.Maximized;
         Title = "Nemo — résultats";
-        _countdownPill.Visibility = Visibility.Collapsed;
+        RefreshCountdown();
+        RefreshPause();
         _barFrame.Visibility = Visibility.Visible;
         ShowNotice(text, null, offerFinish: true, finishLabel: $"Retour à {Assistant.Label}");
     }
@@ -522,8 +538,43 @@ internal sealed class LockWindow : Window
     /// avis de construction et « Retour à Claude » à la fin — sans le compte à rebours d'un verrou.</summary>
     public void ShowBar()
     {
-        _countdownPill.Visibility = _locked && !AllowClose ? Visibility.Visible : Visibility.Collapsed;
+        RefreshCountdown();
+        RefreshPause();
         _barFrame.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Compte à rebours natif : sous verrou, et seulement si la page n'affiche pas déjà le temps restant (voir <see cref="LockBarPolicy"/>).</summary>
+    private void RefreshCountdown() =>
+        _countdownPill.Visibility = LockBarPolicy.ShowCountdown(_locked && !AllowClose, _pageShowsLock) ? Visibility.Visible : Visibility.Collapsed;
+
+    private void RefreshPause() =>
+        _pause.Visibility = LockBarPolicy.ShowPause(_locked, AllowClose, _pauseWired) ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>La pause est demandée (bouton de la barre).</summary>
+    public event Action? PauseRequested;
+
+    /// <summary>Active le bouton de pause de la barre (verrou seulement) avec son libellé.</summary>
+    public void EnablePause(string label)
+    {
+        _pauseWired = true;
+        SetPauseLabel(label, true);
+        RefreshPause();
+    }
+
+    public void SetPauseLabel(string label, bool enabled = true)
+    {
+        _pause.Content = label;
+        _pause.IsEnabled = enabled;
+    }
+
+    /// <summary>La page (lecteur de séance) dit qu'elle affiche elle-même le temps restant et le verrou : la pastille native s'efface
+    /// et la barre se resserre. Remis à faux à chaque nouvelle navigation, la page le redit en se chargeant.</summary>
+    public void SetPageShowsLock(bool on)
+    {
+        if (_pageShowsLock == on) return;
+        _pageShowsLock = on;
+        _barPanel.Margin = on ? new Thickness(12, 4, 12, 4) : new Thickness(12, 8, 12, 8);
+        RefreshCountdown();
     }
 
     /// <summary>Une nouvelle révision après le débrief repart avec son propre bandeau et son propre score.</summary>
@@ -698,6 +749,10 @@ internal sealed class LockWindow : Window
                     break;
                 case "gptSetup":
                     GptSetupReported?.Invoke(root.GetRawText());
+                    break;
+                case "pageLock":
+                    // La page a monté le bandeau de verrou du lecteur de séance : elle affiche le temps restant elle-même.
+                    SetPageShowsLock(root.TryGetProperty("handled", out var handled) && handled.ValueKind == System.Text.Json.JsonValueKind.True);
                     break;
                 case "workspace":
                     WorkspaceReceived?.Invoke(DualScreen.ParseKind(root));

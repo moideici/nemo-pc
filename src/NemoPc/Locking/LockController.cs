@@ -1,5 +1,6 @@
 using System.Windows.Threading;
 using Microsoft.Win32;
+using NemoPc.Core.Api;
 using NemoPc.Core.Assistants;
 using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
@@ -59,6 +60,12 @@ internal sealed class LockController
     /// utilisé SEULEMENT si la construction échoue totalement (page Claude injoignable dès le départ, ou aucun
     /// exercice jamais publié) et qu'aucun exercice n'a encore été affiché — jamais à la place d'une construction
     /// qui aboutit normalement.</param>
+    /// <param name="requestPause">Demande une pause d'urgence (sortie d'urgence du profil, comme sur Android : 5 min, 2 par jour,
+    /// compteur du serveur, repli local — voir <c>EmergencyExits</c>) ; null = pas de bouton de pause. Le créneau ne s'allonge JAMAIS.</param>
+    /// <param name="pausesRemaining">Pauses restantes aujourd'hui (serveur, sinon compteur local), pour le libellé du bouton.</param>
+    /// <param name="requestPause">Demande une pause d'urgence (sortie d'urgence du profil, comme sur Android : 5 min, 2 par jour,
+    /// compteur du serveur, repli local — voir <c>EmergencyExits</c>) ; null = pas de bouton de pause. Le créneau ne s'allonge JAMAIS.</param>
+    /// <param name="pausesRemaining">Pauses restantes aujourd'hui (serveur, sinon compteur local), pour le libellé du bouton.</param>
     /// <param name="devEscape">Esc x3 déverrouille : mode développement uniquement.</param>
     /// <param name="subject">Matière demandée (session lancée depuis /planning) : ajoutée à chaque prompt de
     /// construction de CE verrou, « Réitérer » et « Nouvelle série » compris — l'élève reste sur sa matière.</param>
@@ -76,7 +83,9 @@ internal sealed class LockController
         string? exerciseServerUrl = null,
         Action? onGenerated = null,
         Action<LockWindow, string>? onExerciseLink = null,
-        Action? onHomeRequested = null)
+        Action? onHomeRequested = null,
+        Func<DateTimeOffset, Task<EmergencyOutcome>>? requestPause = null,
+        Func<Task<int>>? pausesRemaining = null)
     {
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
@@ -145,6 +154,13 @@ internal sealed class LockController
         hogs.Start();
         var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var focus = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        // Pause d'urgence : les fenêtres du verrou sont masquées, seule la petite fenêtre de pause reste (voir BeginPause).
+        var pause = new LockPause();
+        PauseWindow? pauseWindow = null;
+        int? pausesLeft = null;
+        var pauseArmed = false; // premier appui = « Confirmer la pause ? », second appui (4 s) = la demande
+        var armTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        var noteTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
 
         string mainScreenDeviceName = ""; // écran de la fenêtre principale (voir RefreshCovers)
         // Boutons « Retour à Claude » (page) et principal du bandeau : réassignés quand la page de résultats prend le relais.
@@ -163,6 +179,9 @@ internal sealed class LockController
             hogs.Dispose();
             tick.Stop();
             focus.Stop();
+            armTimer.Stop();
+            noteTimer.Stop();
+            ClosePauseWindow();
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             main.AllowClose = true;
             foreach (var c in covers) c.AllowClose = true;
@@ -184,6 +203,14 @@ internal sealed class LockController
             tick.Stop();
             focus.Stop();
             main.SetLockEnd(null); // PC libéré : la page n'affiche plus de verrou ni ne bloque ses sorties
+            armTimer.Stop();
+            noteTimer.Stop();
+            if (pause.Active || pauseWindow is not null)
+            {
+                pause.Resume();
+                ClosePauseWindow();
+                main.Show(); // masquée par la pause : la page de résultats doit se voir
+            }
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             foreach (var c in covers)
             {
@@ -216,7 +243,7 @@ internal sealed class LockController
         // restait utilisable pendant tout le reste de la session.
         void RefreshCovers()
         {
-            if (done.Task.IsCompleted) return;
+            if (done.Task.IsCompleted || pause.Active) return; // en pause aucune fenêtre ne reparaît : EndPause refait le point
             var wanted = Forms.Screen.AllScreens.Where(s => s.DeviceName != mainScreenDeviceName && s.DeviceName != docs?.DeviceName).ToList();
             for (var i = covers.Count - 1; i >= 0; i--)
             {
@@ -247,7 +274,7 @@ internal sealed class LockController
         // Jamais d'élève sans énoncé : si la fenêtre des documents ne s'ouvre pas, on regroupe tout sur l'écran principal.
         void ApplyDualPlan()
         {
-            if (done.Task.IsCompleted) return;
+            if (done.Task.IsCompleted || pause.Active) return;
             var screens = Forms.Screen.AllScreens.Select(s => new ScreenInfo(s.DeviceName, new NemoPc.Core.Ai.PixelRect(s.Bounds.X, s.Bounds.Y, s.Bounds.Width, s.Bounds.Height), s.Primary)).ToList();
             var others = screens.Count(s => s.Name != mainScreenDeviceName);
             var plan = DualScreen.Plan(screens, mainScreenDeviceName, workspace, dualMerged);
@@ -298,6 +325,126 @@ internal sealed class LockController
         {
             RefreshCovers();
             if (workspace == WorkspaceKind.Problem || docs is not null) ApplyDualPlan();
+        }
+
+        // ---- Pause d'urgence ----
+        void ClosePauseWindow()
+        {
+            if (pauseWindow is not { } w) return;
+            pauseWindow = null;
+            w.AllowClose = true;
+            w.Close();
+        }
+        void RefreshPauseLabel() => main.SetPauseLabel(LockPause.ButtonLabel(EmergencyExits.DefaultMinutes, pausesLeft));
+        void NotePause(string text)
+        {
+            armTimer.Stop();
+            pauseArmed = false;
+            main.SetPauseLabel(text, enabled: false);
+            noteTimer.Stop();
+            noteTimer.Start();
+        }
+        armTimer.Tick += (_, _) =>
+        {
+            armTimer.Stop();
+            pauseArmed = false;
+            RefreshPauseLabel();
+        };
+        noteTimer.Tick += (_, _) =>
+        {
+            noteTimer.Stop();
+            RefreshPauseLabel();
+        };
+
+        void BeginPause(DateTimeOffset now, int minutes, bool local)
+        {
+            var until = pause.Grant(session, now, minutes);
+            Log.Info($"Pause d'urgence jusqu'à {until.ToLocalTime():HH:mm:ss} ({(local ? "compteur local" : "serveur")}) ; le créneau finit toujours à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
+            focus.Stop();
+            hogs.Stop();
+            var w = new PauseWindow(mainScreenDeviceName, session.EndsAt);
+            pauseWindow = w;
+            w.ResumeRequested += () => EndPause("Reprise anticipée de la pause.");
+            w.Update(pause.Remaining(now));
+            w.Show();
+            main.Hide();
+            foreach (var c in covers) c.Hide();
+            docs?.Hide();
+        }
+
+        void EndPause(string reason)
+        {
+            if (!pause.Active && pauseWindow is null) return;
+            pause.Resume();
+            ClosePauseWindow();
+            Log.Info(reason + " Le verrou reprend.");
+            if (done.Task.IsCompleted) return;
+            main.Show();
+            main.ApplyBounds();
+            foreach (var c in covers) { c.Show(); c.ApplyBounds(); }
+            if (docs is not null) { docs.Show(); docs.ApplyBounds(); }
+            ApplyDualPlan(); // des écrans ont pu changer pendant la pause (finit par RefreshCovers)
+            hogs.Start();
+            focus.Start();
+            main.Activate();
+            NativeMethods.ForceForeground(main.Handle);
+        }
+
+        async void OnPauseRequested()
+        {
+            if (requestPause is null || done.Task.IsCompleted) return;
+            try
+            {
+                var now = DateTimeOffset.Now;
+                var refusal = pause.Check(session, now);
+                if (refusal != PauseRefusal.None)
+                {
+                    NotePause(LockPause.RefusalText(refusal));
+                    return;
+                }
+                if (!pauseArmed)
+                {
+                    pauseArmed = true;
+                    main.SetPauseLabel("Confirmer la pause ?");
+                    armTimer.Stop();
+                    armTimer.Start();
+                    return;
+                }
+                armTimer.Stop();
+                pauseArmed = false;
+                if (!pause.TryBeginRequest(session, now)) return;
+                main.SetPauseLabel("Pause…", enabled: false);
+                EmergencyOutcome outcome;
+                try { outcome = await requestPause(now); }
+                finally { pause.EndRequest(); }
+                if (done.Task.IsCompleted) return;
+                if (outcome.Remaining is { } left) pausesLeft = left;
+                if (!outcome.Allowed)
+                {
+                    Log.Info("Pause refusée : " + outcome.Kind);
+                    NotePause(outcome.Kind == EmergencyKind.Denied ? "Plus de pause aujourd'hui (2 par jour)" : "Plus de pause aujourd'hui");
+                    return;
+                }
+                if (session.Ended != LockEnd.None) return;
+                BeginPause(DateTimeOffset.Now, outcome.Minutes, outcome.Kind == EmergencyKind.GrantedLocal);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Pause impossible : " + ex.Message);
+                if (!done.Task.IsCompleted) NotePause("Pause impossible, réessaie");
+            }
+        }
+
+        async Task LoadPausesLeftAsync()
+        {
+            try
+            {
+                var n = await pausesRemaining!();
+                if (done.Task.IsCompleted) return;
+                pausesLeft = n;
+                if (!pauseArmed && !noteTimer.IsEnabled) RefreshPauseLabel();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Warn("Pauses restantes illisibles : " + ex.Message); }
         }
 
         /// <summary>Navigue et attend le chargement (ou le délai, ou la fin du verrou) — jamais un blocage indéfini.</summary>
@@ -471,6 +618,12 @@ internal sealed class LockController
                 else End();
                 return;
             }
+            // Pause d'urgence : le compte à rebours de la petite fenêtre ; la fin du créneau (testée juste au-dessus) prime toujours.
+            if (pause.Active)
+            {
+                pauseWindow?.Update(pause.Remaining(now));
+                if (pause.Tick(now)) EndPause("Pause terminée.");
+            }
             // Session finie côté élève mais réseau coupé/lent : on lui explique pourquoi le PC ne se libère pas tout de suite.
             if (!localNoticeShown && session.LocalCompletionAt is { } at && now - at >= LocalCompletionNoticeDelay)
             {
@@ -516,6 +669,12 @@ internal sealed class LockController
                 main.ShowNotice($"Série arrêtée avant la fin : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", "Nouvelle série", offerFinish: false);
             }
         };
+        if (requestPause is not null)
+        {
+            main.EnablePause(LockPause.ButtonLabel(EmergencyExits.DefaultMinutes, null));
+            main.PauseRequested += OnPauseRequested;
+            if (pausesRemaining is not null) _ = LoadPausesLeftAsync();
+        }
         main.RestartRequested += () => onRestart();
         main.FinishRequested += () => onFinish();
         main.BackToClaudeRequested += () => onBack();
