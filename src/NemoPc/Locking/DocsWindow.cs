@@ -27,20 +27,31 @@ internal sealed class DocsWindow : Window
     private string? _roleScript;
     private TaskCompletionSource<bool> _load = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public DocsWindow(Forms.Screen screen, SideRole role)
+    /// <param name="locked">Pendant un verrou : au premier plan absolu, hors barre des tâches, impossible à fermer. Hors verrou (« Réviser
+    /// maintenant ») : fenêtre ordinaire plein écran sur son écran ; la fermer revient à « Tout sur un seul écran ».</param>
+    public DocsWindow(Forms.Screen screen, SideRole role, bool locked = true)
     {
         _screen = screen;
+        _locked = locked;
         Role = role;
+        Title = "Nemo — 2e écran";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
-        Topmost = true;
-        ShowInTaskbar = false;
+        Topmost = locked;
+        ShowInTaskbar = !locked;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Background = Charte.GridBrush();
         Content = _web;
-        Closing += (_, e) => { if (!AllowClose) e.Cancel = true; };
+        Closing += (_, e) =>
+        {
+            if (AllowClose) return;
+            e.Cancel = true;
+            if (!_locked) MergeRequested?.Invoke(); // hors verrou, Alt+F4 sur le 2e écran = tout regrouper
+        };
         Closed += (_, _) => _closed = true;
     }
+
+    private readonly bool _locked;
 
     public bool AllowClose { get; set; }
     public string DeviceName => _screen.DeviceName;
@@ -68,8 +79,21 @@ internal sealed class DocsWindow : Window
     public void ApplyBounds()
     {
         if (!IsVisible) return; // masquée (pause) : un recalage ne doit jamais la réafficher
-        ScreenFit.Apply(Handle, _screen.DeviceName);
+        ScreenFit.Apply(Handle, _screen.DeviceName, topmost: _locked);
         LogPlacement();
+    }
+
+    /// <summary>
+    /// Donne le clavier à cette fenêtre (Alt+K ou « Brouillon » sur l'écran principal : la calculatrice ou le brouillon du 2e écran).
+    /// La page, elle, ne peut pas prendre le focus d'une autre fenêtre : c'est l'app qui le fait. Le verrou laisse le focus ici
+    /// (LockController : la 2e fenêtre fait partie des fenêtres permises), la réponse reprend la main au clic suivant.
+    /// </summary>
+    public void FocusPage()
+    {
+        if (_closed || !IsVisible) return;
+        Activate();
+        NativeMethods.ForceForeground(Handle);
+        _web.Focus();
     }
 
     // Journal de placement : écrit seulement quand il change (le recalage passe toutes les 500 ms). Sert à diagnostiquer un écran mal

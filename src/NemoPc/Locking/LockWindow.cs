@@ -35,6 +35,8 @@ internal sealed class LockWindow : Window
     private readonly Border _barFrame;
     private readonly DockPanel _barPanel;
     private readonly Button _pause = Charte.MakeButton("Pause");
+    // Double écran hors verrou : « 2 écrans » / « 1 écran », seulement quand un autre écran existe et qu'un exercice est affiché.
+    private readonly Button _dualToggle = Charte.MakeButton("2 écrans");
     private bool _pageShowsLock, _pauseWired;
     private readonly Border _flash = new() { Opacity = 0, IsHitTestVisible = false };
     private readonly Border _countdownPill;
@@ -153,6 +155,13 @@ internal sealed class LockWindow : Window
         _pause.Click += (_, _) => PauseRequested?.Invoke();
         DockPanel.SetDock(_pause, Dock.Right);
 
+        _dualToggle.Padding = new Thickness(14, 4, 14, 5);
+        _dualToggle.Margin = new Thickness(8, 0, 0, 0);
+        _dualToggle.Visibility = Visibility.Collapsed;
+        _dualToggle.ToolTip = "Question sur cet écran, suivi et outils (brouillon, calculatrice) sur l'autre";
+        _dualToggle.Click += (_, _) => DualToggleRequested?.Invoke();
+        DockPanel.SetDock(_dualToggle, Dock.Right);
+
         // Avis = surlignage jaune, texte encre fixe.
         _notice.Foreground = Charte.FixedInkBrush;
         _notice.FontFamily = Charte.Body;
@@ -177,6 +186,7 @@ internal sealed class LockWindow : Window
         bar.Children.Add(_countdownPill);
         bar.Children.Add(_finish);
         bar.Children.Add(_pause);
+        bar.Children.Add(_dualToggle);
         bar.Children.Add(_restart);
         bar.Children.Add(_streakPill);
         bar.Children.Add(_scorePill);
@@ -260,6 +270,8 @@ internal sealed class LockWindow : Window
     public event Action<string>? DualSyncReceived;
     /// <summary>« Tout regrouper sur un écran » cliqué dans la page de travail.</summary>
     public event Action? DualMergeRequested;
+    /// <summary>Bouton natif « 2 écrans » / « 1 écran » du bandeau (fenêtre hors verrou).</summary>
+    public event Action? DualToggleRequested;
     /// <summary>Message du script « Ajouter Nemo à ChatGPT » (JSON brut, lu par ChatGptConnector.ParseReport).</summary>
     public event Action<string>? GptSetupReported;
 
@@ -662,6 +674,14 @@ internal sealed class LockWindow : Window
         ApplyDual();
     }
     private string? _dualInitScript;
+
+    /// <summary>Bouton « 2 écrans » / « 1 écran » du bandeau : hors verrou seulement (pendant un verrou, la page a ses propres boutons).</summary>
+    public void SetDualToggle(bool visible, bool split)
+    {
+        _dualToggle.Visibility = visible && !_locked ? Visibility.Visible : Visibility.Collapsed;
+        _dualToggle.Content = split ? "1 écran" : "2 écrans";
+        _dualToggle.ToolTip = split ? "Tout remettre sur cet écran" : "Question sur cet écran, suivi et outils (brouillon, calculatrice) sur l'autre";
+    }
 
     // Contrat de verrou du lecteur de séance (PageLockContract) : heure de fin envoyée à chaque page.
     private DateTimeOffset? _lockEndsAt;

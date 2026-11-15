@@ -95,14 +95,30 @@ public static class DualScreen
     /// </summary>
     public static string? DocsUrl(string? currentUrl, string? serverUrl) => SideUrl(currentUrl, serverUrl, SideRole.Docs);
 
-    public const int MaxSyncBytes = 2048;
+    /// <summary>Taille maximale d'un message entre les deux fenêtres (le brouillon libre en est le plus gros champ).</summary>
+    public const int MaxSyncBytes = 16384;
+    /// <summary>Brouillon libre relayé : 4000 caractères au plus (comme le carnet de la page, game/combo.js).</summary>
+    public const int MaxDraftChars = 4000;
+
+    /// <summary>Commandes permises selon la fenêtre qui envoie : l'écran principal pilote les outils, le 2e écran ne demande qu'une étape.</summary>
+    private static readonly Dictionary<string, string[]> Commands = new()
+    {
+        ["work"] = ["calc", "draft"],
+        ["aside"] = ["jump"],
+        ["docs"] = []
+    };
 
     /// <summary>
-    /// Les deux fenêtres se parlent par l'app (relais) : document affiché, défilement, zoom du texte, étape en cours (aussi pour la fenêtre des outils),
-    /// passage surligné. Rien d'autre ne passe, et chaque champ est borné : la page est du contenu, jamais une consigne.
-    /// Renvoie le JSON nettoyé, ou null si le message est refusé.
+    /// Les deux fenêtres se parlent par l'app (relais). Contrat (nemo-https docs/double-ecran.md, « Contrat ») : la fenêtre de travail est la
+    /// SEULE source de vérité ; elle envoie l'état de la séance (étape, total, fin, horloge, série, meilleure série, XP, justes, répondues)
+    /// et des commandes (« calc », « draft ») ; le 2e écran n'envoie que son brouillon, la demande d'état et « jump » (aller à une étape).
+    /// Les documents (tâches complexes) : document affiché, défilement, zoom, passage surligné.
+    /// Rien d'autre ne passe et chaque champ est borné : la page est du contenu, jamais une consigne. <paramref name="sender"/> = la
+    /// fenêtre qui envoie, connue de l'app (« work » pour la principale, sinon le rôle de la 2e) : il remplace le <c>from</c> écrit par la
+    /// page, qui ne peut donc pas se faire passer pour l'autre fenêtre ; l'état de séance n'est accepté que de « work ».
+    /// Renvoie le JSON nettoyé, ou null si le message est refusé. Mêmes règles que <c>sanitizeSync</c> de nemo-https (public/static/interface/dual.js).
     /// </summary>
-    public static string? SanitizeSync(string? raw)
+    public static string? SanitizeSync(string? raw, string? sender = null)
     {
         if (string.IsNullOrEmpty(raw) || raw.Length > MaxSyncBytes) return null;
         try
@@ -110,6 +126,9 @@ public static class DualScreen
             using var doc = JsonDocument.Parse(raw);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
+            var from = sender is "work" or "docs" or "aside" ? sender
+                : root.TryGetProperty("from", out var f) && f.ValueKind == JsonValueKind.String && f.GetString() is "docs" or "work" or "aside" ? f.GetString()
+                : null;
             var clean = new Dictionary<string, object>();
             if (Int(root, "doc") is { } d && d is >= 0 and <= 19) clean["doc"] = d;
             if (Int(root, "step") is { } s && s is >= 0 and <= 99) clean["step"] = s;
@@ -120,12 +139,53 @@ public static class DualScreen
                 var text = (hl.GetString() ?? "").Trim();
                 if (text.Length is > 0 and <= 200) clean["hl"] = text;
             }
-            if (root.TryGetProperty("from", out var from) && from.ValueKind == JsonValueKind.String && from.GetString() is "docs" or "work" or "aside") clean["from"] = from.GetString()!;
+            if (from == "work")
+            {
+                if (Int(root, "total") is { } t && t is >= 1 and <= 99) clean["total"] = t;
+                if (Bool(root, "done") is { } done) clean["done"] = done;
+                if (Int(root, "clock") is { } c && c is >= 0 and <= 86400) clean["clock"] = c;
+                if (Bool(root, "countdown") is { } cd) clean["countdown"] = cd;
+                if (Int(root, "combo") is { } co && co is >= 0 and <= 9999) clean["combo"] = co;
+                if (Int(root, "best") is { } b && b is >= 0 and <= 9999) clean["best"] = b;
+                if (Int(root, "xp") is { } x && x is >= 0 and <= 999999) clean["xp"] = x;
+                if (Int(root, "right") is { } r && r is >= 0 and <= 999) clean["right"] = r;
+                if (Int(root, "answered") is { } a && a is >= 0 and <= 999) clean["answered"] = a;
+            }
+            if (from is "work" or "aside" && root.TryGetProperty("draft", out var dr) && dr.ValueKind == JsonValueKind.String
+                && dr.GetString() is { } draft && draft.Length <= MaxDraftChars) clean["draft"] = draft;
+            if (from is not null && root.TryGetProperty("cmd", out var cmd) && cmd.ValueKind == JsonValueKind.String
+                && cmd.GetString() is { } name && Commands[from].Contains(name) && (name != "jump" || clean.ContainsKey("step"))) clean["cmd"] = name;
+            if (from is not null) clean["from"] = from;
             return clean.Count == 0 ? null : JsonSerializer.Serialize(clean);
         }
         catch (JsonException) { return null; }
     }
 
+    /// <summary>Commande portée par un message déjà nettoyé (<see cref="SanitizeSync"/>) : « calc », « draft », « jump » ; sinon null.</summary>
+    public static string? CommandOf(string? cleanJson)
+    {
+        if (string.IsNullOrEmpty(cleanJson)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(cleanJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("cmd", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// Après une commande relayée, quelle fenêtre doit prendre le focus du clavier (l'app le fait nativement : la page ne le peut pas) :
+    /// « calc » et « draft » (Alt+K, bouton Brouillon de l'écran principal) → la 2e fenêtre, si elle montre les outils ;
+    /// « jump » (zone cliquée sur le 2e écran) → la fenêtre principale, où l'élève répond. Null : personne.
+    /// </summary>
+    public static string? FocusTarget(string? command, SideRole side) => command switch
+    {
+        "calc" or "draft" when side == SideRole.Aside => "side",
+        "jump" => "main",
+        _ => null
+    };
+
     private static int? Int(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
+    private static bool? Bool(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
     private static double? Num(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var n) && double.IsFinite(n) ? n : null;
 }

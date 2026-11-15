@@ -14,14 +14,15 @@ internal static class ScreenFit
 {
     public static Forms.Screen? Find(string deviceName) => Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == deviceName);
 
-    /// <summary>Vrai si la fenêtre est (ou vient d'être mise) sur l'écran ; faux si l'écran n'existe plus.</summary>
-    public static bool Apply(IntPtr hwnd, string deviceName)
+    /// <summary>Vrai si la fenêtre est (ou vient d'être mise) sur l'écran ; faux si l'écran n'existe plus. <paramref name="topmost"/> :
+    /// au-dessus de tout (verrou) ; sinon fenêtre ordinaire (double écran hors verrou).</summary>
+    public static bool Apply(IntPtr hwnd, string deviceName, bool topmost = true)
     {
         if (hwnd == IntPtr.Zero) return false;
         if (Find(deviceName) is not { } screen) return false;
         var b = screen.Bounds;
         var same = NativeMethods.GetWindowRect(hwnd, out var r) && r.Left == b.X && r.Top == b.Y && r.Right - r.Left == b.Width && r.Bottom - r.Top == b.Height;
-        NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, b.X, b.Y, b.Width, b.Height,
+        NativeMethods.SetWindowPos(hwnd, topmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST, b.X, b.Y, b.Width, b.Height,
             NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_NOACTIVATE | (same ? NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE : 0));
         return true;
     }
