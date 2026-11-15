@@ -13,6 +13,9 @@ public class DualSyncContractTests
     {
         { "work", """{"step":3,"total":10,"done":false,"clock":3006,"countdown":true,"combo":2,"best":4,"xp":25,"right":3,"answered":4,"from":"aside"}""",
             """{"step":3,"total":10,"done":false,"clock":3006,"countdown":true,"combo":2,"best":4,"xp":25,"right":3,"answered":4,"from":"work"}""" },
+        { "work", """{"days":6,"exit":"locked","exitLabel":"Sortie à 18:40","exitFrac":0.4123}""", """{"days":6,"exit":"locked","exitLabel":"Sortie à 18:40","exitFrac":0.412,"from":"work"}""" },
+        { "aside", """{"days":6,"exit":"free","exitLabel":"x","exitFrac":1}""", """{"from":"aside"}""" },
+        { "work", """{"days":10000,"exit":"open","exitFrac":2}""", """{"from":"work"}""" },
         { "aside", """{"step":3,"clock":10,"combo":9,"xp":9}""", """{"step":3,"from":"aside"}""" },
         { "work", """{"cmd":"calc"}""", """{"cmd":"calc","from":"work"}""" },
         { "aside", """{"cmd":"calc"}""", """{"from":"aside"}""" },
@@ -41,6 +44,13 @@ public class DualSyncContractTests
         // nemo-https (sessionDual.js) n'emploie l'état partagé et les commandes que si state.contract >= 2 : une app plus ancienne
         // (qui filtrerait ces champs) garde l'ancien comportement au lieu d'un 2e écran figé sur « --:-- ».
         => Assert.Equal(2, DualScreen.Contract);
+
+    [Fact]
+    public void La_phrase_de_sortie_est_bornee()
+    {
+        Assert.Equal("""{"from":"work"}""", DualScreen.SanitizeSync(JsonSerializer.Serialize(new { exitLabel = new string('a', 161) }), "work"));
+        Assert.Contains("exitLabel", DualScreen.SanitizeSync(JsonSerializer.Serialize(new { exitLabel = new string('a', 160) }), "work"));
+    }
 
     [Fact]
     public void Le_brouillon_est_borne()
@@ -85,6 +95,6 @@ public class DualSyncContractTests
     private static SortedDictionary<string, string> Flatten(string json)
     {
         using var doc = JsonDocument.Parse(json);
-        return new SortedDictionary<string, string>(doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetRawText()), StringComparer.Ordinal);
+        return new SortedDictionary<string, string>(doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ValueKind == JsonValueKind.String ? "s:" + p.Value.GetString() : p.Value.GetRawText()), StringComparer.Ordinal);
     }
 }
