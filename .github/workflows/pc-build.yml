@@ -2,23 +2,28 @@ name: Nemo PC
 
 # L'app PC n'est construite QUE ici (même règle que les APK de nemo-app, décision du 12/10/2026) : tests, puis
 # publication Release win-x64 (dépend du runtime .NET 9 Desktop installé sur le PC). scripts/install.ps1 installe
-# l'artefact du dernier build réussi de la branche par défaut.
+# l'artefact du dernier build réussi de la branche par défaut et vérifie chaque fichier contre manifest.json.
 
 on:
   push:
   pull_request:
   workflow_dispatch:
 
+# Le build ne fait que lire le dépôt et publier un artefact.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
 
     steps:
+      # Actions épinglées par commit (v4), pas par étiquette : une étiquette déplacée ne change pas ce qui tourne.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           global-json-file: global.json
 
@@ -31,12 +36,24 @@ jobs:
           $version = "0.1.$env:GITHUB_RUN_NUMBER"
           dotnet publish src/NemoPc/NemoPc.csproj -c Release -r win-x64 --self-contained false -p:Version=$version -o dist/NemoPc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Surveillant du blocage de sites : seul programme élevé, copié dans %ProgramFiles%\NemoPc par l'installation (voir README).
+          dotnet publish src/NemoPc.HostsHelper/NemoPc.HostsHelper.csproj -c Release -r win-x64 --self-contained false -p:Version=$version -o dist/NemoPc/hosts-helper
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "$version $env:GITHUB_SHA" | Out-File -Encoding ascii dist/NemoPc/version.txt
+          # Empreintes SHA-256 de chaque fichier : install.ps1 et l'installation du surveillant refusent un fichier différent.
+          $root = (Resolve-Path dist/NemoPc).Path
+          $files = [ordered]@{}
+          Get-ChildItem $root -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $relative = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+            $files[$relative] = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          @{ version = $version; commit = $env:GITHUB_SHA; files = $files } | ConvertTo-Json -Depth 4 | Out-File -Encoding utf8 dist/NemoPc/manifest.json
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nemo-pc-win-x64
           path: dist/NemoPc
           if-no-files-found: error
-          retention-days: 3
+          # Branche par défaut : 14 jours (l'installation prend le dernier build réussi de main) ; autres branches : 3 jours.
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}

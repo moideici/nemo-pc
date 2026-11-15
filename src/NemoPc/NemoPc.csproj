@@ -31,6 +31,8 @@
     <Content Include="Assets\Phiby\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- le script d'installation voyage avec l'app : le bouton « Mettre à jour » le lance (voir SelfUpdater) -->
     <Content Include="..\..\scripts\install.ps1" Link="scripts\install.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <!-- et le script de désinstallation, qui remet le fichier hosts et les stratégies DNS des navigateurs en état -->
+    <Content Include="..\..\scripts\uninstall.ps1" Link="scripts\uninstall.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

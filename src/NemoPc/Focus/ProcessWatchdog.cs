@@ -20,6 +20,19 @@ internal sealed class ProcessWatchdog
     };
 
     private readonly Dictionary<string, DateTimeOffset> _lastLogged = new();
+    private readonly int _session = Process.GetCurrentProcess().SessionId;
+    private static readonly string WindowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+    /// <summary>Jamais fermé : la courte liste ci-dessus, et tout ce que protège <see cref="Core.Focus.CriticalProcesses"/>
+    /// (système, sécurité, accessibilité, dossier Windows, autre session).</summary>
+    private bool IsProtected(Process process)
+    {
+        var name = process.ProcessName;
+        if (SystemExempt.Contains(name)) return true;
+        string? path = null;
+        try { path = process.MainModule?.FileName; } catch (Exception) { /* processus protégé : le nom et la session suffisent */ }
+        return Core.Focus.CriticalProcesses.IsProtected(name, path, process.SessionId, _session, WindowsDir);
+    }
 
     /// <param name="allowedProcessNames">Valeurs des règles inclusion (voir FocusRule.Value), avec ou
     /// sans ".exe" — comparées à <see cref="Process.ProcessName"/> (qui n'a jamais l'extension).</param>
@@ -34,7 +47,7 @@ internal sealed class ProcessWatchdog
                 {
                     if (process.MainWindowHandle == IntPtr.Zero) continue; // pas de fenetre : jamais touche
                     var name = process.ProcessName;
-                    if (SystemExempt.Contains(name) || allowed.Contains(name)) continue;
+                    if (allowed.Contains(name) || IsProtected(process)) continue;
                     process.Kill();
                     Log.Info($"Mode inclusion : fermeture de {name} (hors liste blanche).");
                 }
@@ -63,6 +76,7 @@ internal sealed class ProcessWatchdog
                 {
                     try
                     {
+                        if (IsProtected(process)) continue;
                         process.Kill();
                         Log.Info($"Limite de temps : fermeture de {name} (temps du jour écoulé).");
                     }

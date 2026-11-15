@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Surveillant du blocage de sites : le SEUL programme Nemo qui tourne avec des droits élevés. Petit, sans interface,
+    installé dans %ProgramFiles%\NemoPc\HostsHelper (dossier des administrateurs) et lancé par la tâche planifiée
+    NemoPcHostsHelper sous le compte SYSTEM. Voir Program.cs et README (section « Sécurité du PC »).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>NemoPc.HostsHelper</RootNamespace>
+    <AssemblyName>NemoPcHostsHelper</AssemblyName>
+    <Version>0.1.0</Version>
+    <!-- Défense en profondeur pour un processus élevé : aucun crochet de démarrage .NET chargé depuis l'environnement. -->
+    <StartupHookSupport>false</StartupHookSupport>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NemoPc.Core\NemoPc.Core.csproj" />
+  </ItemGroup>
+
+</Project>

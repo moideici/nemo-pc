@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 15/11/2026
+Dernière mise à jour: 15/11/2026 (sécurité du PC)
 
 ## Sommaire
 
@@ -14,6 +14,7 @@ Dernière mise à jour: 15/11/2026
 - [Démarrage depuis le planning](#démarrage-depuis-le-planning)
 - [Concentration et blocage des sites](#concentration-et-blocage-des-sites)
 - [Limites](#limites-à-connaître)
+- [Sécurité du PC](#sécurité-du-pc-15112026)
 - [Installer et mettre à jour](#installer)
 - [Développement](#développement)
 - [Structure](#structure)
@@ -541,9 +542,13 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
 La section **Protection** affiche les protections actives et les limites du jour ; « Gérer les protections » ouvre la page `/focus` du site.
 `FocusRunner` relit la configuration toutes les **5 min**, évalue le mode toutes les **15 s** et applique les fermetures d'applications toutes les **2 s**.
 
-- **École (inclusion)** : ferme les applications à fenêtre hors liste autorisée. L'Explorateur, Nemo, WebView2 et `dwm` sont épargnés (`ProcessWatchdog`).
-- **Maison (exclusion)** : bloque les domaines par le fichier Windows `hosts`. Le premier besoin de blocage demande une élévation UAC
-  pour installer le surveillant `NemoPcHostsHelper` ; l'app principale reste sans privilèges (`HostsBlocker`).
+- **École (inclusion)** : ferme les applications à fenêtre hors liste autorisée (`ProcessWatchdog`). Jamais fermés : Nemo, WebView2, et tout
+  ce que protège `CriticalProcesses` (système et session Windows, sécurité, outils d'accessibilité comme le clavier visuel, la loupe ou le
+  Narrateur, tout programme du dossier Windows, tout processus d'une autre session ou des services).
+- **Maison (exclusion)** : bloque les domaines par le fichier Windows `hosts`. L'app reste sans privilèges (`HostsBlocker`) et envoie la liste au
+  surveillant protégé `NemoPcHostsHelper.exe` (compte SYSTEM, `%ProgramFiles%\NemoPc\HostsHelper`) par un tube nommé local. Le premier besoin de
+  blocage l'installe, avec **une** fenêtre UAC. Chaque domaine est validé (voir [Sécurité du PC](#sécurité-du-pc-15112026)). Le DNS sécurisé est
+  désactivé pendant un blocage dans Edge, Chrome, Brave et Firefox (stratégies machine), sinon le fichier `hosts` ne bloque rien.
 - **Extension Zen/Firefox** (`zen-extension/`, manifeste v2, version **1.0.0**) : interroge `http://127.0.0.1:58734/blocklist` toutes les **5 s**
   et annule les requêtes vers les domaines bloqués et leurs sous-domaines, même si le navigateur contourne le fichier `hosts`.
   Le popup montre l'état de la liaison et les domaines ; un `!` signale que Nemo est injoignable. Dans ce cas, l'extension cesse de bloquer.
@@ -561,6 +566,115 @@ Ctrl+Alt+Suppr, le Gestionnaire des tâches et le mode sans échec restent possi
 Le vrai rempart serait un compte Windows standard dont quelqu'un d'autre détient le mot de passe administrateur.
 Blocage des touches Win/Alt+Tab et relance automatique si l'app est tuée : phase suivante.
 
+## Sécurité du PC (15/11/2026)
+
+Revue externe du 15/11/2026 (points C1, C2, M10, M11 et mineurs PC). Ce qui est en place :
+
+**Un seul programme élevé, dans un dossier protégé (C1).** Avant, la tâche `NemoPcHostsHelper` lançait `NemoPc.exe` **avec les droits
+administrateur, sans invite, depuis `%LOCALAPPDATA%\Programs\NemoPc`**, un dossier modifiable par l'élève et par tout programme qui tourne
+sous son compte : remplacer l'exe ou une DLL suffisait pour obtenir les droits administrateur à la connexion suivante. Le processus élevé écrivait
+aussi son journal dans `%LOCALAPPDATA%\NemoPc`. Maintenant :
+- le blocage de sites est fait par un petit programme à part, `NemoPcHostsHelper.exe` (projet `src/NemoPc.HostsHelper`, sans interface), copié dans
+  `%ProgramFiles%\NemoPc\HostsHelper`. Les droits de `%ProgramFiles%\NemoPc` sont posés par l'installation : propriétaire Administrateurs, héritage
+  coupé, SYSTEM et Administrateurs en écriture, Utilisateurs en lecture seule ;
+- la tâche `NemoPcHostsHelper` tourne sous le compte **SYSTEM**, au démarrage du PC et à chaque connexion, relancée en cas d'échec, avec un argument
+  fixe (`--serve`). En mode service, le programme refuse de tourner ailleurs que dans son dossier protégé ou sous un autre compte, ne lit **aucun**
+  fichier d'un dossier de l'élève ni `NEMO_PC_DATA`, et écrit son journal dans `%ProgramFiles%\NemoPc\logs\hosts-helper.log` (lisible par tous,
+  modifiable par les seuls administrateurs). Les crochets de démarrage .NET sont désactivés (`StartupHookSupport=false`) ;
+- l'installation (`NemoPcHostsHelper.exe --install`, **la seule étape élevée**, une fenêtre UAC) lit le manifeste `manifest.json` de la CI et les
+  fichiers du surveillant **en mémoire**, vérifie chaque SHA-256, puis écrit ces mêmes octets dans le dossier protégé : rien ne peut être échangé
+  entre le contrôle et la copie. Le XML de la tâche est écrit dans le dossier protégé, jamais dans `%TEMP%` ;
+- `NemoPc.exe --hosts-watch` / `--hosts-setup` (anciennes options) quitte immédiatement, sans rien lire ni écrire : une ancienne tâche encore en
+  place ne fait plus rien d'utile avec ses droits ;
+- il n'y a pas de certificat de signature de code : pas d'Authenticode. L'intégrité repose sur le manifeste SHA-256 de la CI (téléchargé par `gh`
+  sur HTTPS) puis sur les droits du dossier protégé.
+
+**Fichier hosts : validation stricte et canal authentifié (C2).**
+- `HostsDomains` (NemoPc.Core) n'accepte qu'un nom d'hôte DNS ordinaire : étiquettes lettres-chiffres-tirets de 1 à 63 caractères, au moins un
+  point, 253 caractères au plus, TLD alphabétique ou punycode ; IDN converti en punycode (`bücher.example` → `xn--bcher-kva.example`) ; refus des
+  espaces, retours à la ligne, tabulations, caractères de contrôle ou invisibles, `#`, adresses IP, `localhost`, ports, chemins, jokers ; 1 000
+  domaines au plus. La validation est faite par l'app **et** refaite par le surveillant ; `HostsFile.Rewrite` ne peut écrire que
+  `127.0.0.1 <nom-valide>` entre les marqueurs `# NEMO-FOCUS-START` / `# NEMO-FOCUS-END`, et retire en entier un ancien bloc (y compris une ligne
+  injectée par une version d'avant).
+- Plus de fichier `hosts-domains.json` ni de fichier `hosts-watch.stop` (l'élève levait tout le blocage en écrivant `[]` ou en créant le fichier
+  stop). L'app parle au surveillant par le tube nommé `\\.\pipe\NemoPcHostsHelper` : accès réservé à SYSTEM, aux Administrateurs et au **seul compte
+  Windows de l'élève** enregistré à l'installation, tout accès réseau refusé ; une demande d'application n'est acceptée que de ce compte **et** de
+  l'exécutable de l'app enregistré (`%ProgramFiles%\NemoPc\helper.json`, modifiable par les seuls administrateurs). Dans l'autre sens, l'app ne
+  parle qu'à un serveur de tube lancé depuis le dossier protégé (un programme qui aurait pris le nom du tube avant le surveillant est ignoré).
+  Demande d'une ligne JSON, 64 Ko au plus, 5 s au plus. Chaque changement de la liste est journalisé dans le dossier protégé.
+- Le surveillant ne s'arrête plus sur demande de l'élève : seul un administrateur arrête la tâche. Une mise à jour de l'app seule ne le touche pas
+  (il est dans un autre dossier), donc **aucune fenêtre UAC** ; il n'est remplacé que si ses fichiers changent.
+- Désinstallation : `scripts\uninstall.ps1` (une fenêtre UAC) retire les tâches, le surveillant, le bloc Nemo du fichier `hosts`, les valeurs
+  `DnsOverHttpsMode = off` d'Edge, Chrome et Brave et la stratégie DNS-over-HTTPS de Firefox, l'app et son raccourci ; `-RemoveData` efface aussi
+  `%LOCALAPPDATA%\NemoPc`.
+
+**Options de développement absentes du binaire livré (M10).** `--dev` (Échap ×3 sort du verrou), `--test-lock`, `--test-url`, `--test-free`,
+`--self-complete`, `--test-prewarm`, `--cache-reserve`, `--test-limits`, `--preview`, `--shot`, `--theme` et les variables `NEMO_PC_URL`,
+`NEMO_PC_TOKEN`, `NEMO_SHOT_*` n'existent que dans un build **Debug** (`BuildFlags.DevToolsAllowed`, `#if DEBUG`) : le binaire Release de la CI les
+retire avant de lire la ligne de commande (`DevFlags.Filter`, testé). Ajouter `--dev` à la tâche `NemoPc` ne change donc rien. En Release,
+`NEMO_PC_DATA` est aussi ignorée (un autre dossier remettrait à zéro l'état du verrou et les compteurs locaux), et l'app retire de son
+environnement toute variable `WEBVIEW2_*` (arguments du navigateur dont le débogage distant, autre exécutable, autre profil) avant de créer un
+WebView2 : un programme local ne peut plus piloter la page du verrou par ce moyen. Pour tester, les
+développeurs construisent en Debug (`dotnet build src\NemoPc`, le binaire est dans `src\NemoPc\bin\Debug\net9.0-windows\`), jamais installé.
+
+**Mise à jour (M11).**
+- `install.ps1` vérifie chaque fichier téléchargé contre `manifest.json` (présent, même SHA-256, aucun fichier en plus) **avant** de toucher à quoi
+  que ce soit.
+- Contrôle de santé : il suit le processus `NemoPc.exe` **lancé après l'installation** depuis le dossier d'installation (chemin, date de
+  création, ligne de commande sans `--hosts-`) et exige qu'il tourne depuis au moins 15 s, 25 s après le lancement. Avant, le surveillant relancé
+  (le même exe) faisait passer le contrôle : une interface qui plantait au démarrage ne déclenchait jamais le retour arrière.
+- Artefacts de `main` conservés 14 jours (3 pour les autres branches) ; actions GitHub épinglées par commit ; `permissions: contents: read`.
+- **Jeton GitHub en lecture seule** : `gh auth login` par le navigateur crée un jeton qui peut pousser du code (`repo`, `workflow`). Sur le PC de
+  l'élève, préférer un jeton *fine-grained* (github.com → Settings → Developer settings → Fine-grained tokens) limité au seul dépôt
+  `moideici/nemo-pc`, permissions **Actions : Read-only**, **Contents : Read-only** (Metadata : Read-only est automatique), avec une date
+  d'expiration ; puis `gh auth logout` et `gh auth login --with-token` (coller le jeton). `install.ps1` avertit (sans bloquer) si le jeton a des
+  droits d'écriture. Ce jeton reste lisible par l'élève : il donne accès en lecture au code et aux builds de nemo-pc, rien de plus.
+
+**Pendant une session verrouillée.** « Quitter » est refusé (avec une notification), les Réglages s'ouvrent en lecture seule (rien n'est
+enregistré : changer de serveur ou de jeton libérerait le verrou), et décocher « Démarrer avec Windows » est annulé.
+
+**Serveur local `127.0.0.1:58734`.** Il répondait `Access-Control-Allow-Origin: *` : n'importe quel site lisait la liste des sites bloqués.
+Maintenant (`LocalServerAccess`, testé) : `/blocklist` et `/ping` ne répondent qu'aux requêtes sans origine (extension en arrière-plan,
+programme local), à une extension (`moz-extension://`, `chrome-extension://`) ou au site Nemo configuré ; `/open` au seul site Nemo ; l'en-tête
+CORS renvoie l'origine autorisée, jamais `*` ; l'en-tête Host doit être `127.0.0.1` ou `localhost`. Une autre page reçoit 403 (elle peut encore
+voir que le port est ouvert, pas lire la réponse).
+
+**Processus jamais fermés.** La surveillance des programmes lourds (pendant un verrou), le mode inclusion et les limites de temps d'une app ne
+ferment jamais ce que protège `CriticalProcesses` (voir plus haut). La fermeture forcée d'un programme lourd ne vise plus que ce processus, jamais
+son arbre (un descendant pouvait être un outil ou un processus protégé).
+
+**Risques qui restent.**
+- L'élève contrôle son propre compte Windows : un programme écrit par lui peut se faire passer pour l'app (remplacer `NemoPc.exe` dans
+  `%LOCALAPPDATA%\Programs\NemoPc`, ou agir dans le processus de l'app) et demander « rien à bloquer ». Le verrou reste un verrou à friction ; le
+  vrai rempart est un compte **standard** dont un parent garde le mot de passe administrateur (avec un compte administrateur, l'élève accepte
+  lui-même les fenêtres UAC). Pour aller plus loin : que le surveillant lise lui-même les règles sur le serveur (nécessite une route serveur).
+- Le surveillant n'est pas signé (pas de certificat de code) : la confiance repose sur `gh`/HTTPS, le manifeste SHA-256 et les droits de
+  `%ProgramFiles%\NemoPc`. Une fenêtre UAC acceptée sur un artefact déjà modifié avant le contrôle installerait ce contenu : l'invite est le
+  consentement de l'administrateur.
+- Le surveillant est *framework-dependent* : il utilise le runtime .NET installé pour la machine (`%ProgramFiles%\dotnet`), qui n'est modifiable que
+  par un administrateur. Les variables d'environnement de l'utilisateur ne s'appliquent pas à une tâche SYSTEM.
+- Zen et les navigateurs qui ignorent ces stratégies restent couverts seulement par l'extension `zen-extension/`.
+- `hog-exceptions.txt` est modifiable par l'élève (il peut y mettre un jeu).
+- L'app tourne sous le compte de l'élève : il peut la tuer (Gestionnaire des tâches). La relance automatique et la détection côté serveur d'un
+  PC muet pendant un créneau relèvent du lot « verrou ».
+
+### Migration de l'installation existante (avant le 15/11/2026)
+
+Sur un PC où l'ancienne tâche `NemoPcHostsHelper` existe (elle lance `NemoPc.exe --hosts-watch` depuis le dossier de l'élève, en administrateur) :
+
+1. Lancer `scripts\install.ps1` (ou cliquer « Mettre à jour »). Il télécharge et vérifie le build, puis voit l'ancienne tâche (ou un ancien
+   `NemoPc.exe` qui tourne en administrateur) et demande **une fenêtre UAC** : « NemoPcHostsHelper.exe, éditeur inconnu ». L'accepter.
+2. Cette étape copie le surveillant dans `%ProgramFiles%\NemoPc\HostsHelper`, arrête l'ancien surveillant, **remplace** la tâche
+   `NemoPcHostsHelper` par la tâche SYSTEM et la démarre. Puis l'app est mise à jour comme d'habitude, sans autre invite.
+3. Si la fenêtre a été refusée : l'ancienne tâche reste, mais la nouvelle version de `NemoPc.exe` qu'elle lance ne fait plus rien en
+   administrateur (elle quitte aussitôt). Au prochain lancement, l'app repère l'ancienne tâche et redemande la migration (une fenêtre UAC par
+   lancement tant qu'elle n'est pas faite). Si l'ancien surveillant tourne encore, `install.ps1` demande aussi une fenêtre UAC pour l'arrêter.
+4. Vérifier : `%ProgramFiles%\NemoPc\logs\hosts-helper.log` contient « Surveillant installé et actif » ; `schtasks /Query /TN NemoPcHostsHelper`
+   (dans un PowerShell administrateur) montre la tâche, avec l'utilisateur `SYSTEM`.
+
+Sur un PC neuf, rien n'est demandé à l'installation : la fenêtre UAC n'apparaît qu'au premier besoin de blocage de sites. Ensuite, une mise à jour
+de l'app ne demande rien, sauf si le surveillant lui-même change (une fenêtre UAC).
+
 ## Installer
 
 ```powershell
@@ -574,8 +688,9 @@ dépôt privé) l'artefact du dernier build réussi de la branche par défaut �
 touche à l'app en place qu'une fois le téléchargement réussi. En local, seulement `dotnet test`.
 
 Le workflow tourne sur `windows-latest`, sur **push**, **pull request** ou déclenchement manuel. Il publie avec
-`--self-contained false` : le runtime n'est pas dans l'artefact. Les artefacts sont conservés **3 jours** ; le dernier build réussi peut donc être trop vieux
-pour être téléchargé. Le script signale alors l'échec sans arrêter l'app installée : il faut un nouveau build CI disponible.
+`--self-contained false` : le runtime n'est pas dans l'artefact. L'artefact contient aussi le surveillant (`hosts-helper/`) et `manifest.json`
+(SHA-256 de chaque fichier), que le script vérifie avant d'installer. Les artefacts de `main` sont conservés **14 jours** (3 pour les autres
+branches) ; au-delà, le script signale l'échec sans arrêter l'app installée : il faut un nouveau build CI disponible.
 
 **Pour mettre à jour**, deux moyens. Le bouton **Mettre à jour** de la carte « Nouvelle version disponible » de l'accueil (et la notification, un clic dessus) copie
 `scripts\install.ps1` — livré à côté de l'exécutable — dans le dossier temporaire, le lance **sans fenêtre** (PowerShell caché, option `-Silent`, installation dans le dossier de l'app en cours) puis quitte l'app ;
@@ -584,19 +699,20 @@ le script télécharge le dernier artefact CI avec `gh` et relance Nemo. L'élè
 Options vérifiées dans `scripts/install.ps1` : `-Run <id>` (un build précis), `-InstallDir <dossier>` (autre destination), `-NoStart` (ne lance pas l'app à la fin).
 Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
 
-**Mise à jour silencieuse et retour en arrière (06/11/2026).** Avant de copier la nouvelle version, le script garde l'ancienne dans `<dossier d'installation>.previous`. Après le lancement, il vérifie que Nemo PC tourne encore 25 secondes plus tard ; sinon (ou si la copie échoue), il remet l'ancienne version en place, la relance et sort avec le code 3. Dans tous les cas il écrit `%LOCALAPPDATA%\NemoPc\update-result.json` (`ok`, `message`, `version`) : au démarrage suivant, l'app l'annonce par une notification (« Nemo PC est à jour » ou « Mise à jour annulée ») puis l'efface (`SelfUpdater.AnnounceResult`, logique pure `UpdateResult` dans `SelfUpdate.cs`, testée dans `SilentUpdateTests`). Lancé à la main, `install.ps1 -Silent` fait pareil sans fenêtre.
+**Mise à jour silencieuse et retour en arrière (06/11/2026, contrôle corrigé le 15/11/2026).** Avant de copier la nouvelle version, le script garde l'ancienne dans `<dossier d'installation>.previous`. Après le lancement, il vérifie que l'interface `NemoPc.exe` **lancée après l'installation** tourne encore 25 secondes plus tard (le surveillant n'est plus compté) ; sinon (ou si la copie échoue), il remet l'ancienne version en place, la relance et sort avec le code 3. Dans tous les cas il écrit `%LOCALAPPDATA%\NemoPc\update-result.json` (`ok`, `message`, `version`) : au démarrage suivant, l'app l'annonce par une notification (« Nemo PC est à jour » ou « Mise à jour annulée ») puis l'efface (`SelfUpdater.AnnounceResult`, logique pure `UpdateResult` dans `SelfUpdate.cs`, testée dans `SilentUpdateTests`). Lancé à la main, `install.ps1 -Silent` fait pareil sans fenêtre.
 
-Une instance déjà lancée est arrêtée avant la mise à jour. Deux processus peuvent tourner depuis ce dossier : l'app
-(tâche `NemoPc`, **sans** privilèges) et le surveillant du blocage de sites (`--hosts-watch`, tâche
-`NemoPcHostsHelper`, **en administrateur** : seul moyen d'écrire le fichier `hosts`). Le surveillant s'arrête quand le
-script crée `%LOCALAPPDATA%\NemoPc\hosts-watch.stop` (pas de fenêtre UAC) et est relancé à la fin par sa tâche. Une
-ancienne version sans ce signal est arrêtée avec élévation (fenêtre UAC) ; refusée, le script s'arrête avec un
-message clair au lieu d'un « fichier verrouillé » à la copie.
+Une instance déjà lancée est arrêtée avant la mise à jour. Seule l'app (tâche `NemoPc`, **sans** privilèges) tourne depuis ce dossier ; le
+surveillant du blocage de sites est dans `%ProgramFiles%\NemoPc\HostsHelper` (tâche `NemoPcHostsHelper`, compte SYSTEM) et n'est pas arrêté par une
+mise à jour de l'app. Il n'est réinstallé (une fenêtre UAC) que si ses fichiers changent, ou pour migrer l'ancienne tâche (voir
+[Migration](#migration-de-linstallation-existante-avant-le-15112026)). Un ancien surveillant `NemoPc.exe` élevé encore lancé (migration refusée)
+est arrêté avec élévation (fenêtre UAC) ; refusée, le script s'arrête avec un message clair au lieu d'un « fichier verrouillé » à la copie.
+Désinstaller : `scripts\uninstall.ps1` (voir [Sécurité du PC](#sécurité-du-pc-15112026)).
 Copie dans `%LOCALAPPDATA%\Programs\NemoPc` (dossier stable, pour le démarrage automatique) et lance l'app. Au premier
 démarrage, elle demande l'adresse du serveur et **ton jeton** (celui d'un profil de nemo ; il doit avoir accès
 EcoleDirecte pour que les cours soient pris en compte), puis active le démarrage avec Windows (décochable dans le
 menu). Le jeton est chiffré sur le disque avec DPAPI (compte Windows). Prérequis : Windows 11 (WebView2 inclus) et le
-runtime **.NET 9 Desktop x64** pour le binaire `win-x64`, ainsi que **GitHub CLI (`gh`) connecté avec accès au dépôt**.
+runtime **.NET 9 Desktop x64** pour le binaire `win-x64`, ainsi que **GitHub CLI (`gh`) connecté avec accès au dépôt** (de préférence un jeton
+en lecture seule, voir [Sécurité du PC](#sécurité-du-pc-15112026)).
 `global.json` fixe le **SDK 9.0.315**, avec `rollForward: latestFeature`, utilisé par la CI ; ce n'est pas une version du runtime à installer.
 L'app cible `net9.0-windows`, les tests et le cœur `net9.0`.
 
@@ -616,7 +732,7 @@ Pour le mode natif, connecte et teste un compte dans **Réglages → IA et compt
 Garde aussi le site de l'assistant prêt pour le repli. **Phiby** utilise un fournisseur natif connecté, choisi séparément dans sa section.
 
 Fichiers de l'app : `%LOCALAPPDATA%\NemoPc` (`config.json`, `state.json`, `plan-cache.json`, `nemo-pc.log`,
-`prefs.json`, `focus-state.json`, `hosts-domains.json`, `secrets.json`, `models-catalog.json`, `phiby-sauvegardes/`, profils `webview/` et `webview-phiby/`).
+`prefs.json`, `focus-state.json`, `secrets.json`, `models-catalog.json`, `phiby-sauvegardes/`, profils `webview/` et `webview-phiby/`).
 Le journal note chaque lancement (pid, session, arguments) et chaque fin de processus avec son code ; s'il est
 illisible, les lignes vont dans `%TEMP%\nemo-pc-secours.log`. Au démarrage du PC, tant que le planning ne peut pas être
 lu (réseau pas prêt, « Hôte inconnu ») et que celui en cache est trop vieux pour verrouiller, un nouvel essai a lieu
@@ -643,10 +759,11 @@ Les tests xUnit couvrent le cœur (planificateur, verrou, API, stockage, concent
 fournisseurs IA, comptes, modèles, Phiby, fichiers ouverts, tests de révision, contrôle du PC, aperçu du flux).
 `ClaudeBuildPrompt.cs` est aussi lié au projet de tests. Ces tests ne valident pas l'interface WPF ni un compte IA réel.
 
-Options de diagnostic du **binaire CI installé** (ne servent qu'au développement) :
+Options de diagnostic, **seulement dans un build Debug** (15/11/2026 : le binaire Release de la CI, celui installé chez l'élève, les ignore ;
+voir [Sécurité du PC](#sécurité-du-pc-15112026)) :
 
-Dans les exemples, `NemoPc.exe` désigne le binaire installé : en PowerShell, son lancement à l'emplacement par défaut s'écrit
-`& "$env:LOCALAPPDATA\Programs\NemoPc\NemoPc.exe"`, suivi des options. La notation `a|b` dans les aperçus signifie « choisir a ou b » ;
+Dans les exemples, `NemoPc.exe` désigne un binaire **Debug** construit pour l'essai (`dotnet build src\NemoPc`, puis
+`src\NemoPc\bin\Debug\net9.0-windows\NemoPc.exe`), jamais installé sur le PC de l'élève, suivi des options. La notation `a|b` dans les aperçus signifie « choisir a ou b » ;
 ne pas passer la barre verticale au shell. Pour le thème, choisir `--theme dark` ou `--theme light`.
 
 | Option | Effet |
@@ -666,8 +783,9 @@ zéro chaque jour), notifie à 5 min restantes puis réutilise les blocages exis
 site (mêmes domaines que le mode exclusion, fusionnés), fermeture du processus (toutes les 2 s) pour une app. Rien n'est
 compté ni bloqué pendant un verrou de révision ou un bypass.
 
-`NEMO_PC_DATA` redirige le dossier de données ; `NEMO_PC_URL` / `NEMO_PC_TOKEN` fournissent la configuration sans
-passer par la fenêtre de paramètres.
+En build Debug seulement : `NEMO_PC_DATA` redirige le dossier de données de l'app (jamais celui du surveillant, qui ne lit aucune variable),
+`NEMO_PC_URL` / `NEMO_PC_TOKEN` fournissent la configuration sans passer par la fenêtre de paramètres, et les variables `WEBVIEW2_*` sont
+transmises aux WebView2. Le binaire Release les ignore.
 
 ## Structure
 
@@ -676,9 +794,13 @@ passer par la fenêtre de paramètres.
   `NemoApiClient`, créneaux partagés (`SharedSlots`), bail et sorties d'urgence (`SharedGuards`), concentration/limites,
   fournisseurs IA et comptes, outils Phiby, stockage (état, configuration chiffrée, cache du planning).
 - `src/NemoPc` — WPF + WebView2 : fenêtres du verrou, icône de la barre des tâches, paramètres, orchestration.
+- `src/NemoPc.HostsHelper` — `NemoPcHostsHelper.exe`, le seul programme élevé : installé dans `%ProgramFiles%\NemoPc\HostsHelper`, tâche SYSTEM,
+  tube nommé, écriture du fichier `hosts` et des stratégies DNS. Sa logique pure (validation, réécriture, manifeste, tâche) est dans
+  `NemoPc.Core/Security`, testée dans `PcSecurityTests`.
 - `tests/NemoPc.Tests` — xUnit sur le cœur.
 - `zen-extension/` — extension de blocage réseau pour Zen/Firefox, avec popup de diagnostic ; distincte de l'app WPF.
-- `scripts/install.ps1` — installation/mise à jour depuis la CI ; `scripts/make-icon.ps1` — génération de l'icône.
+- `scripts/install.ps1` — installation/mise à jour depuis la CI ; `scripts/uninstall.ps1` — désinstallation avec remise en état de `hosts` et des
+  stratégies DNS ; `scripts/make-icon.ps1` — génération de l'icône.
 - `.github/workflows/pc-build.yml` — tests et publication du binaire Windows.
 - `.fiche-exemple/` — exemple de fiche HTML et son générateur `build.mjs` ; ce dernier dépend d'un chemin absolu vers le dépôt sœur
   et d'assets d'un serveur d'aperçu sur le port 8799. Ce n'est pas une commande autonome de construction de l'app.

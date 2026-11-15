@@ -1,9 +1,10 @@
 namespace NemoPc;
 
-/// <summary>Où l'app range ses fichiers. NEMO_PC_DATA redirige tout (tests, essais) sans toucher à la vraie configuration.</summary>
+/// <summary>Où l'app range ses fichiers. NEMO_PC_DATA redirige tout (tests, essais) sans toucher à la vraie configuration —
+/// build Debug seulement (BuildFlags) : en Release, un autre dossier remettrait à zéro l'état du verrou et les compteurs locaux.</summary>
 internal static class AppPaths
 {
-    public static string DataDir { get; } = Environment.GetEnvironmentVariable("NEMO_PC_DATA") is { Length: > 0 } custom
+    public static string DataDir { get; } = BuildFlags.DevEnvironment("NEMO_PC_DATA") is { Length: > 0 } custom
         ? custom
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NemoPc");
 
@@ -15,10 +16,6 @@ internal static class AppPaths
     /// <summary>Noms de processus (un par ligne) que la surveillance des programmes lourds ne ferme jamais pendant un verrou.</summary>
     public static string HogExceptions => Path.Combine(DataDir, "hog-exceptions.txt");
     public static string FocusState => Path.Combine(DataDir, "focus-state.json");
-    /// <summary>Domaines à bloquer, écrit par le process normal (droits utilisateur), lu par la tâche
-    /// planifiée élevée qui édite le fichier hosts — voir HostsBlocker. Pur relais entre les deux, pas un
-    /// état applicatif au sens de StateStore.</summary>
-    public static string HostsDomains => Path.Combine(DataDir, "hosts-domains.json");
     public static string PlanCache => Path.Combine(DataDir, "plan-cache.json");
     /// <summary>Clés d'API et jetons de connexion de l'IA, chaque valeur chiffrée avec DPAPI (voir SecretVault).</summary>
     /// <summary>Les modèles que chaque fournisseur propose, gardés d'un lancement à l'autre (voir ModelCatalogStore).</summary>

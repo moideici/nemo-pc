@@ -101,6 +101,8 @@ internal sealed class FocusRunner
             target => OpenHandler?.Invoke(target) ?? OpenHome(),
             _serverUrl);
         _ = RefreshConfigAsync();
+        // Ancienne tâche de blocage (NemoPc.exe élevé depuis le dossier de l'élève) : remplacée par le surveillant protégé.
+        _ = Task.Run(HostsBlocker.MigrateLegacyIfNeeded);
     }
 
     public void Stop()

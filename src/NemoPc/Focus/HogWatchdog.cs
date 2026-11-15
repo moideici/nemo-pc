@@ -8,7 +8,8 @@ namespace NemoPc.Focus;
 /// Pendant un verrou, ferme ce qui tourne « à vie » derrière la page de révision : jeux, programmes qui chauffent le PC sans fin
 /// (règle dans <see cref="HogPolicy"/>). Une passe toutes les 30 s, la première 20 s après le début du verrou (le temps de
 /// voir si le programme se termine seul). Fermeture douce (CloseMainWindow), forcée seulement à la passe suivante si le
-/// processus est encore là. Exceptions : un nom de processus par ligne dans <c>hog-exceptions.txt</c> (dossier de données).
+/// processus est encore là (lui seul, jamais son arbre). Jamais touchés : <see cref="CriticalProcesses"/> (système, sécurité,
+/// accessibilité, dossier Windows, autre session) et un nom de processus par ligne dans <c>hog-exceptions.txt</c>.
 /// </summary>
 internal sealed class HogWatchdog : IDisposable
 {
@@ -21,7 +22,8 @@ internal sealed class HogWatchdog : IDisposable
 
     public HogWatchdog()
     {
-        _policy = new HogPolicy(ReadExceptions());
+        _policy = new HogPolicy(ReadExceptions(), currentSession: Process.GetCurrentProcess().SessionId,
+            windowsDir: Environment.GetFolderPath(Environment.SpecialFolder.Windows));
         _timer.Tick += (_, _) => Pass();
         _first.Tick += (_, _) => { _first.Stop(); Pass(); _timer.Start(); };
     }
@@ -73,7 +75,7 @@ internal sealed class HogWatchdog : IDisposable
                 _last[p.Id] = (cpu, now);
                 string? path = null;
                 try { path = p.MainModule?.FileName; } catch { /* processus protégé : pas de chemin, le nom reste */ }
-                samples.Add(new ProcSample(p.Id, p.ProcessName, path, p.MainWindowHandle != IntPtr.Zero, percent));
+                samples.Add(new ProcSample(p.Id, p.ProcessName, path, p.MainWindowHandle != IntPtr.Zero, percent, p.SessionId));
                 live[p.Id] = p;
             }
             catch { p.Dispose(); }
@@ -88,7 +90,8 @@ internal sealed class HogWatchdog : IDisposable
                 {
                     if (v.Escalate)
                     {
-                        proc.Kill(entireProcessTree: true);
+                        // Ce processus seul, jamais son arbre : un descendant peut être un outil ou un processus protégé.
+                        proc.Kill(entireProcessTree: false);
                         Log.Info($"Session : {v.Name} fermé de force ({v.Detail}).");
                     }
                     else
