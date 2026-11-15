@@ -109,7 +109,16 @@ internal sealed class DocsWindow : Window
         var previous = _load;
         _load = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         previous.TrySetResult(false);
-        _web.CoreWebView2.Navigate(url);
+        var core = _web.CoreWebView2;
+        // Même page à part le fragment (#pane=docs -> #pane=aside, changement de rôle) : le navigateur ne ferait qu'un saut
+        // d'ancre, sans recharger (le nouveau rôle ne s'appliquerait pas) ni signaler la fin du chargement. On recharge.
+        if (Uri.TryCreate(core.Source, UriKind.Absolute, out var shown) && Uri.TryCreate(url, UriKind.Absolute, out var wanted)
+            && string.Equals(shown.GetLeftPart(UriPartial.Query), wanted.GetLeftPart(UriPartial.Query), StringComparison.Ordinal))
+        {
+            _ = core.ExecuteScriptAsync($"location.hash={System.Text.Json.JsonSerializer.Serialize(wanted.Fragment)};location.reload();");
+            return;
+        }
+        core.Navigate(url);
     }
 
     /// <summary>Charge l'adresse et attend la fin du chargement (vrai si la page est là), au plus <paramref name="timeout"/>.</summary>
