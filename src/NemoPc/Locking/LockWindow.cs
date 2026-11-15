@@ -482,7 +482,7 @@ internal sealed class LockWindow : Window
     /// <summary>Recouvre exactement l'écran (barre des tâches comprise), au pixel près.</summary>
     public void ApplyBounds()
     {
-        if (_screen is null) return;
+        if (_screen is null || !IsVisible) return; // masquée (pause) : un recalage ne doit jamais la réafficher
         ScreenFit.Apply(Handle, _screen.DeviceName);
     }
     // Fenêtre passée sur un écran à autre échelle (125 % / 150 %…) : Windows la redimensionne APRÈS notre SetWindowPos
