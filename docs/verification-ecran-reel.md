@@ -27,6 +27,13 @@ dotnet run --project src/NemoPc -- --preview home --shot accueil.png
 - [ ] **Sobre** : vérifier clair/sombre Windows, les huit teintes matière (dont EPS et Éducation physique et sportive), matière inconnue neutre, et les quatre polices. Changer de thème puis revenir : accueil complet, navigation utilisable.
 - [ ] **Animations Sobre** : cascade, barres, anneau et compteurs aux trois niveaux ; seul le point session respire en marqué. Activer « Réduire les animations », le mouvement réduit du profil ou désactiver les animations Windows pendant un mouvement : état final immédiat. Vérifier aussi navigation, fermeture et redimensionnement pendant les animations.
 
+- [ ] **Accueil clair (15/11/2026)** : à 100, 125 et 150 %, clair et sombre : « Commencer ma séance · 25 min » seule action en grand, « Ou bien » en dessous, rien de coupé ; le cahier de texte passe à la ligne ; barres Matières visibles.
+- [ ] **Clavier** : dans la fenêtre principale, Tab parcourt les pastilles de navigation, les segments de durée, les champs, les boutons, les cartes et les raccourcis ; l'anneau de focus se voit en clair et en sombre ; Entrée et Espace activent.
+- [ ] **Paramètres et Session interrompue à 150 % sur un écran 1080p** : la fenêtre tient dans l'écran, le contenu défile, « Enregistrer » / « Tester la connexion » restent visibles en bas ; « Reprendre » et « Recommencer à zéro » sur une ou deux lignes, jamais coupés ; Échap ferme (= plus tard).
+- [ ] **Icône de la barre des tâches** : un simple clic gauche ouvre Nemo ; « Ouvrir Nemo » en gras dans le menu ; Réviser → « Commencer ma séance ».
+- [ ] **Session interrompue au démarrage** (veille pendant un créneau, réveil en heure neutre puis relance) : le mode concentration et Phiby démarrent sans attendre la réponse ; la fenêtre de choix apparaît une seule fois même après un second réveil.
+- [ ] **Réglages → IA et comptes / Système** : « Afficher : réglages avancés » déplie le modèle de l'assistant, le connecteur, les prompts longs et le diagnostic ; l'état reste en changeant d'onglet.
+
 À cocher à chaque version qui touche le verrou, le focus ou les fenêtres. Chaque ligne dit quoi faire et ce qu'on doit voir.
 
 - [ ] **Mode focus, un écran** : lancer une séance de 15 min. Le verrou couvre l'écran, la barre du haut montre le temps restant, « Déverrouiller » n'est proposé qu'après la fin ou avec une sortie d'urgence.

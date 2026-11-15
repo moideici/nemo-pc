@@ -57,7 +57,7 @@ internal sealed class DeviceCodeWindow : Window
         panel.Children.Add(_hint);
         panel.Children.Add(_status);
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
+        var row = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
         _open.IsEnabled = _copy.IsEnabled = false;
         _open.Click += (_, _) => OpenPage();
         _copy.Click += (_, _) => { try { Clipboard.SetText(_code.Text); } catch (System.Runtime.InteropServices.COMException) { } };
@@ -65,8 +65,9 @@ internal sealed class DeviceCodeWindow : Window
         row.Children.Add(_open);
         row.Children.Add(_copy);
         row.Children.Add(_cancel);
+        foreach (var button in row.Children.OfType<Button>()) button.Margin = new Thickness(0, 0, 8, 8);
         panel.Children.Add(row);
-        Content = panel;
+        Ui.FitDialog(this, panel);
 
         Loaded += async (_, _) => await RunAsync();
         Closed += (_, _) => _cts.Cancel();

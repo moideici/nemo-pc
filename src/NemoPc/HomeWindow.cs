@@ -29,7 +29,7 @@ internal sealed class HomeWindow : Window
         new("Réglages", "", Charte.Jaune, "⚙")
     ];
 
-    private static readonly string[] SettingsTabs = ["Profil", "Sessions", "Apparence", "Système"];
+    private static readonly string[] SettingsTabs = ["Profil", "IA et comptes", "Apparence", "Système"];
 
     private readonly TrayController _tray;
     private readonly SessionRunner _runner;
@@ -76,7 +76,9 @@ internal sealed class HomeWindow : Window
         Closing += (_, e) => { if (!_exit) { e.Cancel = true; Hide(); } };
         Closed += (_, _) => _refresh.Stop();
         _refresh.Tick += (_, _) => Refresh();
-        _refresh.Start();
+        // Fermer la fenêtre la cache seulement : sans cette pause, le minuteur tournait toutes les 2 s pour rien et relisait les chiffres
+        // (réseau) chaque minute, toute la journée, fenêtre fermée. Rouverte, elle se remet à jour tout de suite (voir Open).
+        IsVisibleChanged += (_, _) => { if (IsVisible) _refresh.Start(); else _refresh.Stop(); };
         AiRuntime.Changed += OnAiChanged;
         Navigate("Accueil");
     }
@@ -171,7 +173,7 @@ internal sealed class HomeWindow : Window
         var host = new Grid { Margin = new Thickness(0, 0, 4, 4) };
         host.Children.Add(shadow);
         host.Children.Add(main);
-        main.MouseLeftButtonUp += (_, _) => Navigate(section.Name);
+        main.Activatable(() => Navigate(section.Name), section.Name, radius: 20);
         main.MouseEnter += (_, _) => { if (_section != section.Name) main.Background = new SolidColorBrush(Color.FromArgb(40, 128, 128, 128)); };
         main.MouseLeave += (_, _) => { if (_section != section.Name) main.Background = Brushes.Transparent; };
         _navItems[section.Name] = (main, shadow, label);
@@ -406,10 +408,7 @@ internal sealed class HomeWindow : Window
     private void Settings()
     {
         _page.Margin = new Thickness(36, 28, 36, 32);
-        Heading("Réglages", "Ton profil, les sessions et l'IA, l'apparence et le système, rangés par section. Phiby et le blocage ont leur propre page.");
-        var links = Ui.Buttons(Action("Réglages de Phiby →", () => Navigate("Phiby")), Action("Blocage et protections →", () => Navigate("Protection")));
-        links.Margin = new Thickness(0, -10, 0, 14);
-        _page.Children.Add(links);
+        Heading("Réglages", "Ton profil, l'IA, l'apparence et le système. Phiby et le blocage ont leur propre page.");
         _page.Children.Add(Ui.Segmented(SettingsTabs, _settingsTab, index => { _settingsTab = index; BuildSettingsBody(); }, Charte.Jaune, 15));
         _settingsBody.Children.Clear();
         _page.Children.Add(_settingsBody);
@@ -425,7 +424,7 @@ internal sealed class HomeWindow : Window
         switch (_settingsTab)
         {
             case 0: SettingsProfile(); break;
-            case 1: _settingsBody.Children.Add(Ui.GroupTitle("Sessions et IA", Charte.Ciel)); SettingsAi(); _settingsBody.Children.Add(Ui.GroupTitle("Assistant du site", Charte.Corail)); SettingsSite(); break;
+            case 1: _settingsBody.Children.Add(Ui.GroupTitle("Qui construit mes sessions", Charte.Ciel)); SettingsAi(); _settingsBody.Children.Add(Ui.GroupTitle("Assistant du site", Charte.Corail)); SettingsSite(); break;
             case 2: _settingsBody.Children.Add(Ui.GroupTitle("Apparence", Charte.Jaune)); _settingsBody.Children.Add(AppearanceSettingsUi.Build(() => BuildSettingsBody())); break;
             default: SettingsSystem(); break;
         }
@@ -436,8 +435,8 @@ internal sealed class HomeWindow : Window
     {
         _settingsBody.Children.Add(Ui.GroupTitle("Profil et connexion", Charte.Ciel));
         var content = new StackPanel();
-        content.Children.Add(Action("Ouvrir les paramètres", () => _tray.OnSettings?.Invoke(), primary: true));
-        _settingsBody.Children.Add(Ui.Panel("Connexion au profil Nemo", "Ton serveur et ton jeton : c'est ce qui relie cette app à ton planning, tes cours et tes exercices. Tu peux aussi les remplir avec le code de liaison affiché sur le site.", content, Charte.Ciel));
+        content.Children.Add(Action("Modifier la connexion", () => _tray.OnSettings?.Invoke(), primary: true));
+        _settingsBody.Children.Add(Ui.Panel("Connexion au profil Nemo", "Ce qui relie cette app à ton planning et à tes exercices. Le plus simple : le code de liaison affiché sur le site.", content, Charte.Ciel));
         var status = new StackPanel();
         status.Children.Add(Live(_tray.StatusText));
         _settingsBody.Children.Add(Ui.Panel("État de la connexion", null, status));
@@ -460,12 +459,14 @@ internal sealed class HomeWindow : Window
         var buttons = Ui.Buttons(Action("Se connecter à l'assistant", () => _tray.OnConnectClaude?.Invoke(), launch: true), Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
         pick.Children.Add(buttons);
         _settingsBody.Children.Add(Ui.Panel("Assistant du site", null, pick));
-        _settingsBody.Children.Add(ModelCard());
-        _settingsBody.Children.Add(Card("Connecteur : tout en automatique",
+        _settingsBody.Children.Add(Ui.Advanced("Réglages avancés", _advancedOpen, open => _advancedOpen = open, ModelCard(), Card("Connecteur : tout en automatique",
             "Claude et ChatGPT demandent une confirmation pour chaque outil qui ÉCRIT. Une seule fois, dans les réglages du connecteur Nemo de ton assistant (Autorisations des outils), mets « Toujours autoriser » sur : " +
             "publish_session, publish_exercise, update_progression, declare_exam, finish_exam_scan. Les autres outils (lecture, brief, plan) sont déjà automatiques. Sans ça, une session ou la détection des contrôles en arrière-plan attend ton clic.",
-            null, Charte.Ciel));
+            null, Charte.Ciel)));
     }
+
+    /// <summary>« Réglages avancés » déplié ou non : gardé quand la page se redessine (changement d'onglet, compte ajouté).</summary>
+    private bool _advancedOpen;
 
     private void SettingsSystem()
     {
@@ -478,9 +479,6 @@ internal sealed class HomeWindow : Window
             catch (Exception ex) { automatic.IsChecked = Autostart.IsEnabled(); _tray.Notify("Nemo", "Démarrage automatique impossible : " + ex.Message); }
         };
         system.Children.Add(automatic);
-        var longPrompts = new CheckBox { Content = "Utiliser les prompts longs (si les commandes /nemo-prompt ne marchent pas)", IsChecked = _tray.LongPromptsState(), Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 14, 0, 0) };
-        longPrompts.Click += (_, _) => _tray.OnLongPrompts?.Invoke(longPrompts.IsChecked == true);
-        system.Children.Add(longPrompts);
         var reduce = new CheckBox { Content = "Réduire les animations (Nemo et Phiby)", IsChecked = LocalPrefs.Current.ReduceMotion, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 14, 0, 0) };
         reduce.Click += (_, _) => LocalPrefs.Update(p => p with { ReduceMotion = reduce.IsChecked == true });
         system.Children.Add(reduce);
@@ -488,7 +486,11 @@ internal sealed class HomeWindow : Window
             ? "Les animations suivent Windows (Paramètres → Accessibilité → Effets d'animation) et le mode confort de ton profil."
             : "Les animations sont coupées (réglage Windows ou mode confort « mouvement réduit »).", 14));
         _settingsBody.Children.Add(Ui.Panel("Système", null, system));
-        _settingsBody.Children.Add(Ui.Panel("Diagnostic", "Pour demander de l'aide : version, dernière synchro et dernières erreurs. Les jetons et clés en sont retirés avant la copie.", DiagnosticBox()));
+        var longPrompts = new CheckBox { Content = "Utiliser les prompts longs (si les commandes /nemo-prompt ne marchent pas)", IsChecked = _tray.LongPromptsState(), Foreground = Charte.InkBrush, FontFamily = Charte.Body };
+        longPrompts.Click += (_, _) => _tray.OnLongPrompts?.Invoke(longPrompts.IsChecked == true);
+        _settingsBody.Children.Add(Ui.Advanced("Réglages avancés", _advancedOpen, open => _advancedOpen = open,
+            Ui.Panel("Assistant du site", null, longPrompts),
+            Ui.Panel("Diagnostic", "Pour demander de l'aide : version, dernière synchro et dernières erreurs. Les jetons et clés en sont retirés avant la copie.", DiagnosticBox())));
         var about = new StackPanel();
         about.Children.Add(Charte.Body14("Version " + (UpdateState.Installed ?? "locale")));
         about.Children.Add(Action("Revoir les nouveautés", () => WhatsNew.Review(this)));
@@ -569,7 +571,6 @@ internal sealed class HomeWindow : Window
         if (_section == "Accueil" && !_home.SeenEdited) Navigate("Accueil");
     }
 
-    /// <summary>Relit les chiffres de l'accueil ; l'accueil ne se redessine que si quelque chose a changé (sinon la saisie en cours serait perdue).</summary>
     /// <summary>Le décor de la fête : la progression du site (jamais bloquant : sans réponse, la copie locale reste).</summary>
     private async Task<bool> RefreshDecorAsync()
     {
@@ -585,6 +586,7 @@ internal sealed class HomeWindow : Window
         }
     }
 
+    /// <summary>Relit les chiffres de l'accueil ; l'accueil ne se redessine que si quelque chose a changé (sinon la saisie en cours serait perdue).</summary>
     private async Task RefreshOverviewAsync()
     {
         var decorChanged = await RefreshDecorAsync();

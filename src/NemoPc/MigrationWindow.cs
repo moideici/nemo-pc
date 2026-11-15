@@ -84,10 +84,8 @@ internal sealed class MigrationWindow : Window
         _undo.Visibility = Visibility.Collapsed;
         _undo.Click += (_, _) => Undo();
         _close.Click += (_, _) => Close();
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
-        buttons.Children.Add(_go);
-        buttons.Children.Add(_undo);
-        buttons.Children.Add(_close);
+        var buttons = Ui.Buttons(_go, _undo, _close);
+        buttons.Margin = new Thickness(0, 18, 0, 0);
         panel.Children.Add(buttons);
         Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Closed += (_, _) => _cts.Cancel();

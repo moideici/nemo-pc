@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 27/10/2026
+Dernière mise à jour: 15/11/2026
 
 ## Sommaire
 
@@ -88,8 +88,9 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
   en cache trop vieux, aucun créneau à venir (clic : page Planning). Une pause n'en est pas une : elle a une fin.
 - **Fenêtre principale Nemo** : en-tête avec le logo « nem● », la navigation en **pastilles** (la page courante en jaune, ombre dure) et l'état de l'IA et de la connexion ; pages Accueil, Ma session, Phiby, Planning, Protection et Réglages. Lancement normal :
-  l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Double-cliquer l'icône système ou
-  relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives.
+  l'accueil s'affiche ; lancement avec Windows (`--tray`) : Nemo reste discret. Cliquer (ou double-cliquer) l'icône système ou
+  relancer l'exécutable ramène l'accueil. Fermer l'accueil laisse les protections actives (et met en pause son rafraîchissement : plus de lecture
+  réseau des chiffres toutes les minutes, fenêtre fermée).
 - **Bouton « Ouvrir l'app Nemo » du site = lancer ce que le lien demande** : le petit serveur local (127.0.0.1:58734) répond `/ping` avec
   `open:true, openPath:true` et accepte `POST /open` — réservé aux pages du site Nemo configuré (`LocalOpenPolicy`, en-tête `Origin`). Le corps
   (lu comme du JSON quel que soit le `Content-Type`, `text/plain` compris ; vide = ancien comportement) est `{"path":"/exercise/<16 hex>?step=n"}`,
@@ -140,7 +141,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   et le compte à rebours, titre, durée ; durée / matière / « ce qu'on a vu » ; bouton jaune **Démarrer** ; trois barres = temps écoulé, seulement pendant une session en cours), carte **Cette semaine**
   (barres lundi-dimanche tirées de `activity` : jour courant jaune, jours sans exercice ou à venir en pointillés), carte **Matières** (barres colorées = dernier score, clic = matière de la session),
   carte bleue **Demander à Phiby** (champ + raccourci) ; en dessous les chiffres de la semaine et « aujourd'hui ». Aucune valeur inventée : sans chiffres, les cartes le disent. Contours 2 px, rayon 14,
-  ombre dure 3 px, polices embarquées (repli système). **Réglages** : quatre sections (Profil, Sessions et IA, Apparence, Système) en cartes à contour franc, avec des liens vers les pages Phiby et Protection (blocage).
+  ombre dure 3 px, polices embarquées (repli système). **Réglages** : quatre onglets (Profil, IA et comptes, Apparence, Système) en cartes à contour franc ; ce qui sert rarement (modèle et effort de l'assistant du site, détection des contrôles, connecteur « tout en automatique », prompts longs, diagnostic) est replié sous **« Afficher : réglages avancés »**.
   Aperçus : `NemoPc.exe --preview home|apparence --shot f.png` (`NEMO_PREVIEW_THEME=neon` pour un thème).
 - **Thèmes d'écran natifs** : le catalogue du site (`nemo-https/src/themes.js`, 18 thèmes, dont Sobre accessible dès le jour 0, paliers de **série de jours** : 0, 1, 3, 5, 7, 10, 14, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200) porté en C# pur et testé
   (`Core/Startup/NativeThemes.cs` : `Resolve(choix, série)` = « auto » (dernier débloqué) ou un thème précis tant qu'il est débloqué, `Style` traduit les variables CSS --bg --bg-card --text --text-secondary --line
@@ -250,7 +251,18 @@ historique reste le défaut, et sert de repli.
   le démarrage : le raccourci ouvre le panneau instantanément. Les choix se replient en une ligne dès la première question.
 - **Interface principale** : barre latérale par groupes (Réviser · Organiser · Réglages) avec l'état de l'IA et de la connexion toujours visibles ; réglages en onglets (Profil · IA et comptes · Assistant du site · Système) ;
   accueil refait (bandeau de bienvenue avec pastilles « sessions » et « Phiby », session en grand, chiffres de la semaine en un bloc, côté « aujourd'hui » plus sobre, Phiby en rose) ; composants communs dans `Ui.cs`
-  (sélecteur à segments, pastilles, panneaux). Menu de la barre des tâches rangé : Ouvrir Nemo / Phiby · état · Réviser / Planning / Assistant · Réglages · Quitter.
+  (sélecteur à segments, pastilles, panneaux). Menu de la barre des tâches rangé : **Ouvrir Nemo** (en gras, action par défaut) / Phiby · état · Réviser (« Commencer ma séance »…) / Planning / Assistant · Réglages · Quitter.
+- **Clarté et accessibilité (15/11/2026)** : sur l'accueil, **une seule action principale**, « Commencer ma séance · N min » ; « Revoir aujourd'hui », « Approfondir »
+  et « Discuter avec l'assistant » passent dessous, en petit (« Ou bien »). Le champ « Ce qu'on a vu aujourd'hui » passe à la ligne au lieu de couper le cahier de texte.
+  Les barres **Matières** prennent la couleur d'accent (elles étaient devenues invisibles, neutre sur neutre). **Clavier** : la navigation en pastilles, les segments
+  (durée, onglets), les cartes cliquables, les raccourcis et les matières se prennent au Tab et s'activent avec Entrée ou Espace, avec un anneau de focus à la couleur
+  d'accent (boutons compris) ; noms lus par le lecteur d'écran. **Fenêtres de dialogue** (paramètres, session interrompue, confirmation, connexion ChatGPT, migration) :
+  hauteur bornée à l'écran avec défilement (à 150 % les boutons des paramètres passaient sous la barre des tâches ; ils restent maintenant en bas, toujours visibles),
+  boutons qui passent à la ligne au lieu d'être coupés, Échap pour fermer. Code : `Ui.Activatable`, `Ui.FitDialog`, `Ui.Advanced`, `Charte.FocusRing`.
+- **Démarrage plus sûr (15/11/2026)** : la fenêtre « Session interrompue » (heure neutre) ne bloque plus le démarrage (protections, Phiby, accueil attendaient la réponse) :
+  elle s'ouvre juste après, « occupé » étant annoncé aux demandes à distance dès le départ ; un réveil du PC pendant qu'elle est ouverte n'en ouvre plus une seconde.
+  Les tâches de fond (planificateur, planning, synchro, détection des contrôles) journalisent une exception imprévue au lieu de la perdre, et toute tâche non observée
+  est écrite au journal (`TaskScheduler.UnobservedTaskException`).
 - **Animations** (`Welcome.cs`, `Intro.cs`, `Motion.cs`) : démarrage de l'app (« Bienvenue » qui sort du flou lettre par lettre puis se disperse, avec le bureau flouté derrière) — pas au démarrage de
   Windows (`--tray`) ; départ d'une session (verrouillée ou libre : même effet, « C'est parti ! », durée et matière).
   Historique remplacé : carte « nem● », ondes et confettis au lancement, bulle qui tombe au départ de session.

@@ -30,11 +30,10 @@ internal sealed class ConfirmDialog : Window
         cancel.IsCancel = true;
         ok.Click += (_, _) => { _yes = true; Close(); };
         cancel.Click += (_, _) => Close();
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
-        buttons.Children.Add(ok);
-        buttons.Children.Add(cancel);
+        var buttons = Ui.Buttons(ok, cancel);
+        buttons.Margin = new Thickness(0, 18, 0, 0);
         panel.Children.Add(buttons);
-        Content = panel;
+        Ui.FitDialog(this, panel, escapeCloses: false); // Échap = bouton « non » (IsCancel)
     }
 
     /// <summary>Vrai si l'utilisateur a choisi <paramref name="yes"/>. Le choix par défaut (Entrée/Échap) est « non ».</summary>

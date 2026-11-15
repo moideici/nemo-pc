@@ -20,7 +20,6 @@ internal sealed class CharField : FrameworkElement
     private DateTime _pulseAt = DateTime.MinValue;
     private bool _pulseOk;
     private bool _lastDark;
-    private Color _lastAccent;
 
     public CharField()
     {

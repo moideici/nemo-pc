@@ -34,8 +34,6 @@ internal sealed record HomeActions(
 internal sealed class HomeDashboard
 {
     private static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
-    // Même ordre que le site (ciel, rose, vert, jaune, corail) : une matière garde sa couleur partout.
-    private static Color[] Accents => [Charte.Ciel, Charte.Rose, Charte.Vert, Charte.Jaune, Charte.Corail];
 
     private readonly Overview? _data;
     private readonly IReadOnlyList<TaughtItem> _taught;
@@ -225,6 +223,8 @@ internal sealed class HomeDashboard
         // « Ce qu'on a vu aujourd'hui » : pré-rempli avec le cahier de texte de tes profs (GET /api/me/taught), corrigeable ; l'assistant en tire les bons passages du cours.
         Charte.StyleField(_seen);
         _seen.MaxLength = 400;
+        _seen.TextWrapping = TextWrapping.Wrap; // le cahier de texte pré-rempli était coupé sur une seule ligne
+        _seen.MaxHeight = 120;
         if (string.IsNullOrEmpty(_state.Seen) && !_state.SeenEdited && _taught.Count > 0) _state.Seen = TaughtItem.Prefill(_taught);
         _seen.Text = _state.Seen;
         _seen.TextChanged += (_, _) => { _state.Seen = _seen.Text; if (_seen.IsKeyboardFocusWithin) _state.SeenEdited = true; };
@@ -240,13 +240,17 @@ internal sealed class HomeDashboard
         _start.Padding = new Thickness(30, 12, 30, 13);
         _start.Click += (_, _) => { if (!_isLocked()) _actions.StartSession(_state.Minutes, string.IsNullOrWhiteSpace(_subject.Text) ? null : _subject.Text.Trim(), string.IsNullOrWhiteSpace(_seen.Text) ? null : _seen.Text.Trim()); };
         _launch.Add(_start);
-        var row = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
-        _start.Margin = new Thickness(0, 0, 12, 8);
-        row.Children.Add(_start);
+        // UNE action principale, en grand ; les autres façons de réviser en dessous, plus petites (avant : quatre gros boutons de même poids).
+        _start.Margin = new Thickness(0, 18, 0, 0);
+        _start.HorizontalAlignment = HorizontalAlignment.Left;
+        System.Windows.Automation.AutomationProperties.SetHelpText(_start, "Nemo prépare la séance avec ton assistant, sans verrou.");
+        body.Children.Add(_start);
+        body.Children.Add(Ink(Charte.Caption("Ou bien")).WithMargin(0, 16, 0, 0));
+        var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         var due = _data?.Due ?? 0;
         row.Children.Add(Secondary(due > 0 ? $"Revoir aujourd'hui ({due})" : "Revoir aujourd'hui", _actions.ReviewToday));
         row.Children.Add(Secondary("Approfondir", _actions.DeepDive));
-        row.Children.Add(Secondary("Mon assistant, en libre", _actions.OpenAssistant));
+        row.Children.Add(Secondary("Discuter avec l'assistant", _actions.OpenAssistant));
         body.Children.Add(row);
         RefreshStart();
         return Charte.Card3(body, padding: 26, fill: Charte.Rose);
@@ -254,14 +258,14 @@ internal sealed class HomeDashboard
 
     private Button Secondary(string text, Action onClick)
     {
-        var button = Charte.MakeButton(text);
-        button.Margin = new Thickness(0, 0, 10, 8);
+        var button = Ui.Small(text);
+        button.Margin = new Thickness(0, 0, 8, 8);
         button.Click += (_, _) => { if (!_isLocked()) onClick(); };
         _launch.Add(button);
         return button;
     }
 
-    private void RefreshStart() => _start.Content = $"Démarrer · {_state.Minutes} min";
+    private void RefreshStart() => _start.Content = $"Commencer ma séance · {_state.Minutes} min";
 
     // ---- chiffres de la semaine ------------------------------------------------------------------------------------
 
@@ -307,7 +311,7 @@ internal sealed class HomeDashboard
             ((TextBlock)texts.Children[0]).FontSize = 16;
             box.Children.Add(line);
             if (extra is not null) box.Children.Add(extra);
-            if (onClick is not null) { box.Cursor = Cursors.Hand; box.MouseLeftButtonUp += (_, _) => onClick(); }
+            if (onClick is not null) box.Activatable(onClick, caption);
             Grid.SetColumn(box, column % 2);
             Grid.SetRow(box, column / 2);
             if (column % 2 == 1) strip.Children.Add(new Border { Width = 1, Background = new SolidColorBrush(Color.FromArgb(70, 128, 128, 128)), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 4) }.WithCell(column % 2, column / 2));
@@ -439,10 +443,11 @@ internal sealed class HomeDashboard
     /// <summary>Une matière : son nom, une barre à sa couleur (le dernier score), un clic la choisit pour la prochaine session.</summary>
     private UIElement SubjectRow(SubjectCard s)
     {
-        var accent = Accents[Math.Clamp(s.Accent, 0, 4)];
+        // Les anciennes couleurs de la palette sont devenues un neutre (une seule apparence) : une barre neutre sur une carte neutre ne montrait
+        // plus rien. La barre prend la couleur d'accent, ou la teinte de la matière en thème Sobre.
         var sobre = Charte.ThemeId == "sobre";
         var tint = sobre ? SubjectTints.ForSubject(s.Subject, Charte.IsDark) : null;
-        if (sobre) accent = tint is null ? Charte.Muted : Charte.From(tint.Dot);
+        var accent = tint is null ? Charte.Action : Charte.From(tint.Dot);
         var line = new Grid { Margin = new Thickness(0, 0, 0, 9), Cursor = Cursors.Hand, Background = Brushes.Transparent };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -462,7 +467,7 @@ internal sealed class HomeDashboard
         line.ToolTip = s.Sessions > 0 ? $"{s.Subject} : {Math.Round(ratio * 100)} % · {s.Sessions} résultat{(s.Sessions > 1 ? "s" : "")} · {Ago(s.LastAt)} · {TrendText(s.Trend)}" : $"{s.Subject} : pas encore d'exercice";
         line.MouseEnter += (_, _) => line.Background = new SolidColorBrush(Color.FromArgb(30, 128, 128, 128));
         line.MouseLeave += (_, _) => line.Background = Brushes.Transparent;
-        line.MouseLeftButtonUp += (_, _) => { _subject.Text = s.Subject; _state.Subject = s.Subject; _subject.Focus(); _subject.CaretIndex = _subject.Text.Length; _start.BringIntoView(); };
+        line.Activatable(() => { _subject.Text = s.Subject; _state.Subject = s.Subject; _subject.Focus(); _subject.CaretIndex = _subject.Text.Length; _start.BringIntoView(); }, $"Réviser {s.Subject}", radius: 6);
         return line;
     }
 
@@ -572,7 +577,7 @@ internal sealed class HomeDashboard
             row.Child = line;
             row.MouseEnter += (_, _) => row.Background = new SolidColorBrush(Color.FromArgb(34, 128, 128, 128));
             row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-            row.MouseLeftButtonUp += (_, _) => { if (!launch || !_isLocked()) onClick(); };
+            row.Activatable(() => { if (!launch || !_isLocked()) onClick(); }, label, radius: 4);
             shortcuts.Children.Add(row);
         }
         Link("Reprendre le dernier exercice", _actions.LastExercise, launch: true);
@@ -633,9 +638,8 @@ internal sealed class HomeDashboard
 
     private static void Clickable(FrameworkElement element, Action onClick)
     {
-        element.Cursor = Cursors.Hand;
         Motion.HoverLift(element, 2);
-        element.MouseLeftButtonUp += (_, _) => onClick();
+        element.Activatable(onClick, radius: Charte.Radius);
     }
 }
 
