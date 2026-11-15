@@ -161,8 +161,7 @@ internal sealed class DualCoordinator
                 side.FocusPage();
                 break;
             case "main":
-                _main.Activate();
-                NativeMethods.ForceForeground(_main.Handle);
+                _main.FocusPage();
                 break;
         }
     }
@@ -203,6 +202,13 @@ internal sealed class DualCoordinator
                 };
                 // Chargement fini sans que personne l'attende (plus lent que 20 s, rechargement après un plantage) : on refait le point.
                 w.PageLoaded += _ => { if (Side == w && _opening != w && !w.Busy) Apply(); };
+                // La page de la 2e fenêtre a pris le clavier en se chargeant : il revient à la question (essai réel du 15/11, 0.1.142).
+                w.FocusTaken += () =>
+                {
+                    if (Side != w || _host.Ended()) return;
+                    Log.Info("Double écran : la 2e fenêtre a pris le clavier en se chargeant ; retour à la question.");
+                    _main.FocusPage();
+                };
                 w.Show();
                 w.ApplyBounds();
                 covered?.ApplyBounds(); // la couverture repasse DEVANT la fenêtre qui charge : l'écran n'est jamais vide ni libre
