@@ -49,7 +49,8 @@ public class ClaudeBuildPromptTests
             Assert.Equal(1, Count(text, "PREMIÈRE session publiée"));
             Assert.DoesNotContain("TOUT PREMIER", text); // l'ancien paragraphe, répété deux fois par prompt
             // le serveur fait republier quand sessionLength.short : le PC ne verrait pas la 2e version, on le dit une fois
-            Assert.Contains("Ne republie pas, même si sessionLength.short", text);
+            Assert.Contains("dryRun true", text);
+            Assert.Contains("Ne republie pas.", text);
             Assert.DoesNotContain(")", ClaudeBuildPrompt.PublishRule); // voir AssistantSite.Adapt (repli entre parenthèses)
             // « application d'abord, QCM ≤ 30 % » (contrat serveur) : plus aucune priorité donnée aux QCM
             Assert.DoesNotContain("blind en priorité", text, StringComparison.OrdinalIgnoreCase);

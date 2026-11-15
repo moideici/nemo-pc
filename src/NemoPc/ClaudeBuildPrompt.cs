@@ -31,8 +31,8 @@ internal static class ClaudeBuildPrompt
     /// cette règle, Claude publiait un publish_exercise par matière et l'élève n'en voyait qu'une.
     /// </summary>
     internal const string PublishRule =
-        "Nemo PC n'ouvre que la PREMIÈRE session publiée : complète-la jusqu'à la durée visée par le brief, puis UN SEUL appel de publication à la fin, " +
-        "publish_session avec une étape par partie. Ne republie pas, même si sessionLength.short.";
+        "Nemo PC n'ouvre que la PREMIÈRE session publiée : vérifie la durée avec publish_session dryRun true, complète, " +
+        "puis UN SEUL appel de publication à la fin, une étape par partie. Ne republie pas.";
 
     private static readonly JsonSerializerOptions CallJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
