@@ -423,6 +423,10 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
 - **Plafond dur** : le verrou ne dépasse jamais l'heure de fin du créneau ni le plafond reçu du serveur
   (`settings.lockMaxDurationMinutes`). **95 min est le repli local**, pas un maximum imposé quoi que dise le serveur
   (ancienne formulation obsolète). Ces réglages sont relus avec le planning, toutes les 5 min.
+- **Heure de fin donnée à la page** (`PageLockContract`, `LockWindow.SetLockEnd`) : pendant un verrou, chaque page de la fenêtre
+  de révision naît avec `window.NEMO_LOCK = { endsAt: <ms epoch> }` (contrat du lecteur de séance de nemo-https) ; la page ouverte
+  est prévenue par l'événement `nemo:lock`. Le lecteur affiche alors le temps restant réel et protège ses sorties. À la libération
+  (page de résultats), `endsAt: null` retire cet affichage. Le verrou du PC reste fait par l'app, pas par la page.
 - **Jamais de verrou sans page à afficher** : si la page de révision reste inaccessible (serveur en panne, hors ligne,
   WebView2 qui ne démarre pas en 20 s), le PC est libéré.
 - **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour.

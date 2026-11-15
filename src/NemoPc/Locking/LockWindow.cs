@@ -369,6 +369,7 @@ internal sealed class LockWindow : Window
         core.Settings.IsZoomControlEnabled = false;
         if (_locked) core.Settings.AreBrowserAcceleratorKeysEnabled = false; // pas de Ctrl+N, F12, Ctrl+P...
         await core.AddScriptToExecuteOnDocumentCreatedAsync(WebShim.Script);
+        if (_lockEndsAt is not null) await ApplyLockEndAsync(); // SetLockEnd appelé avant que WebView2 soit prêt
 
         core.WebMessageReceived += OnWebMessage;
         core.NewWindowRequested += (_, e) =>
@@ -591,6 +592,32 @@ internal sealed class LockWindow : Window
         ApplyDual();
     }
     private string? _dualInitScript;
+
+    // Contrat de verrou du lecteur de séance (PageLockContract) : heure de fin envoyée à chaque page.
+    private DateTimeOffset? _lockEndsAt;
+    private string? _lockInitScript;
+    /// <summary>Donne à la page l'heure de fin du verrou (null : contrat retiré, p. ex. à la libération).</summary>
+    private bool _lockApplied;
+    public void SetLockEnd(DateTimeOffset? endsAt)
+    {
+        if (_lockApplied && _lockEndsAt == endsAt) return;
+        _lockEndsAt = endsAt;
+        _ = ApplyLockEndAsync();
+    }
+    private async Task ApplyLockEndAsync()
+    {
+        if (_closed || _web.CoreWebView2 is null) return; // rappelé par InitializeAsync une fois WebView2 prêt
+        _lockApplied = true;
+        var core = _web.CoreWebView2;
+        var endsAt = _lockEndsAt;
+        _ = core.ExecuteScriptAsync(PageLockContract.UpdateScript(endsAt));
+        if (_lockInitScript is { } previous) { _lockInitScript = null; core.RemoveScriptToExecuteOnDocumentCreated(previous); }
+        var id = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageLockContract.InitScript(endsAt));
+        if (_closed) return;
+        if (_lockEndsAt != endsAt) { core.RemoveScriptToExecuteOnDocumentCreated(id); return; } // un appel plus récent a pris la main
+        _lockInitScript = id;
+    }
+
     private void ApplyDual()
     {
         if (_closed || _web.CoreWebView2 is null) return;
