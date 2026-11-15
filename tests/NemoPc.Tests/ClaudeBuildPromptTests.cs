@@ -51,6 +51,10 @@ public class ClaudeBuildPromptTests
             // le serveur fait republier quand sessionLength.short : le PC ne verrait pas la 2e version, on le dit une fois
             Assert.Contains("dryRun true", text);
             Assert.Contains("Ne republie pas.", text);
+            // le dryRun du serveur contrôle aussi la composition (leçon complète, études de document) : à corriger AVANT l'unique publication
+            Assert.Contains("vérifie durée et composition", text);
+            Assert.Contains("leçon complète sur mes lacunes", text);
+            Assert.Contains("études de mes documents", text);
             Assert.DoesNotContain(")", ClaudeBuildPrompt.PublishRule); // voir AssistantSite.Adapt (repli entre parenthèses)
             // « application d'abord, QCM ≤ 30 % » (contrat serveur) : plus aucune priorité donnée aux QCM
             Assert.DoesNotContain("blind en priorité", text, StringComparison.OrdinalIgnoreCase);
