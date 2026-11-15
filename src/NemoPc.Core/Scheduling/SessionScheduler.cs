@@ -157,6 +157,19 @@ public static class SessionScheduler
     }
 
     /// <summary>Que faire d'une session interrompue (PC endormi/app fermée en plein dedans) au réveil.</summary>
+    /// <summary>
+    /// Durée rendue quand l'élève choisit « Reprendre » après la fin du créneau : le temps qu'il lui restait, pas la durée
+    /// complète (avant le 15/11/2026, une séance 13:00-15:00 reprise à 14:57 repartait pour 120 min, ramenées à 95 par le
+    /// plafond). <see cref="ResumableSession.SavedAt"/> est rafraîchi chaque minute pendant le verrou : SavedAt - StartsAt est
+    /// le temps déjà fait. Au moins 10 min (reprendre pour moins n'a pas de sens), au plus la durée prévue.
+    /// </summary>
+    public static int ResumeMinutes(ResumableSession resumable)
+    {
+        var planned = Math.Max(5, resumable.Session.Minutes);
+        var done = (int)Math.Floor(Math.Max(0, (resumable.SavedAt - resumable.Session.StartsAt).TotalMinutes));
+        return Math.Clamp(planned - done, Math.Min(10, planned), planned);
+    }
+
     public static ResumeDecision DecideResume(ResumableSession resumable, Plan? plan, DateTimeOffset now, SchedulerOptions? options = null)
     {
         options ??= new SchedulerOptions();

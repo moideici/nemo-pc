@@ -78,7 +78,9 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   alors la session sur l'écran de verrou, comme d'habitude. Un créneau à moins de 5 min de sa fin n'est pas rattrapé
   par défaut (`settings.minRemainingToStartMinutes`, configurable sur le serveur).
   Interrompu en cours de route (session déjà construite) : reprise **verrouillée** sur le même exercice si le créneau
-  est toujours d'actualité, sinon (heure neutre) une fenêtre propose de reprendre ou de repartir de zéro ; un nouveau
+  est toujours d'actualité, sinon (heure neutre) une fenêtre propose de reprendre ou de repartir de zéro (« Reprendre » rend
+  **le temps qui restait**, au moins 10 min, jamais la durée complète : le temps déjà fait est noté chaque minute pendant le verrou,
+  `SessionScheduler.ResumeMinutes`) ; un nouveau
   créneau actif abandonne l'ancien sans rien demander. Verrouillage désactivé ou suspendu : simple proposition, sans verrou.
 - **« Blocage pas configuré »** : si rien ne verrouillera jamais ce PC, une notification le dit — au lancement de l'app
   (donc à chaque démarrage du PC), puis au plus une fois par jour, ou dès que la raison change. Raisons, dans l'ordre
