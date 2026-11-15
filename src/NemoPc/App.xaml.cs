@@ -314,6 +314,8 @@ public partial class App : System.Windows.Application
             onExerciseReady: _ => { },
             devEscape: options.Dev,
             resumeExerciseUrl: url,
+            // Le serveur de la page testée : sans lui, la page n'est pas « de confiance » et la 2e fenêtre (double écran) ne s'ouvre jamais.
+            exerciseServerUrl: new Uri(url).GetLeftPart(UriPartial.Authority),
             afterLoad: options.SelfCompleteMs is { } ms ? window => SelfCompleteAsync(window, ms) : null);
         Log.Info($"TEST : terminé ({end}).");
         Shutdown(end == LockEnd.None ? 1 : 0);
