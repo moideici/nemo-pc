@@ -465,11 +465,16 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   de révision naît avec `window.NEMO_LOCK = { endsAt: <ms epoch> }` (contrat du lecteur de séance de nemo-https) ; la page ouverte
   est prévenue par l'événement `nemo:lock`. Le lecteur affiche alors le temps restant réel et protège ses sorties. À la libération
   (page de résultats), `endsAt: null` retire cet affichage. Le verrou du PC reste fait par l'app, pas par la page.
-- **Pas de double affichage du temps** (`LockBarPolicy`, événement `pageLock` du `WebShim`) : la page signale qu'elle a monté son
-  bandeau de verrou (`#nemo-session .session-lock`) ; la pastille native « jusqu'à HH:mm · reste mm:ss » s'efface alors et la barre
-  se resserre (marges réduites). Sur les pages sans ce lecteur (attente, Claude, problèmes sur documents) la pastille reste. Un avis
-  long passe sur deux lignes (texte complet en infobulle) au lieu d'être coupé. La barre native reste au-dessus de la page, jamais
-  par-dessus : la page ne perd que sa hauteur.
+- **Barre native au strict minimum quand la page montre le verrou** (`LockBarPolicy.Mode`, événement `pageLock` du `WebShim` ;
+  15/11/2026 : en double écran, la moitié de la hauteur de l'écran 1 partait dans l'habillage, dont ~72 px de barre native). La page
+  **signe le contrat** en affichant un élément de verrou VISIBLE : la jauge de sortie du lecteur de séance (`#nemo-session .session-lock`,
+  `#session-exit`) ou tout élément `[data-nemo-lock]` d'un autre gabarit qui montre le temps restant (revu au chargement, à `nemo:lock`
+  et toutes les 5 s ; une jauge masquée faute d'heure de fin ne signe pas). Alors : **barre masquée** s'il n'y a rien d'autre à offrir,
+  **compacte** (pause d'urgence seule, en petit) pendant un vrai verrou. Elle redevient **complète**, avec « jusqu'à HH:mm · reste
+  mm:ss », dès que la page ne montre pas le temps (attente, Claude, problèmes sur documents sans `data-nemo-lock`, page qui ne charge
+  pas, hors ligne, erreur — chaque navigation remet la signature à zéro), qu'un avis est à lire (connexion perdue, série pas finie,
+  « Nouvelle série »), ou à la libération (page de résultats). Le temps restant est donc toujours visible quelque part (testé). Un
+  avis long passe sur deux lignes (texte complet en infobulle). La barre native reste au-dessus de la page, jamais par-dessus.
 - **Pause d'urgence** (`LockPause`, `PauseWindow`, bouton « Pause 5 min (n restantes) » de la barre) : même règle qu'Android, c'est la
   **sortie d'urgence du profil** (`POST /api/emergency/use`, 2 par jour, 5 min, compteur partagé entre appareils, repli sur le
   compteur local si le serveur ne répond pas — `EmergencyExits`). Deux appuis (« Confirmer la pause ? », 4 s). Le serveur peut

@@ -61,11 +61,16 @@ internal static class WebShim
       };
       // Le lecteur de séance de nemo-https monte lui-même son temps restant et son bandeau de verrou (.session-lock) quand l'app lui
       // donne window.NEMO_LOCK : on le dit à l'app, qui retire alors sa pastille de compte à rebours (pas de double affichage).
+      // Contrat : la page signe en montrant un élément .session-lock du lecteur de séance (jauge de sortie, #session-exit) ou tout
+      // élément [data-nemo-lock] (autre gabarit qui affiche le temps restant), VISIBLE ; sinon (page qui ne charge pas, hors ligne,
+      // erreur, jauge masquée faute d'heure de fin) l'app garde sa barre complète avec le temps restant. Revu toutes les 5 s.
       var lockShown = null;
       function probeLock() {
-        var handled = !!document.querySelector('#nemo-session .session-lock');
+        var el = document.querySelector('#nemo-session .session-lock, [data-nemo-lock]');
+        var handled = !!el && !el.hidden && !(el.closest && el.closest('[hidden]'));
         if (handled !== lockShown) { lockShown = handled; post({ type: 'pageLock', handled: handled }); }
       }
+      setInterval(probeLock, 5000);
       document.addEventListener('DOMContentLoaded', probeLock);
       window.addEventListener('load', probeLock);
       document.addEventListener('nemo:lock', probeLock);
