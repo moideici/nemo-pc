@@ -257,7 +257,10 @@ internal sealed class SessionRunner
                 }
                 if (choice.Choice == ResumeChoice.Resume)
                 {
-                    var resumed = resumable.Session with { StartsAt = DateTimeOffset.Now, EndsAt = DateTimeOffset.Now.AddMinutes(Math.Max(5, resumable.Session.Minutes)) };
+                    // Seulement le temps qu'il restait (voir SessionScheduler.ResumeMinutes), pas toute la durée du créneau.
+                    var minutes = SessionScheduler.ResumeMinutes(resumable);
+                    Log.Info($"Session {resumable.Session.Id} reprise : {minutes} min restantes (sur {resumable.Session.Minutes}).");
+                    var resumed = resumable.Session with { StartsAt = DateTimeOffset.Now, EndsAt = DateTimeOffset.Now.AddMinutes(minutes), Minutes = minutes };
                     _ = BeginOrFreeAsync(resumed, resumable.ExerciseUrl);
                 }
                 else if (choice.Choice == ResumeChoice.Fresh)
@@ -863,8 +866,11 @@ internal sealed class SessionRunner
 
     private async Task TickAsync()
     {
-        if (_lock.IsLocked || _starting) return;
         var now = DateTimeOffset.Now;
+        // Pendant un verrou, la session à reprendre garde la trace du temps déjà fait (voir SessionScheduler.ResumeMinutes).
+        if (_lock.IsLocked && _state.LoadResumable() is { } active && now - active.SavedAt >= TimeSpan.FromMinutes(1))
+            _state.SaveResumable(active with { SavedAt = now });
+        if (_lock.IsLocked || _starting) return;
         if (!_schedulerOptions.CanLock(now)) NoteNoAutoStart(now, now);
         var action = SessionScheduler.Decide(_plan, _planObtainedAt, now, _state.Handled, _state.Warned, _schedulerOptions);
         LogSchedulerDiagnostic(now);
