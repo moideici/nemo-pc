@@ -22,14 +22,22 @@ public sealed record NextExam(string Subject, string Date, int DaysLeft, string 
 
 public sealed record RecentItem(string Id, string Title, string Subject, string Type, DateTimeOffset? CreatedAt, int? Score, int? Total);
 
+/// <summary>
+/// <c>StreakDays</c> : LA série de jours, celle du jeu (champ <c>streak</c> du serveur : une réponse suffit, deux repos par semaine), la même
+/// que l'accueil du site, la pastille, le lecteur et /jalons ; repli sur l'ancien <c>streakDays</c> d'un vieux serveur. <c>Rest</c> : repos
+/// utilisés cette semaine (sur 2).
+/// </summary>
 public sealed record Overview(
     string Name, WeekSummary Week, int StreakDays, IReadOnlyList<ActivityDay> Activity, IReadOnlyList<SubjectCard> Subjects, int Due,
     NextSession? NextSession, NextExam? NextExam, IReadOnlyList<RecentItem> Recent)
 {
     public static Overview Empty { get; } = new("", WeekSummary.Empty, 0, [], [], 0, null, null, []);
 
+    /// <summary>Jours de repos utilisés cette semaine (0 à 2), qui ne cassent pas la série.</summary>
+    public int Rest { get; init; }
+
     /// <summary>Un résumé court qui change quand les chiffres changent : l'accueil ne se redessine que si la signature a bougé.</summary>
-    public string Signature => string.Join('|', Week.Exercises, Week.Answered, StreakDays, Due, NextSession?.StartsAt, NextExam?.DaysLeft, string.Join(',', Activity.Select(a => a.Count)),
+    public string Signature => string.Join('|', Week.Exercises, Week.Answered, StreakDays, Rest, Due, NextSession?.StartsAt, NextExam?.DaysLeft, string.Join(',', Activity.Select(a => a.Count)),
         string.Join(',', Subjects.Select(s => $"{s.Subject}:{s.Latest:0.00}:{s.Sessions}")));
 
     /// <summary>« Bonjour » le jour, « Bonsoir » à partir de 18 h et la nuit.</summary>
@@ -46,14 +54,15 @@ public sealed record Overview(
                 ? new WeekSummary(Int(w, "exercises"), Int(w, "answered"), Dbl(w, "rate"), Dbl(w, "previousRate"), Dbl(w, "grade20"), Int(w, "activeDays"), Str(w, "best"), Str(w, "fragile"), Str(w, "improved"))
                 : WeekSummary.Empty;
             return new Overview(
-                Str(r, "name") ?? "", week, Int(r, "streakDays"),
+                Str(r, "name") ?? "", week, Math.Max(0, IntN(r, "streak") ?? Int(r, "streakDays")),
                 Items(r, "activity", a => new ActivityDay(Str(a, "date") ?? "", Int(a, "count"))),
                 Items(r, "subjects", s => new SubjectCard(
                     Str(s, "subject") ?? "", Math.Clamp(Int(s, "accent"), 0, 4), Dbl(s, "latest"), Str(s, "trend") ?? "none",
                     s.TryGetProperty("points", out var pts) && pts.ValueKind == JsonValueKind.Array ? pts.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.Number).Select(p => p.GetDouble()).ToList() : [],
                     Int(s, "sessions"), Str(s, "lastAt"))).Where(s => s.Subject.Length > 0).ToList() is { } subjects ? SubjectCleaner.Clean(subjects) : [],
                 Int(r, "due"), ParseSession(r), ParseExam(r),
-                Items(r, "recent", e => new RecentItem(Str(e, "id") ?? "", Str(e, "title") ?? "", Str(e, "subject") ?? "", Str(e, "type") ?? "", Date(e, "createdAt"), IntN(e, "score"), IntN(e, "total"))));
+                Items(r, "recent", e => new RecentItem(Str(e, "id") ?? "", Str(e, "title") ?? "", Str(e, "subject") ?? "", Str(e, "type") ?? "", Date(e, "createdAt"), IntN(e, "score"), IntN(e, "total"))))
+            { Rest = Math.Clamp(Int(r, "rest"), 0, 7) };
         }
         catch (JsonException)
         {
