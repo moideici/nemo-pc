@@ -446,7 +446,7 @@ Règles décidées avec l'élève (elles remplacent « double écran des tâches
 
 L'interface native suit celle du site (nemo-https, `public/static/interface/tokens.css`) : **une seule apparence**, claire ou sombre selon Windows, surfaces plates (aucune ombre, aucun halo), cartes à 24 px, boutons en pilule, trait fin, **aucun emoji**. Les thèmes d'écran (Sobre, terminal, Néon…) ne se choisissent plus ; Réglages → Apparence ne propose que la **couleur d'accent** (6, les mêmes que le site et l'app Android, `NativeAppearance`) et le **mode fêtes** (les 21 fêtes gardent leurs couleurs). Les anciens fonds de couleur (jaune, corail, vert, rose, ciel) sont devenus un neutre ; la bulle du logo garde son corail. Police : Segoe UI Variable (Segoe UI sinon).
 
-- **Fond en caractères** (`CharField.cs`) : grille de glyphes qui bouge doucement derrière l'accueil et l'écran de couverture du second écran, vague verte ou rouge sur une bonne ou mauvaise réponse ; ~7 images par seconde, arrêtée quand la fenêtre est cachée, figée avec « Réduire les animations ».
+- **Fond en caractères** (`CharField.cs`) : grille de glyphes qui bouge doucement derrière l'accueil et l'écran de couverture du second écran, vague verte ou rouge sur une bonne ou mauvaise réponse ; **4 images par seconde au repos** (7 pendant la vague), arrêtée quand la fenêtre est cachée, figée avec « Réduire les animations » et **sur batterie** (seule la vague s'anime alors), voir `CharFieldCadence`.
 - **Code** : `Charte.cs` (jetons, pilules, aucun halo), `AppThemes.cs` (le thème de base est toujours l'interface d'origine ; seules les fêtes changent les couleurs), `AppearanceSettingsUi.cs`, `NemoPc.Core/Startup/NativeAppearance.cs` (accents, contraste AA vérifié par test).
 - Les pages affichées pendant une session sont les pages du site : elles ont la même interface.
 
@@ -464,7 +464,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   L'ancienne mention « emploi du temps de plus de 48 h » décrit une règle serveur, pas une constante vérifiée par le PC.
 - **Plafond dur** : le verrou ne dépasse jamais l'heure de fin du créneau ni le plafond reçu du serveur
   (`settings.lockMaxDurationMinutes`). **95 min est le repli local**, pas un maximum imposé quoi que dise le serveur
-  (ancienne formulation obsolète). Ces réglages sont relus avec le planning, toutes les 5 min.
+  (ancienne formulation obsolète). Ces réglages sont relus avec le planning (toutes les 15 min, ou dès que sa révision change).
 - **Heure de fin donnée à la page** (`PageLockContract`, `LockWindow.SetLockEnd`) : pendant un verrou, chaque page de la fenêtre
   de révision naît avec `window.NEMO_LOCK = { endsAt: <ms epoch> }` (contrat du lecteur de séance de nemo-https) ; la page ouverte
   est prévenue par l'événement `nemo:lock`. Le lecteur affiche alors le temps restant réel et protège ses sorties. À la libération
@@ -518,6 +518,10 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
   Le PC ne peut pas être joint directement : il interroge le serveur
   (`POST /api/pc/sync`, avec son état — `idle`, `starting`, `locked` ou `free` — et sa version). C'est aussi le témoin
   de présence (« PC connecté / vu il y a… » sur la page, identifiant d'appareil et indicateur `active` pour **Mes appareils**) et le canal des réglages du verrouillage.
+- **Planning et concentration relus quand ils changent** (`ConfigRevisions`, revue perf du 15/11/2026) : le sync rapporte aussi `planRev` (révision du planning)
+  et `focusRev` (dernière modification du mode concentration). Un changement fait sur le site est relu au sync suivant (30 s au plus) ;
+  sans changement, relecture de sécurité toutes les **15 min** (au lieu de 5 min sans condition : chaque passage coûtait 5 à 8 appels
+  à la Durable Object du serveur). Un serveur plus ancien, sans ces champs : seule la relecture des 15 min joue.
 - **Une demande est réclamée une seule fois** : le serveur la remet au premier sync qui suit, les suivants renvoient
   `request: null`. Le PC y répond toujours (`POST /api/pc/ack`) : `started`, ou `refused` avec `busy` (déjà verrouillé,
   en démarrage ou dans une session libre) ou `error` (le démarrage a échoué, détail joint ; le PC n'est jamais laissé
@@ -529,7 +533,7 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
   session n'apparaît pas dans le planning (identifiant `now-…`) ; comme les autres, elle est marquée traitée à sa fin.
   Une demande explicite ignore la pause et l'interrupteur ci-dessous : c'est la page qui choisit.
 - **Suspendre / désactiver le verrouillage.** Le sync renvoie l'interrupteur et la pause (`lockEnabled`,
-  `pausedUntil`) : appliqués aussitôt, sans attendre les 5 min du rafraîchissement du planning, et retenus pour un
+  `pausedUntil`) : appliqués aussitôt, sans attendre le rafraîchissement du planning, et retenus pour un
   redémarrage hors ligne. *Suspendu* : ni préavis, ni pré-construction, ni verrou ; si la pause prend fin en plein
   créneau, la session est seulement proposée (pas de verrou surprise, tant que l'app a tourné pendant la pause — un PC
   rallumé après la pause, lui, verrouille). *Désactivé* : préavis et pré-construction
@@ -543,7 +547,7 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
 ## Concentration et blocage des sites
 
 La section **Protection** affiche les protections actives et les limites du jour ; « Gérer les protections » ouvre la page `/focus` du site.
-`FocusRunner` relit la configuration toutes les **5 min**, évalue le mode toutes les **15 s** et applique les fermetures d'applications toutes les **2 s**.
+`FocusRunner` relit la configuration toutes les **15 min** (et tout de suite quand le sync signale un changement, `focusRev`), évalue le mode toutes les **15 s** et applique les fermetures d'applications toutes les **2 s**.
 
 - **École (inclusion)** : ferme les applications à fenêtre hors liste autorisée (`ProcessWatchdog`). Jamais fermés : Nemo, WebView2, et tout
   ce que protège `CriticalProcesses` (système et session Windows, sécurité, outils d'accessibilité comme le clavier visuel, la loupe ou le
@@ -739,7 +743,7 @@ Fichiers de l'app : `%LOCALAPPDATA%\NemoPc` (`config.json`, `state.json`, `plan-
 Le journal note chaque lancement (pid, session, arguments) et chaque fin de processus avec son code ; s'il est
 illisible, les lignes vont dans `%TEMP%\nemo-pc-secours.log`. Au démarrage du PC, tant que le planning ne peut pas être
 lu (réseau pas prêt, « Hôte inconnu ») et que celui en cache est trop vieux pour verrouiller, un nouvel essai a lieu
-toutes les 30 s au lieu de 5 min.
+toutes les 30 s au lieu de 15 min.
 
 > Diagnostic : une application Windows « packagée » (MSIX — Claude Desktop, par exemple) et tout ce qu'elle lance voient
 > une **copie privée** de `%LOCALAPPDATA%\NemoPc` (le dossier de l'app installée, lui, est partagé). Le 12/10, le journal

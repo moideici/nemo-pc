@@ -199,6 +199,11 @@ public sealed record PcSyncResponse
     public RemoteStartRequest? Request { get; init; }
     /// <summary>Verrou partagé entre plusieurs PC (voir <see cref="ActiveLockInfo"/>) : null si aucun n'est actif.</summary>
     public ActiveLockInfo? ActiveLock { get; init; }
+    /// <summary>Révision du planning du profil (incrémentée à chaque enregistrement) : un changement déclenche une relecture du planning
+    /// (voir <see cref="NemoPc.Core.Scheduling.ConfigRevisions"/>). Null : serveur plus ancien.</summary>
+    public long? PlanRev { get; init; }
+    /// <summary>Dernière modification du mode concentration (horodatage du serveur) : même usage pour GET /api/focus/config.</summary>
+    public string? FocusRev { get; init; }
 }
 
 /// <summary>Résultat de POST /api/pc/ack.</summary>
