@@ -39,6 +39,10 @@ internal sealed class DocsWindow : Window
         ResizeMode = ResizeMode.NoResize;
         Topmost = locked;
         ShowInTaskbar = !locked;
+        // Jamais de vol du clavier à l'ouverture : essai réel du 15/11 (0.1.142), la 2e fenêtre prenait le premier plan en s'ouvrant
+        // (et en se rouvrant après « Séparer ») ; les touches de l'élève (réponses, A–D, Alt+K) partaient dans la copie au lieu
+        // de la question. Elle ne prend le clavier que sur un clic, ou par FocusPage (Alt+K sur la question).
+        ShowActivated = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Background = Charte.GridBrush();
         Content = _web;
@@ -49,9 +53,21 @@ internal sealed class DocsWindow : Window
             if (!_locked) MergeRequested?.Invoke(); // hors verrou, Alt+F4 sur le 2e écran = tout regrouper
         };
         Closed += (_, _) => _closed = true;
+        // Activée sans clic ni demande juste après un chargement (la page a donné le focus à un champ) : le clavier revient à la question.
+        Activated += (_, _) =>
+        {
+            if (!SideFocusGuard.ShouldReturnFocus(DateTime.UtcNow, _loadedAt, _focusRequestedAt, NativeMethods.MouseButtonDown())) return;
+            FocusTaken?.Invoke();
+        };
+        IsVisibleChanged += (_, _) => { if (IsVisible) _loadedAt = DateTime.UtcNow; };
     }
 
     private readonly bool _locked;
+    private DateTime? _loadedAt;
+    private DateTime? _focusRequestedAt;
+
+    /// <summary>La fenêtre a pris le premier plan toute seule en se chargeant (voir <see cref="SideFocusGuard"/>) : rendre le clavier à la question.</summary>
+    public event Action? FocusTaken;
 
     public bool AllowClose { get; set; }
     public string DeviceName => _screen.DeviceName;
@@ -91,6 +107,7 @@ internal sealed class DocsWindow : Window
     public void FocusPage()
     {
         if (_closed || !IsVisible) return;
+        _focusRequestedAt = DateTime.UtcNow;
         Activate();
         NativeMethods.ForceForeground(Handle);
         _web.Focus();
@@ -160,6 +177,7 @@ internal sealed class DocsWindow : Window
             Ready = e.IsSuccess;
             if (e.NavigationId == _loadNavigation) _load.TrySetResult(e.IsSuccess);
             if (!e.IsSuccess) Log.Warn($"2e fenêtre : chargement échoué ({e.WebErrorStatus}) sur {core.Source}.");
+            _loadedAt = DateTime.UtcNow;
             PageLoaded?.Invoke(e.IsSuccess);
         };
         core.ProcessFailed += (_, _) => Dispatcher.BeginInvoke(() => { if (!_closed) _web.Reload(); });
@@ -178,6 +196,7 @@ internal sealed class DocsWindow : Window
     {
         if (_closed || _web.CoreWebView2 is null) return;
         _expected = url;
+        _loadedAt = DateTime.UtcNow; // la nouvelle page peut prendre le focus pendant son chargement
         // Un chargement remplacé par un autre se termine tout de suite (faux) : personne n'attend 20 s un chargement abandonné.
         var previous = _load;
         _load = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

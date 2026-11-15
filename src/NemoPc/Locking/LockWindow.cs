@@ -564,6 +564,18 @@ internal sealed class LockWindow : Window
 
     /// <summary>Fenêtre libre (« Réviser maintenant ») : le bandeau s'affiche aussi — logo vivant, matière, série, score,
     /// avis de construction et « Retour à Claude » à la fin — sans le compte à rebours d'un verrou.</summary>
+    /// <summary>
+    /// Premier plan ET clavier dans la page de la question (pas seulement la fenêtre WPF) : après que la 2e fenêtre a pris le clavier, ou
+    /// après une étape choisie sur le 2e écran, les touches de l'élève (réponses, A–D, Alt+K) doivent aller à la page.
+    /// </summary>
+    public void FocusPage()
+    {
+        if (_closed) return;
+        Activate();
+        NativeMethods.ForceForeground(Handle);
+        _web.Focus();
+    }
+
     public void ShowBar()
     {
         RefreshCountdown();

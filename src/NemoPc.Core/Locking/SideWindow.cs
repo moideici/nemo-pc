@@ -154,3 +154,28 @@ public static class SideWindowPlanner
     /// </summary>
     public static bool MergedAfterClick(string mainRoleShown) => mainRoleShown == "work";
 }
+
+/// <summary>
+/// Clavier de la 2e fenêtre (essai réel du 15/11/2026, 0.1.142) : en se chargeant, sa page (calculatrice ouverte d'office, onglet de
+/// document) donne le focus à un champ, et WebView2 fait alors passer TOUTE la fenêtre au premier plan ; le verrou le tolère (on peut
+/// cliquer dans l'énoncé) et les touches de l'élève partaient dans la copie au lieu de la question. Règle : une activation de la 2e
+/// fenêtre peu après un chargement, sans clic ni demande (Alt+K → FocusPage), rend le clavier à la question.
+/// </summary>
+public static class SideFocusGuard
+{
+    /// <summary>Après l'ouverture ou un chargement de la 2e fenêtre, durée pendant laquelle une activation non demandée est annulée.</summary>
+    public static readonly TimeSpan AfterLoad = TimeSpan.FromSeconds(5);
+    /// <summary>Après une demande (Alt+K, « Brouillon »), durée pendant laquelle l'activation est voulue.</summary>
+    public static readonly TimeSpan AfterRequest = TimeSpan.FromSeconds(2);
+
+    /// <param name="now">Instant de l'activation.</param>
+    /// <param name="loadedAt">Dernière ouverture ou fin de chargement de la 2e fenêtre (null : jamais).</param>
+    /// <param name="requestedAt">Dernière demande de focus par l'app (null : jamais).</param>
+    /// <param name="mouseDown">Un bouton de la souris est enfoncé : l'élève a cliqué dans la fenêtre.</param>
+    public static bool ShouldReturnFocus(DateTime now, DateTime? loadedAt, DateTime? requestedAt, bool mouseDown)
+    {
+        if (mouseDown) return false;
+        if (requestedAt is { } r && now - r >= TimeSpan.Zero && now - r < AfterRequest) return false;
+        return loadedAt is { } l && now - l >= TimeSpan.Zero && now - l < AfterLoad;
+    }
+}

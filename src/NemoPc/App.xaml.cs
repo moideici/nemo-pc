@@ -18,6 +18,8 @@ namespace NemoPc;
 ///   --dev                    Esc x3 déverrouille
 ///   --test-lock N            verrouille N secondes sur --test-url, puis quitte
 ///   --test-url URL           page à afficher pendant le test
+///   --test-free N            fenêtre de révision ORDINAIRE (hors verrou, comme « Réviser maintenant ») sur --test-url pendant N
+///                            secondes, avec son double écran (bouton « 2 écrans »), puis quitte — sans serveur ni planning
 ///   --self-complete MS       après MS ms, poste un résultat « terminé » depuis la page (teste le déverrouillage)
 ///   --test-prewarm           construit une session EN ARRIERE-PLAN (comme StartBackgroundPreWarm, aucune
 ///                            fenêtre visible, aucun verrou) sans toucher au planning/état réel — vérifie que
@@ -35,13 +37,13 @@ namespace NemoPc;
 /// « --apply-hosts » (interne, voir HostsBlocker) est intercepté encore plus tôt, dans Program.cs, avant
 /// toute initialisation WPF — jamais vu ici.
 /// </summary>
-internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null, string? TestLimits = null)
+internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null, string? TestLimits = null, int? TestFreeSeconds = null)
 {
     public static Options Parse(string[] args)
     {
         string? Value(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         int? Int(string name) => int.TryParse(Value(name), out var n) ? n : null;
-        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"), Value("--test-limits"));
+        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"), Value("--test-limits"), Int("--test-free"));
     }
 }
 
@@ -100,6 +102,7 @@ public partial class App : System.Windows.Application
         try
         {
             if (options.TestLockSeconds is { } seconds) await RunTestLockAsync(options, seconds);
+            else if (options.TestFreeSeconds is { } freeSeconds && options.Dev) await RunTestFreeAsync(options, freeSeconds);
             else if (options.TestPrewarm) await RunTestPrewarmAsync();
             else if (options.CacheReserveUrl is { } reserveUrl) await RunCacheReserveAsync(reserveUrl);
             else if (options.TestLimits is { } limitsSpec) await RunTestLimitsAsync(limitsSpec);
@@ -298,6 +301,29 @@ public partial class App : System.Windows.Application
         {
             Log.Warn("Contrôle de version impossible : " + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Vérifie le double écran HORS verrou sans serveur ni planning : la même fenêtre que « Réviser maintenant » (LockWindow ordinaire,
+    /// bandeau, FreeDualScreen) sur une page donnée, pendant N secondes. Réservé à --dev ; aucun résultat n'est envoyé par l'app.
+    /// </summary>
+    private async Task RunTestFreeAsync(Options options, int seconds)
+    {
+        var url = options.TestUrl ?? throw new InvalidOperationException("--test-free demande --test-url.");
+        var server = new Uri(url).GetLeftPart(UriPartial.Authority);
+        Log.Info($"TEST : fenêtre de révision ordinaire de {seconds} s sur {url}.");
+        var window = new Locking.LockWindow(locked: false, "Nemo — révision") { AllowClose = true, ExerciseServerUrl = server };
+        window.ShowBar();
+        Locking.FreeDualScreen.Attach(window, server);
+        var closed = new TaskCompletionSource();
+        window.Closed += (_, _) => closed.TrySetResult();
+        window.Show();
+        await window.InitializeAsync(new Uri(url).Host);
+        window.Navigate(url);
+        await Task.WhenAny(closed.Task, Task.Delay(TimeSpan.FromSeconds(seconds)));
+        window.Close();
+        Log.Info("TEST : fenêtre ordinaire fermée.");
+        Shutdown(0);
     }
 
     /// <summary>Vérifie le verrou sans serveur ni planning : une fausse session de N secondes sur une page donnée.</summary>
