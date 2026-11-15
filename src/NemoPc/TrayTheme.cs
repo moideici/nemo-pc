@@ -96,7 +96,7 @@ internal static class TrayTheme
 
         protected override void OnRenderArrow(Forms.ToolStripArrowRenderEventArgs e)
         {
-            e.ArrowColor = e.Item.Selected && e.Item.Enabled ? C(Charte.EncreFixe) : C(Charte.Ink);
+            e.ArrowColor = e.Item is { Selected: true, Enabled: true } ? C(Charte.EncreFixe) : C(Charte.Ink);
             base.OnRenderArrow(e);
         }
 
