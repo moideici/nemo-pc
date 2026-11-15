@@ -95,10 +95,15 @@ internal sealed class CoverWindow : Window
 
     public void ApplyBounds()
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == IntPtr.Zero) return;
-        var b = _screen.Bounds;
-        NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, b.X, b.Y, b.Width, b.Height, NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_NOACTIVATE);
+        // Écran retrouvé par son nom à chaque fois : un Forms.Screen gardé est un instantané (bornes périmées après un changement).
+        ScreenFit.Apply(new WindowInteropHelper(this).Handle, _screen.DeviceName);
+    }
+    // Fenêtre passée sur un écran à autre échelle (125 % / 150 %…) : Windows la redimensionne APRÈS notre SetWindowPos
+    // (WM_DPICHANGED) ; sans ce rappel elle dépassait de l'écran — bas de page invisible et défilement hors d'atteinte.
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        Dispatcher.BeginInvoke(ApplyBounds);
     }
 
     public void OnAnswer(bool correct, int streak)
