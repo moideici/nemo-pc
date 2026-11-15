@@ -511,6 +511,7 @@ internal sealed class SessionRunner
             var review = await _api.StartReviewAsync(listId);
             var window = new LockWindow(locked: false, "Nemo — révision du jour") { AllowClose = true };
             EnableAssistantExerciseLinks(window);
+            FreeDualScreen.Attach(window, _config.ServerUrl);
             window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
             await window.InitializeAsync(new Uri(review.ExerciseUrl).Host);
             window.Navigate(review.ExerciseUrl);
@@ -1469,6 +1470,7 @@ internal sealed class SessionRunner
         };
         window.ShowBar();
         window.HomeRequested += () => _tray.OnOpenHome?.Invoke();
+        FreeDualScreen.Attach(window, _config.ServerUrl); // double écran hors verrou : au choix de l'élève (bouton « 2 écrans »)
         var cts = new CancellationTokenSource();
         var hasExercise = resumeUrl is not null;
         CancellationTokenSource? currentBuild = null;

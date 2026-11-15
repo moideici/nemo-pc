@@ -44,7 +44,7 @@ internal static class WebShim
         }
         return promise;
       };
-      // Double écran (tâches complexes) : la page se range selon `state` ({role: all|work|docs, available}) et se parle
+      // Double écran : la page se range selon `state` ({role: all|work|docs|aside, available}) et se parle
       // avec l'autre fenêtre via l'app (send/receive, bornés côté app). Sans l'app PC, ce stub n'existe pas : la page reste
       // en mode « tout dans la page » (onglets Documents / Travail).
       var dualState = function () { return window.__nemoDualInit || { role: 'all', available: false }; };
