@@ -50,7 +50,7 @@ public class ControlPlanTests
             """{"type":"double_click","x":400,"y":300}""", """{"type":"type","text":"Bonjour"}""", """{"type":"key","keys":"ctrl+s"}""", """{"type":"wait","ms":99999}"""), out var problem);
         Assert.Null(problem);
         Assert.Equal(["move", "click", "move", "double_click", "type", "key", "wait"], plan!.Select(a => a.Type).ToArray());
-        Assert.Equal(ControlPlan.MaxWaitMs, plan[^1].Ms);               // une pause est plafonnée
+        Assert.Equal(ControlPlan.MaxWaitMs, plan![^1].Ms);               // une pause est plafonnée
     }
 
     [Theory]

@@ -85,8 +85,7 @@ public class PhibyToolsTests
         public Task<ImagePart?> CaptureScreenAsync(CancellationToken ct) { Captures++; return Task.FromResult<ImagePart?>(new ImagePart("image/png", "AAA")); }
         public string? ActiveWindowTitle() => Title;
         public string? ClipboardText() => Clip;
-        public OpenDocument? Open;
-        public OpenDocument? OpenDocument() => Open;
+        public OpenDocument? OpenDocument() => null;
     }
 
     private static PhibyTools Tools(string folder, PhibyPermissions permissions, FakeEnv? env = null, Action<string>? activity = null) =>
