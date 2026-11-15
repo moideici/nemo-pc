@@ -96,6 +96,7 @@ internal sealed class CoverWindow : Window
     public void ApplyBounds()
     {
         // Écran retrouvé par son nom à chaque fois : un Forms.Screen gardé est un instantané (bornes périmées après un changement).
+        if (!IsVisible) return; // masquée (pause) : un recalage ne doit jamais la réafficher
         ScreenFit.Apply(new WindowInteropHelper(this).Handle, _screen.DeviceName);
     }
     // Fenêtre passée sur un écran à autre échelle (125 % / 150 %…) : Windows la redimensionne APRÈS notre SetWindowPos

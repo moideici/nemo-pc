@@ -59,6 +59,7 @@ internal sealed class DocsWindow : Window
 
     public void ApplyBounds()
     {
+        if (!IsVisible) return; // masquée (pause) : un recalage ne doit jamais la réafficher
         ScreenFit.Apply(Handle, _screen.DeviceName);
     }
     // Fenêtre passée sur un écran à autre échelle (125 % / 150 %…) : Windows la redimensionne APRÈS notre SetWindowPos
@@ -97,19 +98,32 @@ internal sealed class DocsWindow : Window
 
     private static string RoleScript(SideRole role) => $"window.__nemoDualInit={{role:'{DualScreen.RoleName(role)}',available:true}};";
 
+    /// <summary>Un chargement est en cours (ouverture, changement de rôle ou d'exercice) : le plan attend qu'il finisse.</summary>
+    public bool Busy => _busy > 0;
+    private int _busy;
+
     public void Navigate(string url)
     {
         if (_closed || _web.CoreWebView2 is null) return;
+        // Un chargement remplacé par un autre se termine tout de suite (faux) : personne n'attend 20 s un chargement abandonné.
+        var previous = _load;
         _load = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        previous.TrySetResult(false);
         _web.CoreWebView2.Navigate(url);
     }
 
     /// <summary>Charge l'adresse et attend la fin du chargement (vrai si la page est là), au plus <paramref name="timeout"/>.</summary>
     public async Task<bool> NavigateAndWaitAsync(string url, TimeSpan timeout)
     {
-        Navigate(url);
-        var load = _load.Task;
-        return await Task.WhenAny(load, Task.Delay(timeout)) == load && await load;
+        if (_closed || _web.CoreWebView2 is null) return false;
+        _busy++;
+        try
+        {
+            Navigate(url);
+            var load = _load.Task;
+            return await Task.WhenAny(load, Task.Delay(timeout)) == load && await load;
+        }
+        finally { _busy--; }
     }
 
     /// <summary>Change ce que montre la fenêtre (documents ↔ outils) ; la page suivante naît avec le nouveau rôle.</summary>

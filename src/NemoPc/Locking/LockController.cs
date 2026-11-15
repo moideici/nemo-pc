@@ -166,6 +166,7 @@ internal sealed class LockController
 
         string mainScreenDeviceName = ""; // écran de la fenêtre principale (voir RefreshCovers)
         DispatcherTimer? displayDebounce = null; // changements d'écrans regroupés (voir OnDisplaySettingsChanged)
+        DocsWindow? opening = null; // 2e fenêtre en cours d'ouverture (voir OpenDocsAsync)
         // Boutons « Retour à Claude » (page) et principal du bandeau : réassignés quand la page de résultats prend le relais.
         Action onBack = () =>
         {
@@ -302,7 +303,8 @@ internal sealed class LockController
                 w.ApplyBounds();
                 _ = OpenDocsAsync(w, covered, sideUrl!);
             }
-            else if (docs is { } open && sideUrl is not null && (open.Role != plan.Side || DualScreen.NeedsReload(open.CurrentUrl, sideUrl, plan.Side)))
+            // Pendant un chargement (ouverture comprise), on ne relance rien : la fin du chargement refait le plan.
+            else if (docs is { Busy: false } open && opening != open && sideUrl is not null && (open.Role != plan.Side || DualScreen.NeedsReload(open.CurrentUrl, sideUrl, plan.Side)))
             {
                 _ = SwitchSideAsync(open, plan.Side, sideUrl);
             }
@@ -316,29 +318,43 @@ internal sealed class LockController
             try
             {
                 await w.SetRoleAsync(role);
-                if (docs == w && !await w.NavigateAndWaitAsync(url, SideLoadTimeout)) Log.Warn("2e fenêtre lente à charger : la couverture reste en place.");
+                if (docs != w) return;
+                if (await w.NavigateAndWaitAsync(url, SideLoadTimeout)) { if (docs == w) ApplyDualPlan(); } // la page principale a pu changer pendant le chargement
+                else Log.Warn("2e fenêtre lente à charger : la couverture reste en place.");
             }
             catch (Exception ex) { Log.Warn("Changement de la 2e fenêtre impossible : " + ex.Message); }
         }
 
         async Task OpenDocsAsync(DocsWindow w, CoverWindow? covered, string url)
         {
+            opening = w;
             try
             {
                 var init = w.InitializeAsync(new Uri(url).Host);
                 if (await Task.WhenAny(init, Task.Delay(InitTimeout)) != init) throw new TimeoutException("WebView2 de la 2e fenêtre pas prêt.");
                 await init;
-                if (!await w.NavigateAndWaitAsync(url, SideLoadTimeout)) throw new TimeoutException("Page de la 2e fenêtre pas chargée.");
+                // Trois essais : au démarrage (réseau qui revient, blocage de sites qui redémarre) le premier chargement échoue souvent.
+                var loaded = false;
+                for (var attempt = 1; attempt <= 3 && !loaded && docs == w && !done.Task.IsCompleted; attempt++)
+                {
+                    var target = DualScreen.SideUrl(main.CurrentUrl, exerciseServerUrl, w.Role) ?? url;
+                    loaded = await w.NavigateAndWaitAsync(target, SideLoadTimeout);
+                    if (!loaded && attempt < 3) { Log.Warn($"2e fenêtre : chargement échoué, essai {attempt}/3."); await Task.Delay(TimeSpan.FromSeconds(2)); }
+                }
+                if (docs != w || done.Task.IsCompleted) return;
+                if (!loaded) throw new TimeoutException("Page de la 2e fenêtre pas chargée après 3 essais.");
                 // La couverture de cet écran n'est retirée qu'une fois la page chargée : l'écran n'est jamais libre un instant.
                 if (covered is not null && covers.Remove(covered))
                 {
                     covered.AllowClose = true;
                     covered.Close();
                 }
-                RefreshCovers();
+                opening = null;
+                ApplyDualPlan(); // rôle ou exercice ont pu changer pendant l'ouverture ; finit par RefreshCovers
             }
             catch (Exception ex)
             {
+                opening = null;
                 Log.Warn("2e fenêtre impossible : tout est regroupé sur l'écran principal. " + ex.Message);
                 if (docs == w) { dualMerged = true; ApplyDualPlan(); }
                 else { w.AllowClose = true; w.Close(); }
