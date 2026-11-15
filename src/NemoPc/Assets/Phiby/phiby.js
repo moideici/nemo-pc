@@ -913,7 +913,7 @@
       sure: true, sel: -1, remaining: opts.remaining != null ? opts.remaining : T.spec.minutes * 60, t0: Date.now(), before: opts.elapsed || 0, reported: false, wait: null
     };
     $("t-title").textContent = title;
-    $("t-streak").textContent = "×" + T.run.streak + " série";
+    $("t-streak").textContent = "×" + T.run.streak + " combo";
     stopTimer();
     $("t-timer").hidden = T.spec.minutes <= 0;
     if (T.spec.minutes > 0) {
@@ -1127,7 +1127,7 @@
     run.streak = m.ok ? run.streak + 1 : 0;
     run.best = Math.max(run.best, run.streak);
     const pill = $("t-streak");
-    pill.textContent = "×" + run.streak + " série";
+    pill.textContent = "×" + run.streak + " combo";
     pill.classList.remove("bump"); void pill.offsetWidth; if (m.ok) pill.classList.add("bump");
     if (m.ok) { const mascot = $("mascot"); mascot.classList.remove("hop"); void mascot.offsetWidth; mascot.classList.add("hop"); }
     renderDots();
@@ -1264,7 +1264,7 @@
     scores.className = "tscores";
     scores.innerHTML =
       '<div class="tscore main"><b>' + okCount + " / " + run.questions.length + "</b><span>bonnes réponses</span></div>" +
-      '<div class="tscore' + (newRecord ? " record" : "") + '"><b>×' + run.best + "</b><span>" + (newRecord ? "nouveau record ★" : "meilleure série · record " + record) + "</span></div>" +
+      '<div class="tscore' + (newRecord ? " record" : "") + '"><b>×' + run.best + "</b><span>" + (newRecord ? "nouveau record ★" : "meilleur combo · record " + record) + "</span></div>" +
       '<div class="tscore"><b>' + fmt(Math.max(0, run.points)) + "</b><span>points · " + run.hints + " indice" + (run.hints > 1 ? "s" : "") + "</span></div>";
     box.appendChild(scores);
     if (timeUp === true) {

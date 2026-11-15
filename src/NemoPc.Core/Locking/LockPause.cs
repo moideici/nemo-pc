@@ -68,22 +68,37 @@ public sealed class LockPause
     /// <summary>Reprise anticipée (« Reprendre maintenant ») : la sortie déjà consommée ne se rend pas.</summary>
     public void Resume() => Until = null;
 
-    /// <summary>Texte du bouton de la barre : « Pause 5 min » + le restant du jour s'il est connu.</summary>
+    // Vocabulaire commun web / PC / Android : « Pause » est la pause du lecteur web, qui ne libère RIEN ; ce bouton natif, qui libère le PC
+    // 5 minutes et consomme une des 2 sorties du jour, s'appelle partout « Sortie d'urgence » (comme sur Android).
+
+    /// <summary>Texte du bouton de la barre : « Sortie d'urgence (5 min) » + le restant du jour s'il est connu.</summary>
     public static string ButtonLabel(int minutes, int? remainingToday) => remainingToday switch
     {
-        null => $"Pause {minutes} min",
-        <= 0 => "Plus de pause aujourd'hui",
-        1 => $"Pause {minutes} min (1 restante)",
-        var n => $"Pause {minutes} min ({n} restantes)"
+        null => $"Sortie d'urgence ({minutes} min)",
+        <= 0 => "Plus de sortie d'urgence aujourd'hui",
+        1 => $"Sortie d'urgence ({minutes} min · 1 restante)",
+        var n => $"Sortie d'urgence ({minutes} min · {n} restantes)"
     };
+
+    /// <summary>Second clic demandé (une sortie consommée ne se rend pas).</summary>
+    public const string ConfirmLabel = "Confirmer la sortie d'urgence ?";
+
+    /// <summary>Demande envoyée au serveur.</summary>
+    public const string RequestingLabel = "Sortie d'urgence…";
+
+    /// <summary>Le serveur refuse : plus de sortie aujourd'hui (<paramref name="dailyLimit"/> : les 2 du jour sont prises).</summary>
+    public static string DeniedLabel(bool dailyLimit) => dailyLimit ? "Plus de sortie d'urgence aujourd'hui (2 par jour)" : "Plus de sortie d'urgence aujourd'hui";
+
+    /// <summary>La demande a échoué (réseau…).</summary>
+    public const string FailedLabel = "Sortie d'urgence impossible, réessaie";
 
     /// <summary>Pourquoi la demande est refusée localement (avant même d'appeler le serveur).</summary>
     public static string RefusalText(PauseRefusal refusal) => refusal switch
     {
-        PauseRefusal.AlreadyPaused => "La pause est déjà en cours.",
-        PauseRefusal.RequestInFlight => "Demande de pause en cours…",
-        PauseRefusal.SlotEnding => "Le créneau se termine dans moins d'une minute : pas de pause.",
-        _ => "Pause impossible maintenant."
+        PauseRefusal.AlreadyPaused => "La sortie d'urgence est déjà en cours.",
+        PauseRefusal.RequestInFlight => "Demande de sortie d'urgence en cours…",
+        PauseRefusal.SlotEnding => "Le créneau se termine dans moins d'une minute : pas de sortie d'urgence.",
+        _ => "Sortie d'urgence impossible maintenant."
     };
 
     /// <summary>« 4:32 » : le temps de pause restant.</summary>

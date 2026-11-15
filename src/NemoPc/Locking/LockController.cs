@@ -393,7 +393,7 @@ internal sealed class LockController
                 if (!pauseArmed)
                 {
                     pauseArmed = true;
-                    main.SetPauseLabel("Confirmer la pause ?");
+                    main.SetPauseLabel(LockPause.ConfirmLabel);
                     armTimer.Stop();
                     armTimer.Start();
                     return;
@@ -401,7 +401,7 @@ internal sealed class LockController
                 armTimer.Stop();
                 pauseArmed = false;
                 if (!pause.TryBeginRequest(session, now)) return;
-                main.SetPauseLabel("Pause…", enabled: false);
+                main.SetPauseLabel(LockPause.RequestingLabel, enabled: false);
                 EmergencyOutcome outcome;
                 try { outcome = await requestPause(now); }
                 finally { pause.EndRequest(); }
@@ -410,7 +410,7 @@ internal sealed class LockController
                 if (!outcome.Allowed)
                 {
                     Log.Info("Pause refusée : " + outcome.Kind);
-                    NotePause(outcome.Kind == EmergencyKind.Denied ? "Plus de pause aujourd'hui (2 par jour)" : "Plus de pause aujourd'hui");
+                    NotePause(LockPause.DeniedLabel(outcome.Kind == EmergencyKind.Denied));
                     return;
                 }
                 if (session.Ended != LockEnd.None) return;
@@ -419,7 +419,7 @@ internal sealed class LockController
             catch (Exception ex)
             {
                 Log.Warn("Pause impossible : " + ex.Message);
-                if (!done.Task.IsCompleted) NotePause("Pause impossible, réessaie");
+                if (!done.Task.IsCompleted) NotePause(LockPause.FailedLabel);
             }
         }
 

@@ -320,8 +320,8 @@ internal sealed class HomeDashboard
         }
 
         strip.Children.Add(Stat(0, Charte.Ciel, "Note", new RingMark(has ? w.Rate : null, 58, 8, has ? grade : "–", animateHome: true), has ? $"≈ {grade} / 20" : "Pas encore de note", deltaText, onClick: () => _actions.OpenSite("bilan")));
-        // La série du jeu (avec ses repos) : le même chiffre que l'accueil du site, la pastille et /jalons.
-        strip.Children.Add(Stat(1, Charte.Corail, "Série", Big(o.StreakDays), o.StreakDays == 1 ? "1 jour" : $"{o.StreakDays} jours", o.Rest > 0 ? $"{o.Rest} repos sur 2 cette semaine" : "Aucun repos utilisé cette semaine", dots));
+        // La série du jeu (avec ses repos) : le même chiffre que l'accueil du site, la pastille et /jalons ; « jours d'affilée » (le mot « série » est réservé au jeu de questions).
+        strip.Children.Add(Stat(1, Charte.Corail, "Jours d'affilée", Big(o.StreakDays), o.StreakDays == 1 ? "1 jour" : $"{o.StreakDays} jours", o.Rest > 0 ? $"{o.Rest} repos sur 2 cette semaine" : "Aucun repos utilisé cette semaine", dots));
         strip.Children.Add(Stat(2, Charte.Vert, "Exercices", Big(w.Exercises), "cette semaine", $"{w.ActiveDays} jour{(w.ActiveDays > 1 ? "s" : "")} sur 7"));
         strip.Children.Add(Stat(3, Charte.Jaune, "Questions", Big(w.Answered), "répondues", has && w.Rate is { } rate ? $"{Math.Round(rate * 100)} % de réussite" : "—"));
         var card = Charte.Card3(strip, padding: 18);

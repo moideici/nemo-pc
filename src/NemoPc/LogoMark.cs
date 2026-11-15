@@ -78,7 +78,7 @@ internal sealed class LogoMark : Grid
     private static FormattedText Measure(string text, Typeface typeface, double size) =>
         new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, size, Brushes.Black, 1.0);
 
-    private static bool Animated => SystemParameters.ClientAreaAnimation;
+    private static bool Animated => Motion.Enabled; // réglage Windows ET « Réduire les animations » de l'app
 
     public void React(LogoReaction kind)
     {
