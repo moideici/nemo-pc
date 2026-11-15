@@ -177,6 +177,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   prompt serveur, plus recopiés dans l'app (environ 450 à 550 caractères ; le prompt sans commande, repli du menu, environ 750 au lieu de 2 000 à 3 000).
   Le PC ouvre la **première** session publiée (10 s sans nouvelle publication, ou le lien du créneau, où le premier lien gagne) :
   le prompt demande donc de compléter la séance avant l'unique `publish_session` et de ne pas republier, même si `sessionLength.short`.
+  Le `dryRun` du serveur vérifie aussi la **composition** (leçon complète sur une notion non maîtrisée, études de document tirées des cours de l'élève, voir nemo-https `docs/lecons-completes-documents.md`) : la règle le rappelle, pour corriger avant l'unique publication.
 - **Assistant sans modèle** : ouvre Claude ou ChatGPT dans Nemo sans remplir ni envoyer de message. La détection
   de publication reste active. Après « Retour à l'assistant », elle reprend pour permettre de demander un autre test.
   Les liens d'anciens exercices et les boutons ChatGPT restent utilisables pendant toute la conversation.
