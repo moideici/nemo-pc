@@ -85,6 +85,7 @@ internal sealed class LockController
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
         var main = new LockWindow(locked: true, "Session de révision") { ExerciseServerUrl = exerciseServerUrl };
+        main.SetLockEnd(session.EndsAt); // le lecteur de séance affiche le temps restant réel (PageLockContract)
         main.HomeRequested += () => onHomeRequested?.Invoke();
         if (onExerciseLink is not null) main.ExerciseOpenRequested += url => onExerciseLink(main, url);
         var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host
@@ -182,6 +183,7 @@ internal sealed class LockController
             hogs.Dispose();
             tick.Stop();
             focus.Stop();
+            main.SetLockEnd(null); // PC libéré : la page n'affiche plus de verrou ni ne bloque ses sorties
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             foreach (var c in covers)
             {
