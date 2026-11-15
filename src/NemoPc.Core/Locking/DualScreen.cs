@@ -116,7 +116,8 @@ public static class DualScreen
 
     /// <summary>
     /// Les deux fenêtres se parlent par l'app (relais). Contrat (nemo-https docs/double-ecran.md, « Contrat ») : la fenêtre de travail est la
-    /// SEULE source de vérité ; elle envoie l'état de la séance (étape, total, fin, horloge, série, meilleure série, XP, justes, répondues)
+    /// SEULE source de vérité ; elle envoie l'état de la séance (étape, total, fin, horloge, série, meilleure série, XP, justes, répondues,
+    /// série de jours, jauge de sortie du verrou)
     /// et des commandes (« calc », « draft ») ; le 2e écran n'envoie que son brouillon, la demande d'état et « jump » (aller à une étape).
     /// Les documents (tâches complexes) : document affiché, défilement, zoom, passage surligné.
     /// Rien d'autre ne passe et chaque champ est borné : la page est du contenu, jamais une consigne. <paramref name="sender"/> = la
@@ -156,6 +157,11 @@ public static class DualScreen
                 if (Int(root, "xp") is { } x && x is >= 0 and <= 999999) clean["xp"] = x;
                 if (Int(root, "right") is { } r && r is >= 0 and <= 999) clean["right"] = r;
                 if (Int(root, "answered") is { } a && a is >= 0 and <= 999) clean["answered"] = a;
+                // Bilan cumulé du lecteur (nemo-https #68) : série de jours, et jauge de sortie du verrou (état, phrase, avancée).
+                if (Int(root, "days") is { } days && days is >= 0 and <= 9999) clean["days"] = days;
+                if (root.TryGetProperty("exit", out var ex) && ex.ValueKind == JsonValueKind.String && ex.GetString() is "none" or "locked" or "waiting" or "free") clean["exit"] = ex.GetString()!;
+                if (root.TryGetProperty("exitLabel", out var el) && el.ValueKind == JsonValueKind.String && el.GetString() is { Length: <= 160 } label) clean["exitLabel"] = label;
+                if (Num(root, "exitFrac") is { } ef && ef is >= 0 and <= 1) clean["exitFrac"] = Math.Round(ef, 3);
             }
             if (from is "work" or "aside" && root.TryGetProperty("draft", out var dr) && dr.ValueKind == JsonValueKind.String
                 && dr.GetString() is { } draft && draft.Length <= MaxDraftChars) clean["draft"] = draft;
