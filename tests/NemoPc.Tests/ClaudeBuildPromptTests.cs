@@ -13,15 +13,84 @@ public class ClaudeBuildPromptTests
 
     /// <summary>L'appel du tool « brief » contient la matière ; la retirer redonne le texte sans matière (la consigne reste purement additive).</summary>
     private static string StripSubjectArgs(string text, string subject) =>
-        text.Replace($",\"subject\":\"{subject}\"", "")
-            .Replace($"\"subject\":\"{subject}\"", "")
-            .Replace($"\"subjects\":[\"{subject}\"]", "");
+        text.Replace($"\"subject\":\"{subject}\",", "")
+            .Replace($",\"subject\":\"{subject}\"", "")
+            .Replace($"\"subjects\":[\"{subject}\"],", "");
 
     public static TheoryData<BuildReason> AllReasons()
     {
         var data = new TheoryData<BuildReason>();
         foreach (var reason in Enum.GetValues<BuildReason>()) data.Add(reason);
         return data;
+    }
+
+    private static int Count(string text, string part)
+    {
+        var n = 0;
+        for (var i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + part.Length, StringComparison.Ordinal)) n++;
+        return n;
+    }
+
+    /// <summary>Les deux variantes, avec tous les arguments possibles : ce que les invariants ci-dessous doivent tenir dans le pire cas.</summary>
+    private static IEnumerable<string> BothVariants(BuildReason reason) =>
+    [
+        ClaudeBuildPrompt.BuildCommandPromptText(reason, 45, EndsAt, "Histoire-Géographie", "Histoire : la Révolution", "2026-09-28T15:10"),
+        ClaudeBuildPrompt.BuildLongPromptText(reason, 45, EndsAt, "Histoire-Géographie", "Histoire : la Révolution", "2026-09-28T15:10"),
+    ];
+
+    [Theory]
+    [MemberData(nameof(AllReasons))]
+    public void La_regle_de_publication_est_ecrite_une_seule_fois_et_ne_contredit_ni_le_contrat_ni_le_serveur(BuildReason reason)
+    {
+        foreach (var text in BothVariants(reason))
+        {
+            Assert.Equal(1, Count(text, ClaudeBuildPrompt.PublishRule));
+            Assert.Equal(1, Count(text, "UN SEUL"));
+            Assert.Equal(1, Count(text, "PREMIÈRE session publiée"));
+            Assert.DoesNotContain("TOUT PREMIER", text); // l'ancien paragraphe, répété deux fois par prompt
+            // le serveur fait republier quand sessionLength.short : le PC ne verrait pas la 2e version, on le dit une fois
+            Assert.Contains("dryRun true", text);
+            Assert.Contains("Ne republie pas.", text);
+            Assert.DoesNotContain(")", ClaudeBuildPrompt.PublishRule); // voir AssistantSite.Adapt (repli entre parenthèses)
+            // « application d'abord, QCM ≤ 30 % » (contrat serveur) : plus aucune priorité donnée aux QCM
+            Assert.DoesNotContain("blind en priorité", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("QCM blind", text, StringComparison.OrdinalIgnoreCase);
+            // règles déjà portées par le brief et le prompt serveur : pas recopiées ici
+            Assert.DoesNotContain("Attention qualité", text);
+            Assert.DoesNotContain("AUTO-SUFFISANTE", text);
+            Assert.DoesNotContain("suggest_variation", text);
+            Assert.DoesNotContain("Construis une session en au moins 5 parties", text);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(AllReasons))]
+    public void Chaque_prompt_passe_l_appareil_et_le_creneau_et_reste_court(BuildReason reason)
+    {
+        var command = ClaudeBuildPrompt.BuildCommandPromptText(reason, 45, EndsAt, "Histoire-Géographie", "Histoire : la Révolution", "2026-09-28T15:10");
+        var longer = ClaudeBuildPrompt.BuildLongPromptText(reason, 45, EndsAt, "Histoire-Géographie", "Histoire : la Révolution", "2026-09-28T15:10");
+        Assert.Contains(" appareil:pc", command);
+        Assert.Contains(" creneau:2026-09-28T15:10", command);
+        foreach (var text in new[] { command, longer })
+        {
+            Assert.Contains("\"device\":\"pc\"", text);
+            Assert.Contains("\"slot\":\"2026-09-28T15:10\"", text);
+            Assert.EndsWith("\n\nPrécisions éventuelles : ", text);
+        }
+        // bornes : avant cette refonte, ~450 caractères (commande) et 2 000 à 3 000 (sans commande)
+        Assert.True(command.Length <= 700, $"commande trop longue ({command.Length})");
+        Assert.True(longer.Length <= 900, $"prompt sans commande trop long ({longer.Length})");
+    }
+
+    [Theory]
+    [InlineData(BuildReason.Scheduled)]
+    [InlineData(BuildReason.FreeNormal)]
+    public void La_duree_cible_part_dans_la_commande_et_dans_le_brief(BuildReason reason)
+    {
+        Assert.Contains("/nemo-prompt-full minutes:40 ", ClaudeBuildPrompt.BuildCommandPromptText(reason, 40, EndsAt, null));
+        Assert.Contains("prepare_full_session({\"minutes\":40,", ClaudeBuildPrompt.BuildCommandPromptText(reason, 40, EndsAt, null));
+        Assert.Contains("prepare_full_session({\"minutes\":40,", ClaudeBuildPrompt.BuildLongPromptText(reason, 40, EndsAt));
+        Assert.Contains("~40 min", ClaudeBuildPrompt.BuildLongPromptText(reason, 40, EndsAt));
     }
 
     [Theory]
@@ -31,26 +100,25 @@ public class ClaudeBuildPromptTests
         var plain = ClaudeBuildPrompt.BuildLongPromptText(reason, 30, EndsAt);
 
         Assert.DoesNotContain("uniquement sur la matière", plain);
+        Assert.DoesNotContain("slot", plain);
         // null, vide ou blanc : même texte, au caractère près
         Assert.Equal(plain, ClaudeBuildPrompt.BuildLongPromptText(reason, 30, EndsAt, null));
         Assert.Equal(plain, ClaudeBuildPrompt.BuildLongPromptText(reason, 30, EndsAt, ""));
         Assert.Equal(plain, ClaudeBuildPrompt.BuildLongPromptText(reason, 30, EndsAt, "  \n "));
+        Assert.Equal(plain, ClaudeBuildPrompt.BuildLongPromptText(reason, 30, EndsAt, null, null, " "));
         Assert.Equal("", ClaudeBuildPrompt.SubjectInstruction(null));
     }
 
     [Fact]
     public void Sans_matiere_les_deux_prompts_de_session_gardent_exactement_leur_debut_et_leur_fin()
     {
-        // Épingle l'endroit précis où la consigne de matière s'insère : sans matière, RIEN entre le contexte et les parties.
         var free = ClaudeBuildPrompt.BuildLongPromptText(BuildReason.FreeNormal, 30, EndsAt);
-        Assert.StartsWith("Je veux faire une session de révision complète (~30 min).\n\nCommence par appeler prepare_full_session({\"minutes\":30}) sur le MCP nemo : ", free);
-        Assert.Contains("\n\nConstruis une session en au moins 5 parties, dans cet ordre :\n", free);
+        Assert.StartsWith("Je veux faire une session de révision complète (~30 min).\n\nCommence par appeler prepare_full_session({\"minutes\":30,\"device\":\"pc\"}) sur le MCP nemo : ", free);
         Assert.EndsWith("\n\nPrécisions éventuelles : ", free);
 
         var scheduled = ClaudeBuildPrompt.BuildLongPromptText(BuildReason.Scheduled, 40, EndsAt);
         Assert.StartsWith("C'est l'heure de ma session de révision programmée (~40 min, jusqu'à ", scheduled);
-        Assert.Contains($"jusqu'à {EndsAt.ToLocalTime():HH:mm}).\n\nCommence par appeler prepare_full_session({{\"minutes\":40}})", scheduled);
-        Assert.Contains("\n\nConstruis une session en au moins 5 parties", scheduled);
+        Assert.Contains($"jusqu'à {EndsAt.ToLocalTime():HH:mm}).\n\nCommence par appeler prepare_full_session({{\"minutes\":40,\"device\":\"pc\"}})", scheduled);
         Assert.EndsWith("\n\nPrécisions éventuelles : ", scheduled);
     }
 
@@ -62,40 +130,32 @@ public class ClaudeBuildPromptTests
         var withSubject = ClaudeBuildPrompt.BuildLongPromptText(reason, 30, EndsAt, "Physique-Chimie");
 
         Assert.Contains(SubjectPhrase + "Physique-Chimie.", withSubject);
+        Assert.Contains("aucune autre", withSubject);
         Assert.NotEqual(plain, withSubject);
         // retirer exactement la consigne redonne le texte d'avant : elle est purement additive
         Assert.Equal(plain, StripSubjectArgs(withSubject.Replace(ClaudeBuildPrompt.SubjectInstruction("Physique-Chimie"), ""), "Physique-Chimie"));
-        // et elle vient avant les consignes de construction, pas noyée après elles
-        Assert.True(withSubject.IndexOf(SubjectPhrase, StringComparison.Ordinal) < withSubject.IndexOf("Attention qualité", StringComparison.Ordinal));
         // et elle précède l'appel au tool brief, qui reçoit la même matière (le brief se restreint dès l'appel)
         Assert.True(withSubject.IndexOf(SubjectPhrase, StringComparison.Ordinal) < withSubject.IndexOf("Commence par appeler", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData(BuildReason.Scheduled, "prepare_full_session({\"minutes\":30})", "suggest_focus")]
-    [InlineData(BuildReason.FreeNormal, "prepare_full_session({\"minutes\":30})", "suggest_focus")]
-    [InlineData(BuildReason.EarlyStopRestart, "prepare_restart({\"mode\":\"easier\"})", "create_followup_exercise")]
-    [InlineData(BuildReason.CompletionRestart, "prepare_restart({\"mode\":\"deeper\"})", "create_followup_exercise")]
-    [InlineData(BuildReason.ReviewToday, "prepare_review_today({})", "list_recent_course_changes")]
-    [InlineData(BuildReason.DeepDive, "prepare_deep_dive({})", "get_grades")]
-    public void Chaque_prompt_demande_d_abord_le_tool_brief_qui_lui_correspond_avec_un_repli(BuildReason reason, string call, string fallback)
+    [InlineData(BuildReason.Scheduled, "prepare_full_session({\"minutes\":30,\"device\":\"pc\"})")]
+    [InlineData(BuildReason.FreeNormal, "prepare_full_session({\"minutes\":30,\"device\":\"pc\"})")]
+    [InlineData(BuildReason.EarlyStopRestart, "prepare_restart({\"mode\":\"easier\",\"device\":\"pc\"})")]
+    [InlineData(BuildReason.CompletionRestart, "prepare_restart({\"mode\":\"deeper\",\"device\":\"pc\"})")]
+    [InlineData(BuildReason.ReviewToday, "prepare_review_today({\"device\":\"pc\"})")]
+    [InlineData(BuildReason.DeepDive, "prepare_deep_dive({\"device\":\"pc\"})")]
+    public void Chaque_prompt_demande_d_abord_le_tool_brief_qui_lui_correspond(BuildReason reason, string call)
     {
         var text = ClaudeBuildPrompt.BuildLongPromptText(reason, 30, EndsAt);
         Assert.Contains($"Commence par appeler {call} sur le MCP nemo", text);
-        Assert.Contains("Ne refais pas ces lectures à la main", text);
-        Assert.Contains("S'il est indisponible, repli : ", text);
-        Assert.Contains(fallback, text);
-        // l'ancienne consigne « fais tes propres appels » a disparu ; la règle du UN SEUL publish reste martelée
         Assert.DoesNotContain("Utilise le MCP nemo", text);
-        Assert.Contains("UN SEUL", text);
-        // « approfondir » a sa propre consigne de publication (publish_session en un seul appel), sans le paragraphe d'explication
-        if (reason != BuildReason.DeepDive) Assert.Contains("Nemo PC bascule sur le TOUT PREMIER contenu publié", text);
     }
 
     [Theory]
-    [InlineData(BuildReason.Scheduled, "prepare_full_session({\"minutes\":30,\"subject\":\"Histoire-Géographie\"})")]
-    [InlineData(BuildReason.ReviewToday, "prepare_review_today({\"subject\":\"Histoire-Géographie\"})")]
-    [InlineData(BuildReason.DeepDive, "prepare_deep_dive({\"subjects\":[\"Histoire-Géographie\"]})")]
+    [InlineData(BuildReason.Scheduled, "prepare_full_session({\"minutes\":30,\"subject\":\"Histoire-Géographie\",\"device\":\"pc\"})")]
+    [InlineData(BuildReason.ReviewToday, "prepare_review_today({\"subject\":\"Histoire-Géographie\",\"device\":\"pc\"})")]
+    [InlineData(BuildReason.DeepDive, "prepare_deep_dive({\"subjects\":[\"Histoire-Géographie\"],\"device\":\"pc\"})")]
     public void La_matiere_demandee_est_passee_au_tool_brief_accents_conserves(BuildReason reason, string call)
     {
         var text = ClaudeBuildPrompt.BuildLongPromptText(reason, 30, EndsAt, "  Histoire-Géographie ");
@@ -110,18 +170,8 @@ public class ClaudeBuildPromptTests
         var parsed = JsonDocument.Parse(json).RootElement; // du JSON valide, quelle que soit la matière
         Assert.Equal(45, parsed.GetProperty("minutes").GetInt32());
         Assert.Equal("Maths \"avancées\"\nligne 2", parsed.GetProperty("subject").GetString());
-        Assert.Contains("avancées", json); // pas de \u00E9 : lisible par Claude
+        Assert.Contains("avancées", json); // pas de é : lisible par Claude
         Assert.Equal("prepare_x({})", ClaudeBuildPrompt.ToolCall("prepare_x", ("a", null)));
-    }
-
-    [Theory]
-    [InlineData(BuildReason.Scheduled)]
-    [InlineData(BuildReason.FreeNormal)]
-    public void La_consigne_de_matiere_precede_la_liste_des_parties_qu_elle_restreint(BuildReason reason)
-    {
-        var text = ClaudeBuildPrompt.BuildLongPromptText(reason, 30, EndsAt, "Histoire");
-        Assert.True(text.IndexOf(SubjectPhrase, StringComparison.Ordinal) < text.IndexOf("Construis une session en au moins 5 parties", StringComparison.Ordinal));
-        Assert.Contains("aucune autre", text); // contredit explicitement les parties « multi-matière »
     }
 
     [Fact]
@@ -136,7 +186,7 @@ public class ClaudeBuildPromptTests
     }
 }
 
-/// <summary>Les prompts COURTS (par défaut) : la commande /nemo-prompt-… + un repli d'une ligne ; le long prompt reste en repli.</summary>
+/// <summary>Les prompts COURTS (par défaut) : la commande /nemo-prompt-… + un repli d'une ligne et la règle de publication ; le prompt sans commande reste en repli.</summary>
 [Collection("ClaudePrompt")]
 public class ClaudeCommandPromptTests
 {
@@ -149,7 +199,7 @@ public class ClaudeCommandPromptTests
         var free = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 45, EndsAt, "Maths");
         Assert.StartsWith("/nemo-prompt-full minutes:45 matiere:Maths appareil:pc\n\n", free);
         Assert.EndsWith("\n\nPrécisions éventuelles : ", free);
-        Assert.True(free.Length < 700, $"court ({free.Length})");
+        Assert.True(free.Length <= 750, $"court ({free.Length})");
         Assert.DoesNotContain("Construis une session en au moins 5 parties", free);
     }
 
@@ -165,7 +215,7 @@ public class ClaudeCommandPromptTests
         Assert.StartsWith(command + " appareil:pc\n\n", text);
         Assert.Contains($"appelle {call} sur le MCP nemo", text);
         Assert.Contains("UN SEUL appel de publication", text, StringComparison.Ordinal);
-        Assert.Contains("Nemo PC ne voit que le TOUT PREMIER contenu publié", text);
+        Assert.Contains(ClaudeBuildPrompt.PublishRule, text);
     }
 
     [Fact]

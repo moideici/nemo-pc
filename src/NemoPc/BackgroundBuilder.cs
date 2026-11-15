@@ -24,8 +24,8 @@ internal sealed class BackgroundBuilder
         string? slot = null)
     {
         // Fournisseur natif choisi et prêt : aucune fenêtre, même cachée. En cas d'échec, on retombe sur le site de l'assistant ci-dessous.
-        // `slot` : le créneau du planning, transmis à Claude (voir ClaudeBuildPrompt.WithSlot) pour que les autres appareils ouvrent CETTE session.
-        var written = ClaudeBuildPrompt.WithSlot(ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject), slot);
+        // `slot` : le créneau du planning, passé à la commande (`creneau:`) et au brief (`slot`) pour que les autres appareils ouvrent CETTE session.
+        var written = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject, slot: slot);
         using (var native = NativeBuildRun.TryStart(written, background: true))
         {
             if (native is not null)

@@ -98,13 +98,15 @@ public class SharedSlotsTests
     }
 
     [Fact]
-    public void Le_creneau_part_avec_la_demande_a_claude_sans_deplacer_la_commande_ni_la_fin()
+    public void Le_creneau_part_dans_la_commande_et_dans_l_appel_du_brief_sans_deplacer_la_fin()
     {
-        var prompt = "/nemo-prompt-full minutes:30\n\nSuite du prompt.\n\nPrécisions éventuelles : ";
-        var withSlot = NemoPc.ClaudeBuildPrompt.WithSlot(prompt, "2026-10-25T17:00");
-        Assert.StartsWith("/nemo-prompt-full minutes:30\n\nCréneau du planning : passe slot:\"2026-10-25T17:00\"", withSlot);
-        Assert.EndsWith("Précisions éventuelles : ", withSlot);
-        Assert.Equal(prompt, NemoPc.ClaudeBuildPrompt.WithSlot(prompt, null));
-        Assert.Equal(prompt, NemoPc.ClaudeBuildPrompt.WithSlot(prompt, "  "));
+        var prompt = NemoPc.ClaudeBuildPrompt.BuildCommandPromptText(NemoPc.Core.Models.BuildReason.FreeNormal, 30, DateTimeOffset.Now, null, slot: " 2026-10-25T17:00 ");
+        Assert.StartsWith("/nemo-prompt-full minutes:30 appareil:pc creneau:2026-10-25T17:00\n\n", prompt);
+        Assert.Contains("prepare_full_session({\"minutes\":30,\"device\":\"pc\",\"slot\":\"2026-10-25T17:00\"})", prompt);
+        Assert.EndsWith("Précisions éventuelles : ", prompt);
+        var plain = NemoPc.ClaudeBuildPrompt.BuildCommandPromptText(NemoPc.Core.Models.BuildReason.FreeNormal, 30, DateTimeOffset.Now, null);
+        Assert.Equal(plain, NemoPc.ClaudeBuildPrompt.BuildCommandPromptText(NemoPc.Core.Models.BuildReason.FreeNormal, 30, DateTimeOffset.Now, null, slot: "  "));
+        Assert.DoesNotContain("creneau", plain);
+        Assert.DoesNotContain("slot", plain);
     }
 }
