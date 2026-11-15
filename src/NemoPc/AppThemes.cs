@@ -6,7 +6,7 @@ namespace NemoPc;
 /// <summary>
 /// Le thème d'écran de l'app : lit le choix (« auto » ou un thème) et la dernière série de jours connue dans les préférences locales, résout le thème à appliquer
 /// (<see cref="NativeThemes.Resolve"/>) et le donne à <see cref="Charte"/>. Appelé au lancement (la série vient du cache), quand les chiffres de l'accueil arrivent
-/// (<c>streakDays</c> de /api/me/overview), quand le choix change et au changement de jour (un thème de fête, voir <see cref="NativeThemeEvents"/>, passe au-dessus de tous les autres
+/// (<c>streak</c> de /api/me/overview, la série du jeu), quand le choix change et au changement de jour (un thème de fête, voir <see cref="NativeThemeEvents"/>, passe au-dessus de tous les autres
 /// tant que « Thèmes de fête automatiques » est actif).
 /// </summary>
 internal static class AppThemes

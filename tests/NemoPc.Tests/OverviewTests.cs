@@ -45,6 +45,18 @@ public class OverviewTests
     }
 
     [Fact]
+    public void La_serie_est_celle_du_jeu_avec_ses_repos_et_repli_sur_l_ancien_champ()
+    {
+        // Le serveur donne `streak` (série du jeu) ; `streakDays` n'est que son ancien nom. Un serveur plus ancien n'a que `streakDays`.
+        var o = Overview.Parse("""{ "streak": 8, "streakDays": 3, "rest": 1 }""");
+        Assert.Equal(8, o.StreakDays);
+        Assert.Equal(1, o.Rest);
+        Assert.Equal(3, Overview.Parse("""{ "streakDays": 3 }""").StreakDays);
+        Assert.Equal(0, Overview.Parse("""{ "streak": -2 }""").StreakDays);
+        Assert.NotEqual(Overview.Parse("""{ "streak": 8, "rest": 0 }""").Signature, Overview.Parse("""{ "streak": 8, "rest": 1 }""").Signature);
+    }
+
+    [Fact]
     public void Les_matieres_sans_nom_sont_ecartees_et_la_couleur_reste_dans_la_palette()
     {
         var o = Overview.Parse(Full);

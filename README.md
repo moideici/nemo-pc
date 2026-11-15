@@ -147,7 +147,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Thèmes d'écran natifs** : le catalogue du site (`nemo-https/src/themes.js`, 18 thèmes, dont Sobre accessible dès le jour 0, paliers de **série de jours** : 0, 1, 3, 5, 7, 10, 14, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200) porté en C# pur et testé
   (`Core/Startup/NativeThemes.cs` : `Resolve(choix, série)` = « auto » (dernier débloqué) ou un thème précis tant qu'il est débloqué, `Style` traduit les variables CSS --bg --bg-card --text --text-secondary --line
   --border --accent --on-accent --accent-bg --radius --stroke --shadow et les polices). `Charte` applique couleurs, rayon, trait, ombre dure et polices (`Charte.ApplyTheme`, `AppThemes`) ; l'accueil et les
-  réglages se redessinent à chaud, les autres fenêtres (séance, verrou…) prennent le thème à leur prochaine ouverture. La série vient de `streakDays` (/api/me/overview), gardée dans
+  réglages se redessinent à chaud, les autres fenêtres (séance, verrou…) prennent le thème à leur prochaine ouverture. La série vient de `streak` (/api/me/overview, la série du jeu ; repli sur l'ancien `streakDays`), gardée dans
   `local-prefs.json` (`streakDays`, `themeChoice`) pour s'appliquer dès le lancement. **Réglages → Apparence** : Auto ou un thème (aperçu peint, verrou « encore N jours »). Limites : une ombre floue
   (néon, cosmos) devient « sans ombre », les fonds quadrillés ou dégradés ne sont pas repris, Phiby (page web) garde ses couleurs.
 - **Thèmes de fête automatiques** : les 21 fêtes du site (`nemo-https/src/themeEvents.js` : Nouvel an, Épiphanie, Nouvel an chinois, Saint-Valentin, Mardi gras, Pi Day, Saint-Patrick, Printemps,
@@ -162,7 +162,10 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   questions) et l'**activité sur 14 jours** à droite de la session. En dessous : les **matières en liste** (score, tendance, bouton « Réviser »)
   et les tuiles **Phiby** (question envoyée depuis l'accueil) et **aujourd'hui** (prochaine séance avec compte à rebours, prochain contrôle, bilan, notions à revoir, raccourcis).
   L'ancienne disposition « une carte par matière et aujourd'hui à droite de la session » est remplacée. Les chiffres
-  viennent de `GET /api/me/overview` (les mêmes que le site et le téléphone), relus chaque minute ; sans eux (serveur ancien ou injoignable) la session
+  viennent de `GET /api/me/overview` (les mêmes que le site et le téléphone), relus chaque minute. **Une seule série** : la carte Série montre la série
+  du jeu (`streak`, avec « N repos sur 2 cette semaine »), la même que l'accueil du site, la pastille et /jalons ; les notions à revoir (`due`, « Revoir
+  aujourd'hui (N) ») sont le `due` de `GET /api/review/today`, qui compte aussi les notions des séances (sources `cards:<matière>`, que
+  `POST /api/review/start {listId}` sait lancer) ; sans eux (serveur ancien ou injoignable) la session
   reste disponible. Code : `HomeDashboard.cs`, `RingMark.cs`, `Api/Overview.cs` ; aperçu sans serveur : `NemoPc.exe --preview home --shot accueil.png`
   (en PowerShell, `$env:NEMO_PREVIEW_SCROLL = '1000'` pour voir le bas).
   `SubjectCleaner` fusionne les variantes de matières, écarte les libellés génériques et limite l'affichage à 12 matières sans supprimer les données serveur.
