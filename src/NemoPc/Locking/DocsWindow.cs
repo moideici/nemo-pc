@@ -10,8 +10,10 @@ using Forms = System.Windows.Forms;
 namespace NemoPc.Locking;
 
 /// <summary>
-/// Écran « énoncé et documents » d'une tâche complexe : prend la place de la couverture sur le second écran, affiche la MÊME
-/// page d'exercice avec #pane=docs (la page ne montre alors que les documents, en grand). Même règle que la fenêtre
+/// 2e écran : prend la place de la couverture et affiche la MÊME page d'exercice avec #pane=docs (tâche complexe : l'énoncé
+/// et les documents, en grand) ou #pane=aside (exercice ordinaire : suivi de la séance et outils). Le rôle peut changer sans
+/// fermer la fenêtre (<see cref="SetRoleAsync"/>) : pas de clignotement d'une étape à l'autre. La page n'y envoie rien au
+/// serveur (garde de nemo-https, templates/dualGuard.js). Même règle que la fenêtre
 /// principale : un seul hôte, aucune nouvelle fenêtre, pas de raccourcis du navigateur. Les deux fenêtres ne se parlent
 /// que par l'app (relais borné, voir <see cref="DualScreen.SanitizeSync"/>).
 /// </summary>
@@ -21,10 +23,13 @@ internal sealed class DocsWindow : Window
     private readonly WebView2 _web = new();
     private string _allowedHost = "";
     private bool _closed;
+    private string? _roleScript;
+    private TaskCompletionSource<bool> _load = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public DocsWindow(Forms.Screen screen)
+    public DocsWindow(Forms.Screen screen, SideRole role)
     {
         _screen = screen;
+        Role = role;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         Topmost = true;
@@ -38,6 +43,8 @@ internal sealed class DocsWindow : Window
 
     public bool AllowClose { get; set; }
     public string DeviceName => _screen.DeviceName;
+    /// <summary>Ce que montre la fenêtre : documents ou outils.</summary>
+    public SideRole Role { get; private set; }
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
     /// <summary>La fenêtre a un document chargé (sinon la couverture reste le plus sûr).</summary>
@@ -52,10 +59,14 @@ internal sealed class DocsWindow : Window
 
     public void ApplyBounds()
     {
-        var hwnd = Handle;
-        if (hwnd == IntPtr.Zero) return;
-        var b = _screen.Bounds;
-        NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, b.X, b.Y, b.Width, b.Height, NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_NOACTIVATE);
+        ScreenFit.Apply(Handle, _screen.DeviceName);
+    }
+    // Fenêtre passée sur un écran à autre échelle (125 % / 150 %…) : Windows la redimensionne APRÈS notre SetWindowPos
+    // (WM_DPICHANGED) ; sans ce rappel elle dépassait de l'écran — bas de page invisible et défilement hors d'atteinte.
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        Dispatcher.BeginInvoke(ApplyBounds);
     }
 
     public async Task InitializeAsync(string allowedHost)
@@ -72,7 +83,7 @@ internal sealed class DocsWindow : Window
         core.Settings.IsZoomControlEnabled = false;
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
         await core.AddScriptToExecuteOnDocumentCreatedAsync(WebShim.Script);
-        await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__nemoDualInit={role:'docs',available:true};");
+        _roleScript = await core.AddScriptToExecuteOnDocumentCreatedAsync(RoleScript(Role));
         core.WebMessageReceived += OnWebMessage;
         core.NewWindowRequested += (_, e) => e.Handled = true;
         core.NavigationStarting += (_, e) =>
@@ -80,14 +91,35 @@ internal sealed class DocsWindow : Window
             if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && uri.Scheme != "about" &&
                 !string.Equals(uri.Host, _allowedHost, StringComparison.OrdinalIgnoreCase)) e.Cancel = true;
         };
-        core.NavigationCompleted += (_, e) => Ready = e.IsSuccess;
+        core.NavigationCompleted += (_, e) => { Ready = e.IsSuccess; _load.TrySetResult(e.IsSuccess); };
         core.ProcessFailed += (_, _) => Dispatcher.BeginInvoke(() => { if (!_closed) _web.Reload(); });
     }
+
+    private static string RoleScript(SideRole role) => $"window.__nemoDualInit={{role:'{DualScreen.RoleName(role)}',available:true}};";
 
     public void Navigate(string url)
     {
         if (_closed || _web.CoreWebView2 is null) return;
+        _load = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _web.CoreWebView2.Navigate(url);
+    }
+
+    /// <summary>Charge l'adresse et attend la fin du chargement (vrai si la page est là), au plus <paramref name="timeout"/>.</summary>
+    public async Task<bool> NavigateAndWaitAsync(string url, TimeSpan timeout)
+    {
+        Navigate(url);
+        var load = _load.Task;
+        return await Task.WhenAny(load, Task.Delay(timeout)) == load && await load;
+    }
+
+    /// <summary>Change ce que montre la fenêtre (documents ↔ outils) ; la page suivante naît avec le nouveau rôle.</summary>
+    public async Task SetRoleAsync(SideRole role)
+    {
+        if (_closed || role == Role) return;
+        Role = role;
+        if (_web.CoreWebView2 is not { } core) return;
+        if (_roleScript is not null) core.RemoveScriptToExecuteOnDocumentCreated(_roleScript);
+        _roleScript = await core.AddScriptToExecuteOnDocumentCreatedAsync(RoleScript(role));
     }
 
     /// <summary>Relaie à la page des documents un changement venu de la page de travail (déjà nettoyé).</summary>

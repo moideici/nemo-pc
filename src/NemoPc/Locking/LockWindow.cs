@@ -250,6 +250,8 @@ internal sealed class LockWindow : Window
     public event Action? BackToClaudeRequested;
     /// <summary>La page dit ce qu'elle est : tâche simple ou tâche complexe sur documents (événement « workspace »).</summary>
     public event Action<WorkspaceKind>? WorkspaceReceived;
+    /// <summary>Une nouvelle page commence à se charger dans la fenêtre principale (navigation acceptée).</summary>
+    public event Action? PageNavigating;
     /// <summary>La page de travail a changé quelque chose que la page des documents doit suivre (JSON déjà borné).</summary>
     public event Action<string>? DualSyncReceived;
     /// <summary>« Tout regrouper sur un écran » cliqué dans la page de travail.</summary>
@@ -410,6 +412,8 @@ internal sealed class LockWindow : Window
             // Chaque nouvelle page redit si elle a son bandeau de jeu (événement « stage ») : d'ici là, bandeau natif complet.
             if (_pageGameBar) Dispatcher.BeginInvoke(() => SetPageGameBar(false));
             if (_pageShowsLock) Dispatcher.BeginInvoke(() => SetPageShowsLock(false));
+            // Et redit si elle est une tâche complexe (événement « workspace ») : d'ici là, page ordinaire.
+            Dispatcher.BeginInvoke(() => PageNavigating?.Invoke());
         };
         core.NavigationCompleted += OnNavigationCompleted;
         core.ProcessFailed += (_, e) =>
@@ -478,10 +482,15 @@ internal sealed class LockWindow : Window
     /// <summary>Recouvre exactement l'écran (barre des tâches comprise), au pixel près.</summary>
     public void ApplyBounds()
     {
-        var hwnd = Handle;
-        if (hwnd == IntPtr.Zero || _screen is null) return;
-        var b = _screen.Bounds;
-        NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, b.X, b.Y, b.Width, b.Height, NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_NOACTIVATE);
+        if (_screen is null) return;
+        ScreenFit.Apply(Handle, _screen.DeviceName);
+    }
+    // Fenêtre passée sur un écran à autre échelle (125 % / 150 %…) : Windows la redimensionne APRÈS notre SetWindowPos
+    // (WM_DPICHANGED) ; sans ce rappel elle dépassait de l'écran — bas de page invisible et défilement hors d'atteinte.
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        Dispatcher.BeginInvoke(ApplyBounds);
     }
 
     public void Navigate(string url)

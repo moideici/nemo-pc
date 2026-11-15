@@ -389,16 +389,24 @@ Pendant une session verrouillée, rien de ce qui tourne derrière la page de ré
 - **Autre programme avec fenêtre** qui reste à 50 % du processeur ou plus pendant 3 minutes de suite : fermeture douce (il peut proposer d'enregistrer), forcée seulement s'il tourne encore et reste lourd.
 - **Jamais touchés** : système, sécurité, Nemo et son affichage, terminal, outils de travail (éditeurs, `node`, `dotnet`, `git`, assistants). Un nom de processus par ligne dans `hog-exceptions.txt` (dossier de données de l'app) ajoute des exceptions (`#` pour un commentaire).
 - Actif seulement pendant le verrou ; arrêté à la libération. Chaque action est écrite au journal.
-## Double écran des tâches complexes (14/11/2026)
+## Double écran et écran unique (15/11/2026)
 
-Une tâche complexe sur documents (problème avec énoncé, 2 à 4 documents et une réponse) se lit mal en alternant des onglets. Avec **deux écrans**, le travail reste sur l'écran principal et **l'énoncé et les documents passent sur l'autre écran** (le plus grand si plusieurs) ; les écrans en trop restent des couvertures. Rien n'est jamais ajouté pour les autres exercices : QCM, calcul, formule, leçon… gardent un seul écran, l'autre reste la couverture.
+Règles décidées avec l'élève (elles remplacent « double écran des tâches complexes » du 14/11) :
 
-- **Qui décide** : la page. Elle annonce `workspace("problem")` quand elle est une tâche complexe, `workspace("single")` sinon. Avec un seul écran, ou si l'élève a cliqué « Tout regrouper », rien ne change : la page se range avec ses onglets Documents / Travail.
-- **Fenêtre des documents** (`Locking/DocsWindow.cs`) : la même page d'exercice avec `#pane=docs` (l'adresse part de l'URL courante de confiance, jamais d'une adresse fournie par la page), mêmes protections que la fenêtre principale (un seul hôte, aucune nouvelle fenêtre, pas de raccourcis du navigateur). Elle remplace la couverture seulement une fois chargée ; si elle ne s'ouvre pas, tout est regroupé sur l'écran principal (jamais d'élève sans énoncé).
-- **Synchronisation** : les deux pages se parlent par l'app (relais borné et nettoyé par `DualScreen.SanitizeSync` : document affiché, étape, défilement, zoom, passage surligné, 2 Ko max). Citer « document 2 » dans la réponse affiche ce document sur l'autre écran.
-- **Branchement/débranchement** en pleine session : le plan est recalculé (écran retiré → tout est regroupé ; écran ajouté → « Séparer sur 2 écrans » proposé). Un clic sur les documents leur donne le focus sans que le verrou le reprenne ; la réponse le retrouve au clic suivant.
-- **Contrat page** (`window.nemoDual`, fourni par `WebShim.cs`) : `state {role: all|work|docs, available}`, `onSet`, `onReceive`, `send`, `merge`, `workspace`. Référence et essai sans l'app : `nemo-https/docs/maquettes/interface/dual.js` (`?dual=work` et `?dual=docs` dans deux onglets).
-- Code : logique pure dans `NemoPc.Core/Locking/DualScreen.cs` (`DualScreenTests`), fenêtres dans `NemoPc/Locking`. Pas encore branché sur la révision libre (« Réviser maintenant »).
+- **La question est toujours sur l'écran principal de Windows** (celui marqué « principal » dans les paramètres d'affichage), seule et en grand (rôle de page `work`).
+- **Avec un 2e écran, il sert toujours.** Le plus grand des autres écrans porte une 2e fenêtre (`Locking/DocsWindow.cs`) :
+  - exercice ordinaire (QCM, calcul, texte à trous…) : **suivi et outils** — progression, temps, zones de la séance, grand brouillon, pense-bête, calculatrice (`#pane=aside`) ;
+  - tâche complexe sur documents : **l'énoncé et les documents** (`#pane=docs`).
+  Les écrans en plus restent des couvertures. La même fenêtre change de rôle sans se fermer (`SetRoleAsync`) ; les outils ne rechargent pas à chaque étape d'un parcours (le brouillon reste), les documents si (`DualScreen.NeedsReload`). « Tout sur un seul écran » (dans la page) regroupe pour toute la séance.
+- **Un seul écran** (ou regroupé) : tout est dans la page (rôle `all`). La page adapte d'abord la taille du texte, puis la carte défile : rien n'est jamais coupé (nemo-https, `session-layout.css`).
+- **La 2e fenêtre n'envoie rien au serveur** : elle charge la même page, mais un garde posé en tête de page (nemo-https, `templates/dualGuard.js`) bloque toute écriture (résultats, synchro en direct) dans cette copie. Seule la fenêtre principale répond.
+- **Écran jamais libre** : la couverture de l'écran n'est retirée qu'une fois la page de la 2e fenêtre **chargée** (20 s au plus, sinon tout est regroupé sur l'écran principal).
+- **Écrans qui bougent en pleine séance** (branchés, débranchés, résolution, écran principal changé) : l'événement Windows arrive sur un autre fil et en rafale ; il est repassé sur le fil des fenêtres et regroupé (400 ms). La question garde son écran tant qu'il existe, sinon elle passe sur l'écran principal restant (`ScreenLayout.ResolveMain`) ; puis le plan et les couvertures sont refaits.
+- **Fenêtres calées au pixel** : chaque fenêtre retrouve son écran par son nom à chaque recalage (`ScreenFit`, jamais des bornes périmées) et se recale après un changement d'échelle (`OnDpiChanged`). Avant, une fenêtre passée sur un écran à 125 % ou 150 % pouvait dépasser de l'écran : bas de page invisible et défilement hors d'atteinte.
+- **Étapes après un problème** : chaque nouvelle page repart en « page ordinaire » (`PageNavigating`) et redit elle-même si elle est une tâche complexe ; avant, la fenêtre des documents restait ouverte sur les étapes suivantes.
+- **Synchronisation** : relais borné par `DualScreen.SanitizeSync` (document, étape, défilement, zoom, passage surligné, `from` = work | docs | aside, 2 Ko max). La fenêtre des outils demande l'étape en cours à son ouverture.
+- **Contrat page** (`window.nemoDual`, `WebShim.cs`) : `state {role: all|work|docs|aside, available}`, `onSet`, `onReceive`, `send`, `merge`, `workspace`. Essai sans l'app : nemo-https, `?dual=work` et `?dual=aside` (ou `?dual=docs`) dans deux onglets.
+- Code : logique pure dans `NemoPc.Core/Locking/DualScreen.cs` et `ScreenLayout.cs` (`DualScreenTests`, `DualScreenAsideTests`), fenêtres dans `NemoPc/Locking` (`LockController`, `DocsWindow`, `CoverWindow`, `ScreenFit`).
 
 ## Interface unique (14/11/2026)
 

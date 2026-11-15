@@ -30,6 +30,12 @@ dotnet run --project src/NemoPc -- --preview home --shot accueil.png
 À cocher à chaque version qui touche le verrou, le focus ou les fenêtres. Chaque ligne dit quoi faire et ce qu'on doit voir.
 
 - [ ] **Mode focus, un écran** : lancer une séance de 15 min. Le verrou couvre l'écran, la barre du haut montre le temps restant, « Déverrouiller » n'est proposé qu'après la fin ou avec une sortie d'urgence.
+- [ ] **Double écran, exercice ordinaire** (deux moniteurs) : lancer une séance de QCM. La question est seule, en grand, sur l'écran principal Windows ; l'autre écran montre la progression, le temps, les zones, un grand brouillon et la calculatrice. Répondre : la progression avance aussi sur l'autre écran. Aucune réponse ni résultat n'est envoyé deux fois (vérifier le bilan de fin et la page Statistiques).
+- [ ] **Double écran, problème sur documents** : dans un parcours, une étape « problème » met l'énoncé et les documents sur l'autre écran ; l'étape suivante (ordinaire) y remet le suivi et les outils, sans fermer ni faire clignoter la fenêtre.
+- [ ] **Tout sur un seul écran** : cliquer « Tout sur un seul écran » sur le 2e écran : tout revient sur l'écran principal, l'autre redevient une couverture, jusqu'à la fin de la séance.
+- [ ] **Échelles différentes** (100 % sur un écran, 150 % sur l'autre, et l'inverse) : sur chaque écran, la fenêtre occupe exactement l'écran ; le bas de la page (boutons, barre du bas) est visible ; la carte défile quand la question est longue.
+- [ ] **Débrancher l'écran principal en pleine séance** : la question passe sur l'écran restant, sans écran libre ni fenêtre hors champ. Rebrancher : la 2e fenêtre revient.
+- [ ] **Écran unique, petite hauteur** (portable 1366×768, ou échelle 150 %) : aucune ligne de choix écrasée ni texte coupé ; la carte défile si besoin.
 - [ ] **Plusieurs écrans** : brancher un second écran (étendre). Chaque écran reçoit sa fenêtre de couverture (`CoverWindow`), aucune fenêtre n'est hors champ ; débrancher en pleine séance ne laisse pas d'écran libre.
 - [ ] **DPI différents** (100 % sur un écran, 150 % sur l'autre) : les textes et boutons restent nets et entiers des deux côtés ; l'accueil ne se rogne pas.
 - [ ] **Export PDF** d'un exercice (menu d'impression de la page, puis « Enregistrer en PDF ») : mise en page A4 propre, pas de bouton parasite.

@@ -21,6 +21,8 @@ internal sealed class LockController
 {
     /// <summary>WebView2 doit être prêt dans ce délai, sinon on libère le PC (jamais un écran noir qui attend).</summary>
     private static readonly TimeSpan InitTimeout = TimeSpan.FromSeconds(20);
+    /// <summary>Chargement de la page de la 2e fenêtre (documents ou outils) avant de retirer la couverture de son écran.</summary>
+    private static readonly TimeSpan SideLoadTimeout = TimeSpan.FromSeconds(20);
 
     /// <summary>Une navigation (claude.ai ou la page d'exercice) doit charger dans ce délai ; au-delà, on tente
     /// quand même la suite (l'injection du prompt reboucle déjà si l'éditeur n'est pas encore là) plutôt que de
@@ -163,6 +165,7 @@ internal sealed class LockController
         var noteTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
 
         string mainScreenDeviceName = ""; // écran de la fenêtre principale (voir RefreshCovers)
+        DispatcherTimer? displayDebounce = null; // changements d'écrans regroupés (voir OnDisplaySettingsChanged)
         // Boutons « Retour à Claude » (page) et principal du bandeau : réassignés quand la page de résultats prend le relais.
         Action onBack = () =>
         {
@@ -244,7 +247,9 @@ internal sealed class LockController
         void RefreshCovers()
         {
             if (done.Task.IsCompleted || pause.Active) return; // en pause aucune fenêtre ne reparaît : EndPause refait le point
-            var wanted = Forms.Screen.AllScreens.Where(s => s.DeviceName != mainScreenDeviceName && s.DeviceName != docs?.DeviceName).ToList();
+            // L'écran de la 2e fenêtre n'est libéré de sa couverture qu'une fois sa page vraiment chargée (jamais d'écran libre un instant).
+            var keep = ScreenLayout.CoverNames(ScreensInfo(), mainScreenDeviceName, docs?.DeviceName, docs is { Ready: true });
+            var wanted = Forms.Screen.AllScreens.Where(s => keep.Contains(s.DeviceName)).ToList();
             for (var i = covers.Count - 1; i >= 0; i--)
             {
                 if (wanted.Any(s => s.DeviceName == covers[i].DeviceName)) continue;
@@ -270,32 +275,50 @@ internal sealed class LockController
             d.Close();
         }
 
-        // Applique le plan double écran : ouvre / ferme la fenêtre des documents, dit à la page principale comment se ranger.
-        // Jamais d'élève sans énoncé : si la fenêtre des documents ne s'ouvre pas, on regroupe tout sur l'écran principal.
+        List<ScreenInfo> ScreensInfo() => Forms.Screen.AllScreens
+            .Select(s => new ScreenInfo(s.DeviceName, new NemoPc.Core.Ai.PixelRect(s.Bounds.X, s.Bounds.Y, s.Bounds.Width, s.Bounds.Height), s.Primary)).ToList();
+
+        // Applique le plan double écran (voir DualScreen) : la question sur l'écran principal ; sur le plus grand des autres,
+        // les documents (tâche complexe) ou le suivi et les outils (exercice ordinaire). Une seule 2e fenêtre, qui change de rôle
+        // sans se fermer. Jamais d'élève sans question : si elle ne s'ouvre pas, tout est regroupé sur l'écran principal.
         void ApplyDualPlan()
         {
             if (done.Task.IsCompleted || pause.Active) return;
-            var screens = Forms.Screen.AllScreens.Select(s => new ScreenInfo(s.DeviceName, new NemoPc.Core.Ai.PixelRect(s.Bounds.X, s.Bounds.Y, s.Bounds.Width, s.Bounds.Height), s.Primary)).ToList();
+            var screens = ScreensInfo();
             var others = screens.Count(s => s.Name != mainScreenDeviceName);
             var plan = DualScreen.Plan(screens, mainScreenDeviceName, workspace, dualMerged);
-            var docsUrl = plan.Split ? DualScreen.DocsUrl(main.CurrentUrl, exerciseServerUrl) : null;
-            if (plan.Split && docsUrl is null) plan = DualPlan.None(screens.Where(s => s.Name != mainScreenDeviceName).Select(s => s.Name));
+            var sideUrl = plan.Split ? DualScreen.SideUrl(main.CurrentUrl, exerciseServerUrl, plan.Side) : null;
+            var sideScreen = plan.Split ? Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == plan.DocsScreen) : null;
+            if (sideUrl is null || sideScreen is null) plan = DualPlan.None(screens.Where(s => s.Name != mainScreenDeviceName).Select(s => s.Name));
             if (docs is not null && (!plan.Split || docs.DeviceName != plan.DocsScreen)) CloseDocs();
             if (plan.Split && docs is null)
             {
-                var screen = Forms.Screen.AllScreens.First(s => s.DeviceName == plan.DocsScreen);
-                var w = new DocsWindow(screen);
+                var w = new DocsWindow(sideScreen!, plan.Side);
                 docs = w;
-                var covered = covers.FirstOrDefault(c => c.DeviceName == screen.DeviceName);
+                var covered = covers.FirstOrDefault(c => c.DeviceName == sideScreen!.DeviceName);
                 w.SyncReceived += json => main.SendDualSync(json);
                 w.MergeRequested += () => { dualMerged = true; ApplyDualPlan(); };
                 w.Show();
                 w.ApplyBounds();
-                _ = OpenDocsAsync(w, covered, docsUrl!);
+                _ = OpenDocsAsync(w, covered, sideUrl!);
             }
-            else if (docs is not null && docsUrl is not null && !string.Equals(docs.CurrentUrl, docsUrl, StringComparison.Ordinal)) docs.Navigate(docsUrl);
+            else if (docs is { } open && sideUrl is not null && (open.Role != plan.Side || DualScreen.NeedsReload(open.CurrentUrl, sideUrl, plan.Side)))
+            {
+                _ = SwitchSideAsync(open, plan.Side, sideUrl);
+            }
             main.SetDual(plan.Split && docs is not null ? "work" : "all", others > 0);
             RefreshCovers();
+        }
+
+        // Même fenêtre, autre rôle ou autre exercice : le rôle d'abord (la page suivante naît avec), puis la page.
+        async Task SwitchSideAsync(DocsWindow w, SideRole role, string url)
+        {
+            try
+            {
+                await w.SetRoleAsync(role);
+                if (docs == w && !await w.NavigateAndWaitAsync(url, SideLoadTimeout)) Log.Warn("2e fenêtre lente à charger : la couverture reste en place.");
+            }
+            catch (Exception ex) { Log.Warn("Changement de la 2e fenêtre impossible : " + ex.Message); }
         }
 
         async Task OpenDocsAsync(DocsWindow w, CoverWindow? covered, string url)
@@ -303,28 +326,55 @@ internal sealed class LockController
             try
             {
                 var init = w.InitializeAsync(new Uri(url).Host);
-                if (await Task.WhenAny(init, Task.Delay(InitTimeout)) != init) throw new TimeoutException("WebView2 des documents pas prêt.");
+                if (await Task.WhenAny(init, Task.Delay(InitTimeout)) != init) throw new TimeoutException("WebView2 de la 2e fenêtre pas prêt.");
                 await init;
-                w.Navigate(url);
-                // La couverture de cet écran n'est retirée qu'une fois les documents prêts : l'écran n'est jamais libre un instant.
+                if (!await w.NavigateAndWaitAsync(url, SideLoadTimeout)) throw new TimeoutException("Page de la 2e fenêtre pas chargée.");
+                // La couverture de cet écran n'est retirée qu'une fois la page chargée : l'écran n'est jamais libre un instant.
                 if (covered is not null && covers.Remove(covered))
                 {
                     covered.AllowClose = true;
                     covered.Close();
                 }
+                RefreshCovers();
             }
             catch (Exception ex)
             {
-                Log.Warn("Fenêtre des documents impossible : tout est regroupé sur l'écran principal. " + ex.Message);
+                Log.Warn("2e fenêtre impossible : tout est regroupé sur l'écran principal. " + ex.Message);
                 if (docs == w) { dualMerged = true; ApplyDualPlan(); }
                 else { w.AllowClose = true; w.Close(); }
             }
         }
 
-        void OnDisplaySettingsChanged(object? sender, EventArgs e)
+        // Écran branché, débranché, résolution ou écran principal changés EN PLEIN VERROU. L'événement arrive sur un fil du
+        // système (pas celui des fenêtres : créer ou fermer une fenêtre depuis là levait une exception) et souvent en rafale :
+        // on repasse sur le fil des fenêtres et on attend 400 ms que ça se calme.
+        void OnDisplaySettingsChanged(object? sender, EventArgs e) => main.Dispatcher.BeginInvoke(() =>
         {
-            RefreshCovers();
-            if (workspace == WorkspaceKind.Problem || docs is not null) ApplyDualPlan();
+            if (done.Task.IsCompleted) return;
+            if (displayDebounce is null)
+            {
+                displayDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+                displayDebounce.Tick += (_, _) => { displayDebounce.Stop(); OnDisplaysSettled(); };
+            }
+            displayDebounce.Stop();
+            displayDebounce.Start();
+        });
+        void OnDisplaysSettled()
+        {
+            if (done.Task.IsCompleted) return;
+            // La question garde son écran tant qu'il existe ; sinon elle passe sur l'écran principal restant.
+            var resolved = ScreenLayout.ResolveMain(ScreensInfo(), mainScreenDeviceName);
+            if (resolved is not null && resolved != mainScreenDeviceName && Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == resolved) is { } screen)
+            {
+                Log.Info($"Écran de la question débranché : passage sur {resolved}.");
+                mainScreenDeviceName = resolved;
+                main.PlaceOn(screen);
+            }
+            main.ApplyBounds();
+            foreach (var c in covers) c.ApplyBounds();
+            docs?.ApplyBounds();
+            ApplyDualPlan(); // ferme ce qui n'a plus d'écran, ouvre ce qu'il faut, puis refait les couvertures
+            RefreshCovers(); // aussi en pause (ApplyDualPlan ne fait rien en pause)
         }
 
         // ---- Pause d'urgence ----
@@ -727,15 +777,14 @@ internal sealed class LockController
         {
             if (pending > 0) Log.Info($"{pending} résultat(s) de la page en attente d'envoi.");
         };
+        // Chaque nouvelle page redit si elle est une tâche complexe : d'ici là, page ordinaire (avant, un problème laissait
+        // la fenêtre des documents ouverte sur les étapes suivantes, qui ne sont pas des problèmes).
+        main.PageNavigating += () => workspace = WorkspaceKind.Single;
         main.PageLoaded += () =>
         {
             session.OnPageReachable();
-            // La fenêtre principale n'est plus sur un exercice (attente, Claude, résultats) : plus de documents à montrer à côté.
-            if (docs is not null && DualScreen.DocsUrl(main.CurrentUrl, exerciseServerUrl) is null)
-            {
-                workspace = WorkspaceKind.Single;
-                ApplyDualPlan();
-            }
+            // Toute page chargée refait le plan : exercice -> 2e fenêtre (outils ou documents) ; attente, assistant -> couverture.
+            ApplyDualPlan();
             if (unreachableNotice)
             {
                 unreachableNotice = false;

@@ -21,11 +21,14 @@ public class DualScreenTests
     }
 
     [Fact]
-    public void Tache_simple_sur_deux_ecrans_l_autre_reste_une_couverture()
+    public void Tache_simple_sur_deux_ecrans_l_autre_porte_le_suivi_et_les_outils()
     {
         var plan = DualScreen.Plan([Main, Side], Main.Name, WorkspaceKind.Single, userMerged: false);
-        Assert.False(plan.Split);
-        Assert.Equal([Side.Name], plan.CoverScreens);
+        Assert.True(plan.Split);
+        Assert.Equal(SideRole.Aside, plan.Side);
+        Assert.Equal(Side.Name, plan.DocsScreen);
+        Assert.Empty(plan.CoverScreens);
+        Assert.Equal("work", DualScreen.MainRole(plan));
     }
 
     [Fact]
