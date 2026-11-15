@@ -326,7 +326,9 @@ internal sealed class LockWindow : Window
         _scorePill.Visibility = Visibility.Visible;
         _streakText.Text = $"Série ×{streak}";
         _streakPill.Visibility = streak >= 3 ? Visibility.Visible : Visibility.Collapsed;
+        _lastStreak = streak;
         if (streak >= 3) Bump(_streakPill);
+        if (_barMode != LockBarMode.Full) RefreshDecor();
     }
 
     public void OnTransition() => _logo.React(LogoReaction.Hop);
@@ -349,6 +351,7 @@ internal sealed class LockWindow : Window
             _scorePill.Visibility = Visibility.Collapsed;
             _streakPill.Visibility = Visibility.Collapsed;
         }
+        if (_barMode != LockBarMode.Full) RefreshDecor();
     }
 
     /// <param name="gameBar">La page a son propre bandeau de jeu (exercice) ; faux pour une fiche imprimable, qui n'en a pas :
@@ -364,6 +367,7 @@ internal sealed class LockWindow : Window
         _title.Visibility = string.IsNullOrWhiteSpace(label) ? Visibility.Visible : Visibility.Collapsed;
         _logo.React(LogoReaction.Hop);
         if (announce) Bump(_stagePill);
+        if (_barMode != LockBarMode.Full) RefreshDecor();
     }
 
     public void OnSessionEnd()
@@ -539,6 +543,40 @@ internal sealed class LockWindow : Window
         _restart.Visibility = restartLabel is null ? Visibility.Collapsed : Visibility.Visible;
         _finish.Content = finishLabel ?? "Terminer la révision";
         _finish.Visibility = offerFinish ? Visibility.Visible : Visibility.Collapsed;
+        RefreshBarMode(); // un avis à lire ramène toujours la barre complète
+    }
+
+    // Barre native pendant un verrou : complète, compacte (pause seule, en petit) ou masquée — voir LockBarPolicy.Mode.
+    private LockBarMode _barMode = LockBarMode.Full;
+    private int _lastStreak;
+    /// <summary>Hauteur actuelle de la barre native (journal et tests visuels).</summary>
+    public LockBarMode BarMode => _barMode;
+    private void RefreshBarMode()
+    {
+        if (!_locked) return; // fenêtres ordinaires : barre gérée par ShowBar, inchangée
+        var notice = _noticeHost.Visibility == Visibility.Visible || _finish.Visibility == Visibility.Visible || _restart.Visibility == Visibility.Visible;
+        var mode = LockBarPolicy.Mode(_locked, AllowClose, _pageShowsLock, notice, _pause.Visibility == Visibility.Visible);
+        if (mode == _barMode) return;
+        _barMode = mode;
+        Log.Info($"Barre du verrou : {mode switch { LockBarMode.Hidden => "masquée (la page montre le temps et la sortie)", LockBarMode.Compact => "compacte (pause seule)", _ => "complète" }}.");
+        _barFrame.Visibility = mode == LockBarMode.Hidden ? Visibility.Collapsed : Visibility.Visible;
+        var compact = mode == LockBarMode.Compact;
+        _barPanel.Margin = compact ? new Thickness(8, 2, 8, 2) : _pageShowsLock ? new Thickness(12, 4, 12, 4) : new Thickness(12, 8, 12, 8);
+        _pause.Padding = compact ? new Thickness(10, 1, 10, 2) : new Thickness(14, 4, 14, 5);
+        _pause.FontSize = compact ? 12 : 14;
+        RefreshDecor();
+    }
+
+    /// <summary>Logo, titre, matière, série, score : seulement en barre complète, et si la page n'a pas son propre bandeau de jeu.</summary>
+    private void RefreshDecor()
+    {
+        var shown = _barMode == LockBarMode.Full && !_pageGameBar;
+        _logo.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        var stage = shown && !string.IsNullOrWhiteSpace(_stageText.Text);
+        _stagePill.Visibility = stage ? Visibility.Visible : Visibility.Collapsed;
+        _title.Visibility = shown && !stage ? Visibility.Visible : Visibility.Collapsed;
+        _scorePill.Visibility = shown && _correct + _wrong > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _streakPill.Visibility = shown && _lastStreak >= 3 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>
@@ -558,6 +596,7 @@ internal sealed class LockWindow : Window
         Title = "Nemo — résultats";
         RefreshCountdown();
         RefreshPause();
+        RefreshBarMode();
         _barFrame.Visibility = Visibility.Visible;
         ShowNotice(text, null, offerFinish: true, finishLabel: $"Retour à {Assistant.Label}");
     }
@@ -587,8 +626,11 @@ internal sealed class LockWindow : Window
     private void RefreshCountdown() =>
         _countdownPill.Visibility = LockBarPolicy.ShowCountdown(_locked && !AllowClose, _pageShowsLock) ? Visibility.Visible : Visibility.Collapsed;
 
-    private void RefreshPause() =>
+    private void RefreshPause()
+    {
         _pause.Visibility = LockBarPolicy.ShowPause(_locked, AllowClose, _pauseWired) ? Visibility.Visible : Visibility.Collapsed;
+        RefreshBarMode();
+    }
 
     /// <summary>La pause est demandée (bouton de la barre).</summary>
     public event Action? PauseRequested;
@@ -615,6 +657,7 @@ internal sealed class LockWindow : Window
         _pageShowsLock = on;
         _barPanel.Margin = on ? new Thickness(12, 4, 12, 4) : new Thickness(12, 8, 12, 8);
         RefreshCountdown();
+        RefreshBarMode();
     }
 
     /// <summary>Une nouvelle révision après le débrief repart avec son propre bandeau et son propre score.</summary>
