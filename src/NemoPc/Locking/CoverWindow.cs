@@ -24,6 +24,7 @@ internal sealed class CoverWindow : Window
     private readonly Border _specPill;
     private readonly TextBlock _spec;
     private readonly TextBlock _score;
+    private readonly Border _scoreHost;
     private readonly StackPanel _stagePanel;
     private readonly CharField? _field;
     private int _correct;
@@ -37,13 +38,13 @@ internal sealed class CoverWindow : Window
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Background = Charte.GridBrush();
-        Title = "Nemo — session de révision en cours";
-        AutomationProperties.SetName(this, "Session de révision en cours, continue sur l'autre écran");
+        Title = "Nemo — séance de révision en cours";
+        AutomationProperties.SetName(this, "Séance de révision en cours, continue sur l'autre écran");
         var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         _logo = Charte.Logo(96);
         _logo.HorizontalAlignment = HorizontalAlignment.Center;
         stack.Children.Add(_logo);
-        var title = Charte.Title("Session de révision en cours", 32);
+        var title = Charte.Title("Séance de révision en cours", 32);
         title.Margin = new Thickness(0, 28, 0, 0);
         title.TextAlignment = TextAlignment.Center;
         title.HorizontalAlignment = HorizontalAlignment.Center;
@@ -73,8 +74,14 @@ internal sealed class CoverWindow : Window
         _stagePanel.Children.Add(_specPill);
         stack.Children.Add(_stagePanel);
 
-        _score = new TextBlock { Foreground = Charte.InkBrush, FontFamily = Charte.Mono, FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 22, 0, 0), Visibility = Visibility.Collapsed };
-        stack.Children.Add(_score);
+        _score = new TextBlock { Foreground = Charte.InkBrush, FontFamily = Charte.Mono, FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+        // Fond uni sous la ligne : les glyphes du fond ne se glissent plus entre les mots.
+        _scoreHost = new Border
+        {
+            Background = Charte.CardBrush, CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 6, 16, 8), Margin = new Thickness(0, 22, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center, Child = _score, Visibility = Visibility.Collapsed
+        };
+        stack.Children.Add(_scoreHost);
 
         var hint = Charte.Caption("Continue sur l'autre écran");
         hint.Margin = new Thickness(0, 22, 0, 0);
@@ -120,7 +127,7 @@ internal sealed class CoverWindow : Window
             _logo.React(LogoReaction.Correct);
             _field?.Pulse();
         }
-        _logo.SetStreak(streak);
+        // Le logo reste intact (« nem ×4 » se lisait mal) : le combo n'est que dans la ligne des résultats.
         ShowScore(streak);
     }
 
@@ -161,13 +168,12 @@ internal sealed class CoverWindow : Window
             _specPill.Visibility = string.IsNullOrWhiteSpace(spec) ? Visibility.Collapsed : Visibility.Visible;
             _stagePanel.Visibility = Visibility.Visible;
         }
-        _logo.SetStreak(streak);
         ShowScore(streak);
     }
 
     private void ShowScore(int streak)
     {
         _score.Text = $"✓ {_correct} juste{(_correct > 1 ? "s" : "")}" + (streak >= 3 ? $"   ·   combo ×{streak}" : "");
-        _score.Visibility = _correct > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _score.Visibility = _scoreHost.Visibility = _correct > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 }

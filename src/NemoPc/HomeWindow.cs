@@ -22,10 +22,10 @@ internal sealed class HomeWindow : Window
     private static readonly Section[] Sections =
     [
         new("Accueil", "Réviser", Charte.Jaune, "⌂"),
-        new("Ma session", "Réviser", Charte.Corail, "▶"),
+        new("Ma séance", "Réviser", Charte.Corail, "▶"),
         new("Phiby", "Réviser", Charte.Rose, "✦"),
         new("Planning", "Organiser", Charte.Ciel, "▦"),
-        new("Protection", "Organiser", Charte.Vert, "◍"),
+        new("Distractions", "Organiser", Charte.Vert, "◍"),
         new("Réglages", "", Charte.Jaune, "⚙")
     ];
 
@@ -247,10 +247,10 @@ internal sealed class HomeWindow : Window
         switch (section)
         {
             case "Accueil": Home(); break;
-            case "Ma session": Session(); break;
+            case "Ma séance": Session(); break;
             case "Phiby": PhibySection(); break;
             case "Planning": Planning(); break;
-            case "Protection": Protection(); break;
+            case "Distractions": Protection(); break;
             case "Réglages": Settings(); break;
         }
         Refresh();
@@ -322,7 +322,7 @@ internal sealed class HomeWindow : Window
     private void Session()
     {
         _page.Margin = new Thickness(36, 28, 36, 32);
-        Heading("Ma session", "Discute avec ton assistant, prépare un contrôle ou passe un examen blanc.");
+        Heading("Ma séance", "Discute avec ton assistant, prépare un contrôle ou passe un examen blanc.");
         var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
         UIElement Tile(string title, string text, UIElement? action, Color fill)
         {
@@ -387,7 +387,7 @@ internal sealed class HomeWindow : Window
     private void Protection()
     {
         _page.Margin = new Thickness(36, 28, 36, 32);
-        Heading("Concentration et limites", "Retrouve le temps disponible et les protections qui s'appliquent sur ce PC.");
+        Heading("Blocage des distractions", "Mode concentration, jeux et sites bloqués pendant tes séances, et limites de temps sur ce PC.");
         var focus = new StackPanel();
         focus.Children.Add(Live(() => string.IsNullOrEmpty(_tray.FocusStatusText()) ? "Aucun mode concentration actif." : _tray.FocusStatusText()));
         var bypass = Action("Utiliser un bypass de 5 minutes", () => { if (_tray.BypassState().Enabled) _tray.OnBypass?.Invoke(); });
@@ -424,7 +424,7 @@ internal sealed class HomeWindow : Window
         switch (_settingsTab)
         {
             case 0: SettingsProfile(); break;
-            case 1: _settingsBody.Children.Add(Ui.GroupTitle("Qui construit mes sessions", Charte.Ciel)); SettingsAi(); _settingsBody.Children.Add(Ui.GroupTitle("Assistant du site", Charte.Corail)); SettingsSite(); break;
+            case 1: _settingsBody.Children.Add(Ui.GroupTitle("Qui construit mes séances", Charte.Ciel)); SettingsAi(); _settingsBody.Children.Add(Ui.GroupTitle("Assistant du site", Charte.Corail)); SettingsSite(); break;
             case 2: _settingsBody.Children.Add(Ui.GroupTitle("Apparence", Charte.Jaune)); _settingsBody.Children.Add(AppearanceSettingsUi.Build(() => BuildSettingsBody())); break;
             default: SettingsSystem(); break;
         }
@@ -455,7 +455,7 @@ internal sealed class HomeWindow : Window
         var pick = new StackPanel();
         pick.Children.Add(Ui.Segmented(["Claude", "ChatGPT"], AssistantSite.Current == AssistantSite.Claude ? 0 : 1,
             i => { _tray.OnAssistantChanged?.Invoke(i == 0 ? AssistantSite.Claude : AssistantSite.ChatGpt); UpdateAiLine(); }, AssistantSite.Current == AssistantSite.Claude ? Charte.Corail : Charte.Vert));
-        pick.Children.Add(Ui.Hint("L'assistant du site travaille dans sa page web, que Nemo pilote. Il construit tes sessions quand aucun fournisseur d'IA n'est choisi (onglet « IA et comptes »), et sert de repli si un fournisseur échoue.", 0));
+        pick.Children.Add(Ui.Hint("L'assistant du site travaille dans sa page web, que Nemo pilote. Il construit tes séances quand aucun fournisseur d'IA n'est choisi (onglet « IA et comptes »), et sert de repli si un fournisseur échoue.", 0));
         var buttons = Ui.Buttons(Action("Se connecter à l'assistant", () => _tray.OnConnectClaude?.Invoke(), launch: true), Action("Ajouter Nemo à ChatGPT", () => _tray.OnAddToChatGpt?.Invoke(), launch: true));
         pick.Children.Add(buttons);
         _settingsBody.Children.Add(Ui.Panel("Assistant du site", null, pick));
@@ -476,7 +476,7 @@ internal sealed class HomeWindow : Window
         automatic.Click += (_, _) =>
         {
             try { Autostart.Set(automatic.IsChecked == true); _tray.OnAutostartChanged?.Invoke(automatic.IsChecked == true); }
-            catch (Exception ex) { automatic.IsChecked = Autostart.IsEnabled(); _tray.Notify("Nemo", "Démarrage automatique impossible : " + ex.Message); }
+            catch (Exception ex) { automatic.IsChecked = Autostart.IsEnabled(); _tray.Notify("Nemo", UserMessage.Sentence("Démarrage automatique impossible", ex)); }
         };
         system.Children.Add(automatic);
         var reduce = new CheckBox { Content = "Réduire les animations (Nemo et Phiby)", IsChecked = LocalPrefs.Current.ReduceMotion, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 14, 0, 0) };
@@ -616,7 +616,7 @@ internal sealed class HomeWindow : Window
         _aiLine.Text = provider is null
             ? $"IA : site {AssistantSite.Current.Label}"
             : $"IA : {provider.Label.Split(' ')[0]} · {accounts} compte{(accounts > 1 ? "s" : "")}";
-        _aiLine.ToolTip = provider is null ? "Les sessions sont construites par l'assistant du site." : $"Repli : site {AssistantSite.Current.Label}";
+        _aiLine.ToolTip = provider is null ? "Les séances sont construites par l'assistant du site." : $"Repli : site {AssistantSite.Current.Label}";
     }
 
     private string ConnectionLine() => _tray.StatusText().Replace("\n", " · ") + " · v" + (UpdateState.Installed ?? "locale");

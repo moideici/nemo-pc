@@ -239,7 +239,7 @@ internal sealed class FocusToast : Window
 
     public static Window ForPreview(bool school, bool ending) => new FocusToast(
         ending ? "Fin du mode " + (school ? "école" : "maison") : "Mode " + (school ? "école" : "maison") + " : c'est parti",
-        ending ? "Bien joué : la journée de cours est derrière toi." : "Les applis qui distraient se tiennent à carreau jusqu'à la fin du créneau.",
+        ending ? "Bien joué : la journée de cours est derrière toi." : "Jeux et réseaux sociaux bloqués jusqu'à la fin des cours.",
         school ? Charte.Ciel : Charte.Vert, ending);
 
     /// <summary>Début (<paramref name="ending"/> faux) ou fin d'un mode concentration. <paramref name="school"/> : mode école (ciel) ; sinon maison (vert).</summary>
@@ -248,8 +248,8 @@ internal sealed class FocusToast : Window
         var name = school ? "école" : "maison";
         var title = ending ? $"Fin du mode {name}" : $"Mode {name} : c'est parti";
         var detail = ending
-            ? (school ? "Bien joué : la journée de cours est derrière toi." : "Fin du créneau concentré. Les protections se relâchent.")
-            : (school ? "Les applis qui distraient se tiennent à carreau jusqu'à la fin du créneau." : "Les sites qui distraient sont bloqués jusqu'à la fin du créneau.");
+            ? (school ? "Bien joué : la journée de cours est derrière toi." : "Fin du temps de travail : jeux et réseaux sociaux sont de nouveau libres.")
+            : (school ? "Jeux et réseaux sociaux bloqués jusqu'à la fin des cours." : "Jeux et réseaux sociaux bloqués pendant ton temps de travail.");
         try
         {
             new FocusToast(title, detail, school ? Charte.Ciel : Charte.Vert, ending).Show();

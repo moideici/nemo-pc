@@ -93,7 +93,7 @@ internal sealed class LockController
         ResultsShown = false;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
-        var main = new LockWindow(locked: true, "Session de révision") { ExerciseServerUrl = exerciseServerUrl };
+        var main = new LockWindow(locked: true, "Séance de révision") { ExerciseServerUrl = exerciseServerUrl };
         main.SetLockEnd(session.EndsAt); // le lecteur de séance affiche le temps restant réel (PageLockContract)
         main.HomeRequested += () => onHomeRequested?.Invoke();
         if (onExerciseLink is not null) main.ExerciseOpenRequested += url => onExerciseLink(main, url);
@@ -184,7 +184,7 @@ internal sealed class LockController
         {
             // Série arrêtée avant la fin : le verrou continue, on le DIT (un bouton muet serait pire).
             Log.Info("« Retour à Claude » pendant le verrou : la session n'est pas finie, le verrou continue.");
-            main.ShowNotice($"Série pas finie : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm} (ou relance une série).", "Nouvelle série", offerFinish: false);
+            main.ShowNotice($"Série pas finie : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}. Trop dur ? Tu peux recommencer plus facile.", "Recommencer plus facile", offerFinish: false);
         };
         Action onFinish = End;
 
@@ -236,7 +236,7 @@ internal sealed class LockController
             covers.Clear();
             dual.Close();
             main.SetDual("all", false);
-            main.EnterResultsMode($"Session terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief.");
+            main.EnterResultsMode($"Séance terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief.");
             var claudeUrl = ClaudeConversationUrl ?? main.Assistant.NewChatUrl;
             var gone = false;
             void Back()
@@ -473,7 +473,7 @@ internal sealed class LockController
                 if (native is not null)
                 {
                     main.ShowGenerationWaiting();
-                    using var nativeProgress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false), label: native.ProviderLabel);
+                    using var nativeProgress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), label: native.ProviderLabel);
                     using var linked = native.LinkTo(attempt.Token);
                     try
                     {
@@ -495,7 +495,7 @@ internal sealed class LockController
                 if (url is null)
                 {
                     main.SetAllowedHost(main.Assistant.Host);
-                    main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta session…", "Relancer", false);
+                    main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta séance…", null, false);
                     since = DateTimeOffset.Now;
                     await NavigateAndWaitLoadedAsync(main.Assistant.NewChatUrl);
                     if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
@@ -504,7 +504,7 @@ internal sealed class LockController
                     _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(main.Assistant.Adapt(prompt), pick));
                     ModelSettings.ReportLater(main, pick, "session verrouillée");
 
-                    progress = new BuildProgressNotice(text => main.ShowNotice(text, "Relancer", false), main.Assistant);
+                    progress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), main.Assistant);
                     try
                     {
                         url = await main.WaitForExerciseAsync(exerciseServerUrl, since, progress.ReportStatus, waitForBuiltExerciseAsync, attempt.Token);
@@ -561,7 +561,7 @@ internal sealed class LockController
                 _ = EnterBuildPhaseAsync(BuildReason.Scheduled);
             };
             main.SetAllowedHost(new Uri(waitingPageUrl).Host);
-            main.ShowNotice("Ta session se prépare en arrière-plan…", "Relancer", false);
+            main.ShowNotice("Ta séance se prépare en arrière-plan…", BuildProgressNotice.RetryLabel, false);
             await NavigateAndWaitLoadedAsync(waitingPageUrl);
             if (done.Task.IsCompleted) return;
 
@@ -616,7 +616,7 @@ internal sealed class LockController
             if (!localNoticeShown && session.LocalCompletionAt is { } at && now - at >= LocalCompletionNoticeDelay)
             {
                 localNoticeShown = true;
-                main.ShowNotice("Session terminée — connexion perdue : ton résultat est enregistré et partira dès qu'elle revient. Le PC se libère dans quelques secondes.", null, false);
+                main.ShowNotice("Séance terminée — connexion perdue : ton résultat est enregistré et partira dès qu'elle revient. Le PC se libère dans quelques secondes.", null, false);
             }
         };
         // Maintien au premier plan : friction (voir README) — l'utilisateur peut encore utiliser Ctrl+Alt+Suppr.
@@ -656,7 +656,7 @@ internal sealed class LockController
             else
             {
                 onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
-                main.ShowNotice($"Série arrêtée avant la fin : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", "Nouvelle série", offerFinish: false);
+                main.ShowNotice($"Série arrêtée avant la fin : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}. Trop dur ? Recommence plus facile, sur les mêmes notions.", "Recommencer plus facile", offerFinish: false);
             }
         };
         if (requestPause is not null)

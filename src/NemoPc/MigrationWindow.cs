@@ -38,7 +38,7 @@ internal sealed class MigrationWindow : Window
 
     public MigrationWindow()
     {
-        Title = "Nemo — passer au nouveau système";
+        Title = "Nemo — passer par ton compte ChatGPT";
         Width = 580;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
@@ -48,14 +48,15 @@ internal sealed class MigrationWindow : Window
         MaxHeight = SystemParameters.WorkArea.Height - 40;
 
         var panel = new StackPanel { Margin = new Thickness(26) };
-        panel.Children.Add(Charte.Title("Passer au nouveau système", 24));
-        var intro = Charte.Body14("Aujourd'hui, ChatGPT travaille dans une page web que Nemo pilote. Le nouveau système appelle OpenAI directement, avec ton abonnement ChatGPT : plus de page à l'écran, plus de clics automatiques qui cassent quand le site change. " +
-                                  "Nemo fait tout dans l'ordre et ne bascule que si le test réussit.", muted: true);
+        panel.Children.Add(Charte.Title("Passer par ton compte ChatGPT", 24));
+        // Revue du tour 2 (M6) : une phrase pour l'élève, sans « page web que Nemo pilote » ni « outils joignables ».
+        var intro = Charte.Body14("Phiby et tes séances passent directement par ton compte ChatGPT : plus de page ChatGPT à l'écran pendant la préparation. " +
+                                  "Nemo vérifie d'abord que tout marche ; sinon, rien ne change.", muted: true);
         intro.Margin = new Thickness(0, 10, 0, 18);
         panel.Children.Add(intro);
 
         var list = new StackPanel();
-        foreach (var title in new[] { "Ton compte ChatGPT", "Le modèle répond", "Les outils Nemo sont joignables", "Les réglages sont basculés" })
+        foreach (var title in new[] { "Ton compte ChatGPT", "ChatGPT répond", "ChatGPT trouve tes cours Nemo", "C'est activé" })
         {
             var step = new Step { Title = title };
             _steps.Add(step);
@@ -137,7 +138,7 @@ internal sealed class MigrationWindow : Window
     private void Fail(Step step, string detail, string summary)
     {
         Paint(step, StepState.Failed, detail);
-        Charte.SetStatus(_status, StatusKind.Error, summary + " Rien n'a été changé : ton ancien système fonctionne toujours.");
+        Charte.SetStatus(_status, StatusKind.Error, summary + " Rien n'a été changé : tout marche comme avant.");
         _go.Content = "Réessayer";
         _go.IsEnabled = true;
         _running = false;
@@ -190,7 +191,7 @@ internal sealed class MigrationWindow : Window
             if (!AiHealthCheck.AllOk(steps))
             {
                 var failed = steps.First(s => !s.Ok);
-                Charte.SetStatus(_status, StatusKind.Error, failed.Detail + " Rien n'a été changé : ton ancien système fonctionne toujours.");
+                Charte.SetStatus(_status, StatusKind.Error, failed.Detail + " Rien n'a été changé : tout marche comme avant.");
                 _go.Content = "Réessayer";
                 _go.IsEnabled = true;
                 _running = false;
@@ -204,8 +205,8 @@ internal sealed class MigrationWindow : Window
             AiRuntime.Update(p => ChatGptMigration.Apply(p, chatGptModel, account, catalog));
             Migrated = true;
             Log.Info($"Migration vers OpenAI natif : terminée (compte « {account.Label} », modèle {choice.Model}, effort {choice.Effort}).");
-            Paint(_steps[3], StepState.Done, $"Sessions et Phiby passent par OpenAI ({choice.Model}, effort {choice.Effort}).");
-            Charte.SetStatus(_status, StatusKind.Ok, "C'est fait. L'ancien système reste en secours : si OpenAI échoue, Nemo retombe sur la page de ton assistant.");
+            Paint(_steps[3], StepState.Done, "Phiby et tes séances passent par ton compte ChatGPT.");
+            Charte.SetStatus(_status, StatusKind.Ok, "C'est fait. Si ça ne répond pas un jour, Nemo repasse tout seul par la page de ton assistant.");
             _go.Visibility = Visibility.Collapsed;
             _undo.Visibility = Visibility.Visible;
             _close.Content = "Terminer";
@@ -221,7 +222,7 @@ internal sealed class MigrationWindow : Window
         {
             Log.Error("Migration : échec", ex);
             var current = _steps.FirstOrDefault(s => s.Icon.Text == "◐") ?? _steps[0];
-            Fail(current, ex.Message, "La migration s'est arrêtée.");
+            Fail(current, Core.Api.UserMessage.From(ex), "Rien n'a été changé.");
         }
     }
 
@@ -232,7 +233,7 @@ internal sealed class MigrationWindow : Window
         Migrated = false;
         Log.Info("Migration vers OpenAI natif : annulée.");
         foreach (var step in _steps) Paint(step, StepState.Waiting, "");
-        Charte.SetStatus(_status, StatusKind.Info, "Migration annulée : tes sessions repassent par la page de ton assistant, comme avant. Ton compte ChatGPT reste connecté.");
+        Charte.SetStatus(_status, StatusKind.Info, "Migration annulée : tes séances repassent par la page de ton assistant, comme avant. Ton compte ChatGPT reste connecté.");
         _undo.Visibility = Visibility.Collapsed;
         _go.Visibility = Visibility.Visible;
         _go.Content = "Recommencer";

@@ -36,6 +36,21 @@ public class LockBarModeTests
         }
     }
 
+    // Revue du tour 2 (M4) : « reste 22:22 » se lisait comme une heure, juste à côté de l'heure de fin.
+    [Theory]
+    [InlineData(1342, "Fin à 22:13 · encore 23 min")]
+    [InlineData(1320, "Fin à 22:13 · encore 22 min")]
+    [InlineData(95, "Fin à 22:13 · encore 1 min 35 s")]
+    [InlineData(42, "Fin à 22:13 · encore 42 s")]
+    [InlineData(3600, "Fin à 22:13 · encore 1 h")]
+    [InlineData(5130, "Fin à 22:13 · encore 1 h 26")]
+    [InlineData(0, "Fin à 22:13")]
+    public void Le_temps_restant_ne_ressemble_jamais_a_une_heure(int seconds, string expected)
+    {
+        var end = new DateTimeOffset(new DateTime(2026, 11, 15, 22, 13, 0, DateTimeKind.Local));
+        Assert.Equal(expected, LockBarPolicy.CountdownText(TimeSpan.FromSeconds(seconds), end));
+    }
+
     private static string WebShimSource([CallerFilePath] string here = "") =>
         File.ReadAllText(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "src", "NemoPc", "WebShim.cs")));
 

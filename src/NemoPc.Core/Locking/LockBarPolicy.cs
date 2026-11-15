@@ -8,7 +8,25 @@ namespace NemoPc.Core.Locking;
 /// </summary>
 public static class LockBarPolicy
 {
-    /// <summary>La pastille « jusqu'à HH:mm · reste mm:ss » n'est montrée que sous verrou, et si la page n'affiche pas déjà le temps restant.</summary>
+    /// <summary>
+    /// Le texte de la pastille : « Fin à 22:13 · encore 22 min ». Une durée ne s'écrit jamais comme une heure (« reste 22:22 » se lisait
+    /// 22 h 22 juste à côté de l'heure de fin) : minutes arrondies au-dessus, secondes seulement sous 2 minutes, heures au-delà d'une heure.
+    /// </summary>
+    public static string CountdownText(TimeSpan remaining, DateTimeOffset endsAt)
+    {
+        var end = $"Fin à {endsAt.ToLocalTime():HH:mm}";
+        if (remaining <= TimeSpan.Zero) return end;
+        if (remaining < TimeSpan.FromMinutes(2))
+        {
+            var s = (int)Math.Ceiling(remaining.TotalSeconds);
+            return s < 60 ? $"{end} · encore {s} s" : $"{end} · encore {s / 60} min {s % 60:00} s";
+        }
+        var minutes = (int)Math.Ceiling(remaining.TotalMinutes);
+        return minutes < 60 ? $"{end} · encore {minutes} min"
+            : minutes % 60 == 0 ? $"{end} · encore {minutes / 60} h" : $"{end} · encore {minutes / 60} h {minutes % 60:00}";
+    }
+
+    /// <summary>La pastille « Fin à HH:mm · encore N min » n'est montrée que sous verrou, et si la page n'affiche pas déjà le temps restant.</summary>
     public static bool ShowCountdown(bool locked, bool pageShowsLock) => locked && !pageShowsLock;
 
     /// <summary>Le bouton de pause n'existe que pendant un verrou en cours (ni fenêtre libre, ni page de résultats).</summary>

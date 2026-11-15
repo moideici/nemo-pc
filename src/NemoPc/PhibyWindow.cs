@@ -292,6 +292,9 @@ internal sealed class PhibyWindow : Window
         {
             type = "init",
             theme = Charte.IsDark ? "dark" : "light",
+            // L'accent choisi dans Réglages → Apparence : le panneau suit l'interface unique (revue du tour 2, M6).
+            accent = $"#{Charte.Action.R:X2}{Charte.Action.G:X2}{Charte.Action.B:X2}",
+            onAccent = $"#{Charte.OnAction.R:X2}{Charte.OnAction.G:X2}{Charte.OnAction.B:X2}",
             calm = !Motion.Enabled || Prefs.Animation == "none",
             hotkey,
             subjects = PhibyPrompt.Subjects,

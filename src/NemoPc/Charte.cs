@@ -89,6 +89,8 @@ internal static class Charte
     /// <summary>Juste / faux (interface unique) : vert et rouge sobres, lisibles en clair et en sombre.</summary>
     public static Color OkColor => Hex(IsDark ? "#6FDCA6" : "#1E7B52");
     public static Color KoColor => Hex(IsDark ? "#F59A80" : "#B23A22");
+    /// <summary>Attention (`--warn` du site) : ambre sobre, lisible en clair et en sombre.</summary>
+    public static Color WarnColor => Hex(IsDark ? "#E5C063" : "#8F6200");
 
     private static bool? _dark;
     /// <summary>Clair/sombre de la charte d'origine (Windows, ou forcé par le mode confort / un aperçu) : un thème d'écran peut imposer le sien, le thème d'origine le retrouve.</summary>
@@ -245,22 +247,31 @@ internal static class Charte
         BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(4)
     };
 
-    /// <summary>Message d'état : pastille colorée + glyphe + texte encre (lisible sans la couleur).</summary>
+    /// <summary>
+    /// Message d'état, sans fond criard mais reconnaissable d'un coup d'œil : un trait de 4 px à gauche et une icône à la couleur du rôle
+    /// (✕ erreur = rouge, ⚠ attention = ambre, ✓ réussi = vert), texte à l'encre. Une information reste neutre, sans trait ni icône.
+    /// </summary>
     public static void SetStatus(Border host, StatusKind kind, string text)
     {
-        var (fill, glyph) = kind switch
+        var (role, glyph, spoken) = kind switch
         {
-            StatusKind.Ok => (Vert, "✓ "),
-            StatusKind.Error => (Rose, "✕ "),
-            StatusKind.Highlight => (Jaune, ""),
-            _ => (Ciel, "")
+            StatusKind.Ok => (OkColor, "✓", "Réussi"),
+            StatusKind.Error => (KoColor, "✕", "Erreur"),
+            StatusKind.Highlight => (WarnColor, "⚠", "Attention"),
+            _ => (Line, "", "")
         };
-        host.Background = B(fill);
-        host.BorderBrush = LineBrush;
-        host.BorderThickness = new Thickness(Stroke);
-        host.CornerRadius = new CornerRadius(Radius);
+        var info = glyph.Length == 0;
+        host.Background = CardBrush;
+        host.BorderBrush = B(role);
+        host.BorderThickness = info ? new Thickness(Stroke) : new Thickness(4, Stroke, Stroke, Stroke);
+        host.CornerRadius = new CornerRadius(info ? Radius : 12);
         host.Padding = new Thickness(12, 8, 12, 8);
-        host.Child = new TextBlock { Text = glyph + text, Foreground = FixedInkBrush, FontFamily = Body, FontSize = 14, TextWrapping = TextWrapping.Wrap };
+        var line = new TextBlock { Foreground = InkBrush, FontFamily = Body, FontSize = 14, TextWrapping = TextWrapping.Wrap };
+        if (!info) line.Inlines.Add(new System.Windows.Documents.Run(glyph + " ") { Foreground = B(role), FontWeight = FontWeights.Bold });
+        line.Inlines.Add(new System.Windows.Documents.Run(text));
+        System.Windows.Automation.AutomationProperties.SetName(host, info ? text : spoken + " : " + text);
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(host, System.Windows.Automation.AutomationLiveSetting.Polite);
+        host.Child = line;
         host.Visibility = Visibility.Visible;
     }
 

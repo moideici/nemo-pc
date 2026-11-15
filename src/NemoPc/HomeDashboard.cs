@@ -103,7 +103,7 @@ internal sealed class HomeDashboard
         // Pendant une fête : son décor (le sapin qui se décore…), avec sa légende. Rien ne s'affiche hors fête ou si le décor est illisible.
         if (AppThemes.ActiveFestive is { } festive && DecorView.Card(festive, AppThemes.Today().Year) is { } decor) leftBlocks.Add(decor);
         if (_data is not null) leftBlocks.Add(Kpis(_data));
-        else leftBlocks.Add(Note("Chiffres indisponibles", "Le serveur ne répond pas (ou n'a pas encore la dernière version). Ta session reste disponible ci-dessus ; les chiffres reviendront tout seuls.", Charte.Ciel));
+        else leftBlocks.Add(Note("Chiffres indisponibles", "Le serveur ne répond pas (ou n'a pas encore la dernière version). Ta séance reste disponible ci-dessus ; les chiffres reviendront tout seuls.", Charte.Ciel));
         foreach (var block in leftBlocks) left.Children.Add(block);
         var side = new StackPanel();
         var sideBlocks = Today().ToList();
@@ -175,12 +175,12 @@ internal sealed class HomeDashboard
             Motion.HomeBreathe(sessionDot);
         }
         var caption = next is null
-            ? "Ma session"
-            : next.InProgress ? $"Session en cours · {next.Start}" : $"Prochaine session · {next.Start.Replace(":", " h ")}";
+            ? "Ma séance"
+            : next.InProgress ? $"Séance en cours · {next.Start}" : $"Prochaine séance · {next.Start.Replace(":", " h ")}";
         head.Children.Add(Ink(new TextBlock { Text = caption.ToUpperInvariant(), FontFamily = Charte.Mono, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis }));
         body.Children.Add(head);
 
-        var title = Ink(Charte.Title(next is { Label.Length: > 0 } ? next.Label : "Ma session", 34));
+        var title = Ink(Charte.Title(next is { Label.Length: > 0 } ? next.Label : "Ma séance", 34));
         title.Margin = new Thickness(0, 10, 0, 0);
         body.Children.Add(title);
         var sub = next is null
@@ -282,7 +282,7 @@ internal sealed class HomeDashboard
             dots.Children.Add(new System.Windows.Shapes.Ellipse
             {
                 Width = 11, Height = 11, Margin = new Thickness(0, 0, 5, 0), Stroke = Charte.LineBrush, StrokeThickness = 2,
-                Fill = day.Count > 0 ? Charte.B(Charte.Corail) : Brushes.Transparent
+                Fill = day.Count > 0 ? Charte.ActionBrush : Brushes.Transparent // jour actif : plein à l'accent (le neutre les laissait toujours vides)
             });
 
         // Un seul bloc : quatre repères en 2 x 2 séparés par un trait fin, une pastille de couleur chacun (au lieu de quatre gros blocs saturés).
@@ -295,7 +295,7 @@ internal sealed class HomeDashboard
         {
             var box = new StackPanel { Margin = new Thickness(column % 2 == 0 ? 0 : 18, column < 2 ? 0 : 14, 8, column < 2 ? 14 : 0) };
             var head = new StackPanel { Orientation = Orientation.Horizontal };
-            head.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Charte.B(color), Stroke = Charte.LineBrush, StrokeThickness = 2, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
+            // Plus de pastille de légende : toutes de la même couleur neutre, elles ne disaient plus rien.
             head.Children.Add(Charte.Caption(caption));
             box.Children.Add(head);
             // Une grille (valeur | texte) : le texte passe à la ligne dans la place qui reste au lieu d'être rogné.
@@ -420,7 +420,7 @@ internal sealed class HomeDashboard
         box.Children.Add(Charte.Title("Matières", 17));
         if (_data is not { Subjects.Count: > 0 })
         {
-            box.Children.Add(Ui.Hint(_data is null ? "Les matières reviendront avec les chiffres." : "Ta première session remplira cette carte.", 10));
+            box.Children.Add(Ui.Hint(_data is null ? "Les matières reviendront avec les chiffres." : "Ta première séance remplira cette carte.", 10));
             return Charte.Card3(box, padding: 18);
         }
         var rows = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };

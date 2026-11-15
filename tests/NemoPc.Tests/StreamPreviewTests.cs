@@ -41,7 +41,7 @@ public class StreamPreviewTests
         var text = preview.Render();
         Assert.True(text.IndexOf("Je lis tes cours.", StringComparison.Ordinal) < text.IndexOf("Lecture de tes cours", StringComparison.Ordinal));
         Assert.True(text.IndexOf("Lecture de tes cours", StringComparison.Ordinal) < text.IndexOf("Maintenant j'écris.", StringComparison.Ordinal));
-        Assert.Contains("▸ Écriture de ta session", text);
+        Assert.Contains("▸ Écriture de ta séance", text);
         Assert.Contains("Quand n grandit", text);
         Assert.DoesNotContain("\"title\"", text);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(text, "Lecture de tes cours"));

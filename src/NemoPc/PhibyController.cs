@@ -1,4 +1,5 @@
 using System.Text;
+using NemoPc.Core.Api;
 using System.Windows;
 using System.Windows.Threading;
 using NemoPc.Core.Ai;
@@ -326,7 +327,7 @@ internal sealed class PhibyController : IDisposable
     {
         if (_isLocked())
         {
-            _tray.Notify("Phiby", "Pas pendant une session verrouillée : finis ta révision d'abord.");
+            _tray.Notify("Phiby", "Pas pendant une séance verrouillée : finis ta révision d'abord.");
             return;
         }
         if (!AiRuntime.Prefs.Phiby.Enabled) return;
@@ -347,7 +348,7 @@ internal sealed class PhibyController : IDisposable
         }
         catch (Exception ex)
         {
-            _tray.Notify("Phiby", "Impossible d'ouvrir le panneau : " + ex.Message);
+            _tray.Notify("Phiby", UserMessage.Sentence("Impossible d'ouvrir le panneau", ex));
             return;
         }
         var window = _window!;
@@ -488,7 +489,7 @@ internal sealed class PhibyController : IDisposable
         catch (Exception ex)
         {
             Log.Error("Phiby : échec", ex);
-            window.ShowNotice("Phiby a rencontré un problème : " + ex.Message, error: true);
+            window.ShowNotice(UserMessage.Sentence("Phiby a rencontré un problème", ex), error: true);
         }
         finally
         {
@@ -728,7 +729,8 @@ internal sealed class PhibyController : IDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            window.ShowNotice("Pas d'indice cette fois : " + ex.Message, error: false);
+            Log.Warn("Phiby : indice impossible : " + ex.Message);
+            window.ShowNotice(ex is LlmException ? "Pas d'indice cette fois : " + ex.Message : UserMessage.Sentence("Pas d'indice cette fois", ex), error: false);
         }
         finally { window.SetActivity(""); }
     }
@@ -827,7 +829,7 @@ internal sealed class PhibyController : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Log.Warn("Phiby : export impossible : " + ex.Message);
-            window.ShowNotice("Export impossible : " + ex.Message, error: true);
+            window.ShowNotice(UserMessage.Sentence("Export impossible", ex), error: true);
         }
     }
 

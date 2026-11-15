@@ -98,7 +98,7 @@ public sealed class HogPolicy
             {
                 // Un jeu n'a aucune raison de survivre au verrou : fermeture douce, puis forcée à la passe suivante s'il est encore là.
                 var again = !_softClosed.Add(s.Pid);
-                verdicts.Add(new HogVerdict(s.Pid, s.Name, HogReason.Game, "jeu en arrière-plan pendant la session", Escalate: again));
+                verdicts.Add(new HogVerdict(s.Pid, s.Name, HogReason.Game, "jeu en arrière-plan pendant la séance", Escalate: again));
                 continue;
             }
             if (!s.HasWindow) { _heavyRuns.Remove(s.Pid); continue; }

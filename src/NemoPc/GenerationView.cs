@@ -48,7 +48,7 @@ internal sealed class GenerationView : Grid
         var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
         head.Children.Add(Charte.Logo(30));
         card.Children.Add(head);
-        card.Children.Add(Charte.Title("Ta session prend forme", 28));
+        card.Children.Add(Charte.Title("Ta séance prend forme", 28));
         _status.Margin = new Thickness(0, 6, 0, 10);
         card.Children.Add(_status);
         card.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 6, Margin = new Thickness(0, 0, 0, 14), Foreground = Charte.B(Charte.Rose) });

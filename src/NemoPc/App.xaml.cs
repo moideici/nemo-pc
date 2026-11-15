@@ -184,12 +184,12 @@ public partial class App : System.Windows.Application
                 config = config with { Assistant = assistant.Id };
                 AssistantSite.Current = assistant;
                 Log.Info("Assistant changé : " + assistant.Label);
-                _tray.Notify("Nemo", $"{assistant.Label} sera utilisé pour les prochaines sessions, manuelles et programmées.");
+                _tray.Notify("Nemo", $"{assistant.Label} sera utilisé pour les prochaines séances, manuelles et programmées.");
             }
             catch (Exception ex)
             {
                 Log.Error("Changement d'assistant impossible", ex);
-                _tray.Notify("Nemo", "Impossible d'enregistrer le choix d'assistant : " + ex.Message);
+                _tray.Notify("Nemo", UserMessage.Sentence("Impossible d'enregistrer le choix d'assistant", ex));
             }
         };
         _tray.OnSettings = () =>
@@ -214,7 +214,7 @@ public partial class App : System.Windows.Application
                 Log.Info("Assistant : " + assistant.Label);
                 _tray.Notify("Nemo", connectionChanged
                     ? $"Assistant : {assistant.Label}. Relance l'application pour appliquer le changement de serveur ou de jeton."
-                    : $"Assistant : {assistant.Label}. Choix appliqué aux prochaines sessions, sans redémarrage.");
+                    : $"Assistant : {assistant.Label}. Choix appliqué aux prochaines séances, sans redémarrage.");
             }
         };
         _tray.OnQuit = () =>
@@ -235,7 +235,7 @@ public partial class App : System.Windows.Application
 
         _tray.OnUpdateNow = () =>
         {
-            if (_runner.IsLocked) { _tray.Notify("Nemo", "Pas pendant une session verrouillée : finis ta révision d'abord."); return; }
+            if (_runner.IsLocked) { _tray.Notify("Nemo", "Pas pendant une séance verrouillée : finis ta révision d'abord."); return; }
             if (SelfUpdater.Start()) _tray.OnQuit?.Invoke();
         };
 
@@ -415,7 +415,7 @@ public partial class App : System.Windows.Application
                 catch (NemoApiException ex)
                 {
                     Log.Warn("TEST PREWARM : vérification impossible (nouvel essai) : " + ex.Message);
-                    onStatus(ex.Message);
+                    onStatus(UserMessage.From(ex));
                 }
                 if (latest is not null && DateTimeOffset.Now >= quietUntil) return latest.ExerciseUrl;
                 try { await Task.Delay(pollInterval, ct); } catch (OperationCanceledException) { break; }

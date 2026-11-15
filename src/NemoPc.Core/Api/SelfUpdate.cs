@@ -43,6 +43,13 @@ public static class SelfUpdate
     public static string SilentArguments(string scriptPath, string installDir) =>
         $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {Quote(scriptPath)} -InstallDir {Quote(installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))} -Silent";
 
+    /// <summary>
+    /// Ce que voit l'élève quand la mise à jour automatique n'est pas possible sur ce PC (revue du tour 2, C1) : une phrase simple, sans
+    /// consigne de développeur. La marche à suivre (gh, winget, scripts\install.ps1) est dans le README, pour l'adulte qui gère Nemo.
+    /// </summary>
+    public const string UnavailableHelp = "Nemo ne peut pas se mettre à jour tout seul sur ce PC. Demande à ton parent (ou à la personne qui gère Nemo) de l'installer : tout est expliqué pour lui.";
+
+    /// <summary>La marche à suivre technique (journal seulement, jamais montrée à l'élève).</summary>
     public const string GhHelp = "La mise à jour automatique télécharge le dernier build avec gh (GitHub CLI), qui n'est pas installé (ou pas connecté). Dans PowerShell : « winget install GitHub.cli », puis « gh auth login » (le dépôt nemo-pc est privé), puis clique de nouveau sur « Mettre à jour ».";
 }
 

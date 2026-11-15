@@ -12,13 +12,21 @@ namespace NemoPc;
 internal sealed class BuildProgressNotice : IDisposable
 {
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
-    private readonly Action<string> _show;
+    private readonly Action<string, string?> _show;
+
+    /// <summary>
+    /// Le bouton qui relance la construction (revue du tour 2, M5) : « Relancer » seul se lisait « relancer le PC » ou « recommencer ma séance ».
+    /// Il n'apparaît qu'au bout d'une minute (ou dès une erreur) : avant, rien n'est bloqué.
+    /// </summary>
+    public const string RetryLabel = "Ça bloque ? Relancer la préparation";
+    public static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(60);
     private readonly string _label;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(5) };
     private string? _error;
 
     /// <param name="label">Qui construit la session (« OpenAI… ») ; par défaut l'assistant du site.</param>
-    public BuildProgressNotice(Action<string> show, AssistantSite? assistant = null, string? label = null)
+    /// <param name="show">Affiche le texte, avec le libellé du bouton de relance (null : pas encore de bouton).</param>
+    public BuildProgressNotice(Action<string, string?> show, AssistantSite? assistant = null, string? label = null)
     {
         _show = show;
         _label = label ?? (assistant ?? AssistantSite.Current).Label;
@@ -33,11 +41,12 @@ internal sealed class BuildProgressNotice : IDisposable
     private void Render()
     {
         var elapsed = DateTimeOffset.Now - _startedAt;
+        var retry = _error is not null || elapsed >= RetryAfter ? RetryLabel : null;
         _show(_error is not null
-            ? $"Le serveur ne répond pas ({elapsed:m\\:ss}) : {_error}"
+            ? $"Nemo attend ta séance ({elapsed:m\\:ss}). {_error}"
             : elapsed >= TimeSpan.FromMinutes(10)
-                ? $"{_label} met du temps — Nemo attend toujours ta session ({(int)elapsed.TotalMinutes}:{elapsed.Seconds:00})."
-                : $"{_label} prépare ta session… ({elapsed:m\\:ss})");
+                ? $"{_label} met du temps — Nemo attend toujours ta séance ({(int)elapsed.TotalMinutes}:{elapsed.Seconds:00})."
+                : $"{_label} prépare ta séance… ({elapsed:m\\:ss})", retry);
     }
 
     public void Dispose() => _timer.Stop();

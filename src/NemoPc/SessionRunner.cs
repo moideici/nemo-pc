@@ -270,7 +270,7 @@ internal sealed class SessionRunner
                     _ = BeginSessionAsync(resumable.Session, resumable.ExerciseUrl);
                 }
                 else if (!_starting)
-                    _tray.NotifyActionable("Reprendre ta session de révision ?", "Elle a été interrompue (PC en veille). Clique pour la reprendre.",
+                    _tray.NotifyActionable("Reprendre ta séance de révision ?", "Elle a été interrompue (PC en veille). Clique pour la reprendre.",
                         () => _ = BeginOrFreeAsync(resumable.Session, resumable.ExerciseUrl));
                 break;
             case SessionScheduler.ResumeDecision.Neutral:
@@ -303,7 +303,7 @@ internal sealed class SessionRunner
     /// <summary>Le choix proposé en heure neutre pour une session interrompue (voir <see cref="ReconcileAfterWake"/>) : reprendre, recommencer ou plus tard.</summary>
     private void AskResumeChoice(ResumableSession resumable)
     {
-        var description = string.IsNullOrEmpty(resumable.Session.Start) ? "Ta session de révision" : $"Ta session de révision ({resumable.Session.Start})";
+        var description = string.IsNullOrEmpty(resumable.Session.Start) ? "Ta séance de révision" : $"Ta séance de révision ({resumable.Session.Start})";
         ResumeChoice picked;
         try
         {
@@ -462,7 +462,7 @@ internal sealed class SessionRunner
         catch (Exception ex)
         {
             Log.Error("Réactivation du démarrage automatique impossible", ex);
-            _tray.Notify("Nemo", "Impossible de réactiver le démarrage avec Windows : " + ex.Message);
+            _tray.Notify("Nemo", UserMessage.Sentence("Impossible de réactiver le démarrage avec Windows", ex));
         }
     }
 
@@ -526,7 +526,7 @@ internal sealed class SessionRunner
         catch (Exception ex)
         {
             Log.Error("Révision du jour impossible", ex);
-            _tray.Notify("Nemo", "Impossible de préparer la révision : " + ex.Message);
+            _tray.Notify("Nemo", UserMessage.Sentence("Impossible de préparer la révision", ex));
         }
     }
 
@@ -808,7 +808,7 @@ internal sealed class SessionRunner
 
             void Failed(Exception ex)
             {
-                _tray.Notify("Nemo", "Impossible de lancer la session demandée : " + ex.Message);
+                _tray.Notify("Nemo", UserMessage.Sentence("Impossible de lancer la séance demandée", ex));
                 _ = AckAsync(request.Id, RemoteAck.Refused, RemoteAck.Error, ex.Message.Length > 200 ? ex.Message[..200] : ex.Message);
             }
 
@@ -822,7 +822,7 @@ internal sealed class SessionRunner
                 await BeginSessionAsync(session,
                     onStarted: lockSession =>
                     {
-                        _tray.Notify("Session lancée depuis ton planning", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
+                        _tray.Notify("Séance lancée depuis ton planning", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
                         _ = AckAsync(request.Id, RemoteAck.Started, null, null);
                     },
                     onFailed: Failed,
@@ -834,7 +834,7 @@ internal sealed class SessionRunner
                 await RunFreeWindowAsync(BuildReason.FreeNormal, resumeUrl: null, decision.Subject, decision.Minutes,
                     onShown: () =>
                     {
-                        _tray.Notify("Session lancée depuis ton planning", $"{AssistantSite.Current.Label} prépare ta session, dans une fenêtre ordinaire (sans verrou).");
+                        _tray.Notify("Séance lancée depuis ton planning", $"{AssistantSite.Current.Label} prépare ta séance, dans une fenêtre ordinaire (sans verrou).");
                         _ = AckAsync(request.Id, RemoteAck.Started, null, null);
                     },
                     onFailed: Failed);
@@ -951,7 +951,7 @@ internal sealed class SessionRunner
                 _state.MarkWarned(action.Session!.Id, now);
                 StartBackgroundPreWarm(action.Session);
                 if (await ShouldAnnounceWarnAsync(action.Session.Id))
-                    _tray.NotifyActionable("Ta session de révision se prépare",
+                    _tray.NotifyActionable("Ta séance de révision se prépare",
                         _schedulerOptions.LockEnabled
                             ? $"En arrière-plan, jusqu'à {action.Session.StartsAt.ToLocalTime():HH:mm}. Clique pour ajouter des précisions avant qu'elle démarre."
                             : $"En arrière-plan, pour {action.Session.StartsAt.ToLocalTime():HH:mm}. Le verrouillage est désactivé : elle te sera proposée, sans verrou. Clique pour ajouter des précisions.",
@@ -972,7 +972,7 @@ internal sealed class SessionRunner
                     var offered = action.Session;
                     var lockable = _schedulerOptions.CanLock(now);
                     Log.Info($"Session {offered.Id} : créneau en cours, PAS de verrou automatique, simple proposition{(lockable ? " (pause finie ou session à la demande pendant le créneau)" : " sans verrou (verrouillage désactivé ou suspendu)")}.");
-                    _tray.NotifyActionable(lockable ? "Reprendre ta session de révision ?" : "C'est l'heure de ta session de révision",
+                    _tray.NotifyActionable(lockable ? "Reprendre ta séance de révision ?" : "C'est l'heure de ta séance de révision",
                         lockable
                             ? $"Le créneau est en cours. Clique pour verrouiller jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}."
                             : $"Le verrouillage est désactivé : clique pour la lancer sans verrou (créneau jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}).",
@@ -1119,11 +1119,11 @@ internal sealed class SessionRunner
                 Log.Warn($"Session {session.Id} : bail du verrou indisponible ({lease.Detail}) — on verrouille quand même.");
             _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
             if (onStarted is not null) onStarted(lockSession);
-            else _tray.Notify("Session de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
+            else _tray.Notify("Séance de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès que tu as fini.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
                 resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject,
                 exerciseServerUrl: _config.ServerUrl,
-                onGenerated: () => _tray.Notify("Ta session Nemo est prête", "La génération est terminée : ta révision est ouverte."),
+                onGenerated: () => _tray.Notify("Ta séance Nemo est prête", "La génération est terminée : ta révision est ouverte."),
                 onExerciseLink: OpenLinkedExercise,
                 onHomeRequested: () => _tray.OnOpenHome?.Invoke(),
                 // Pause d'urgence = sortie d'urgence du profil (comme sur Android) ; même clé que le mode concentration n'est pas
@@ -1135,10 +1135,10 @@ internal sealed class SessionRunner
             _state.MarkHandled(session.Id, DateTimeOffset.Now);
             _state.ClearResumable();
             _tray.Notify(
-                end == LockEnd.Completed ? "Session terminée" : "PC déverrouillé",
+                end == LockEnd.Completed ? "Séance terminée" : "PC déverrouillé",
                 end switch
                 {
-                    LockEnd.Completed => "Bravo ! Prochaine session : " + NextSessionText().Replace("Prochaine session : ", ""),
+                    LockEnd.Completed => "Bravo ! Prochaine séance : " + NextSessionText().Replace("Prochaine séance : ", ""),
                     LockEnd.Failed => "La page de révision était inaccessible.",
                     _ => "Fin du créneau."
                 });
@@ -1172,7 +1172,7 @@ internal sealed class SessionRunner
             if (attempts >= MaxStartAttempts)
             {
                 _state.MarkHandled(session.Id, DateTimeOffset.Now);
-                _tray.Notify("Session de révision annulée", "Impossible de préparer la session (serveur en panne). Le PC n'est pas verrouillé.");
+                _tray.Notify("Séance de révision annulée", "Impossible de préparer la séance (serveur en panne). Le PC n'est pas verrouillé.");
             }
         }
         finally
@@ -1332,7 +1332,7 @@ internal sealed class SessionRunner
             }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
-        var window = new LockWindow(locked: false, "Nemo — session de révision") { AllowClose = true };
+        var window = new LockWindow(locked: false, "Nemo — séance de révision") { AllowClose = true };
         EnableAssistantExerciseLinks(window);
         var cts = new CancellationTokenSource();
         window.Closed += (_, _) => cts.Cancel();
@@ -1352,13 +1352,13 @@ internal sealed class SessionRunner
             _customizedForSession[session.Id] = url;
             window.SetAllowedHost(new Uri(url).Host);
             window.Navigate(url);
-            _tray.Notify("Nemo", "Session personnalisée prête — elle se lancera à l'heure prévue.");
+            _tray.Notify("Nemo", "Séance personnalisée prête — elle se lancera à l'heure prévue.");
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         catch (Exception ex)
         {
             Log.Error("Personnalisation de la session impossible", ex);
-            _tray.Notify("Nemo", "Impossible de personnaliser la session : " + ex.Message);
+            _tray.Notify("Nemo", UserMessage.Sentence("Impossible de personnaliser la séance", ex));
         }
     }
 
@@ -1395,7 +1395,7 @@ internal sealed class SessionRunner
             catch (NemoApiException ex)
             {
                 Log.Warn("Vérification de la session en construction impossible (nouvel essai) : " + ex.Message);
-                onStatus(ex.Message);
+                onStatus(UserMessage.From(ex));
             }
             if (latest is not null && DateTimeOffset.Now >= quietUntil) return latest.ExerciseUrl;
             try
@@ -1436,7 +1436,7 @@ internal sealed class SessionRunner
         if (_state.LoadFreeResumable() is { } resumable && resumable.IsFresh(DateTimeOffset.Now))
         {
             // Construite mais pas commencée (aucune réponse) : « en stock », on la propose avant d'en reconstruire une autre.
-            var choice = new ResumeChoiceWindow(resumable.Unstarted ? "Une session déjà préparée t'attend (tu ne l'as pas encore commencée)" : "Ta session de révision libre en cours", freshLabel: "Nouvelle session");
+            var choice = new ResumeChoiceWindow(resumable.Unstarted ? "Une séance déjà préparée t'attend (tu ne l'as pas encore commencée)" : "Ta séance de révision libre en cours", freshLabel: "Nouvelle séance");
             _choosing++; // un démarrage se prépare : une demande à distance recevrait « busy »
             try
             {
@@ -1534,7 +1534,7 @@ internal sealed class SessionRunner
             if (hasExercise || watchingWithoutPrompt) return; // exercice mémorisé ou conversation conservée par l'assistant
             if (!ConfirmDialog.Ask(window, "Fermer Nemo ?",
                     $"La construction avec {assistant.Label} est encore en cours : fermer maintenant l'abandonne (tu pourras reprendre au prochain « Réviser maintenant »).",
-                    "Fermer", "Rester"))
+                    "Fermer", "Rester", destructive: true))
                 e.Cancel = true;
         };
         window.Closed += (_, _) =>
@@ -1565,7 +1565,7 @@ internal sealed class SessionRunner
                 window.RestrictNavigation = true;
                 window.ShowGenerationWaiting();
                 native.PreviewChanged += text => window.Dispatcher.BeginInvoke(() => window.SetGenerationPreview(text));
-                using var nativeProgress = new BuildProgressNotice(text => window.ShowNotice(text, "Relancer", false), label: native.ProviderLabel);
+                using var nativeProgress = new BuildProgressNotice((text, retry) => window.ShowNotice(text, retry, false), label: native.ProviderLabel);
                 using var linked = native.LinkTo(buildCts.Token);
                 try
                 {
@@ -1590,7 +1590,7 @@ internal sealed class SessionRunner
                     nativeProgress.Dispose();
                     OpenExercise(nativeUrl);
                     Log.Info($"Session libre ({r}) prête — publiée par {native.ProviderLabel}.");
-                    _tray.NotifyActionable("Ta session Nemo est prête", $"{native.ProviderLabel} a préparé ta session. Clique pour la retrouver.", () =>
+                    _tray.NotifyActionable("Ta séance Nemo est prête", $"{native.ProviderLabel} a préparé ta séance. Clique pour la retrouver.", () =>
                     {
                         if (cts.IsCancellationRequested) { _ = RunFreeWindowAsync(r, nativeUrl, assistantOverride: assistant, initialConversationUrl: claudeConversationUrl); return; }
                         if (window.WindowState == System.Windows.WindowState.Minimized) window.WindowState = System.Windows.WindowState.Normal;
@@ -1606,7 +1606,7 @@ internal sealed class SessionRunner
             {
                 window.RestrictNavigation = true;
                 window.ShowGenerationWaiting();
-                window.ShowNotice($"Ouverture de {assistant.Label} pour préparer ta session…", "Relancer", false);
+                window.ShowNotice($"Ouverture de {assistant.Label} pour préparer ta séance…", null, false);
                 window.Navigate(assistant.NewChatUrl);
             }
             else
@@ -1622,7 +1622,7 @@ internal sealed class SessionRunner
                 ModelSettings.ReportLater(window, pick, "session");
             }
 
-            using var progress = fillComposer ? new BuildProgressNotice(text => window.ShowNotice(text, "Relancer", false), assistant) : null;
+            using var progress = fillComposer ? new BuildProgressNotice((text, retry) => window.ShowNotice(text, retry, false), assistant) : null;
             string? url;
             try
             {
@@ -1654,7 +1654,7 @@ internal sealed class SessionRunner
             // l'URL de LA conversation qui vient de construire cette session (même logique que LockController).
             OpenExercise(url);
             Log.Info($"Session libre ({r}) prête — publication détectée avec {assistant.Label}.");
-            _tray.NotifyActionable("Ta session Nemo est prête", $"{assistant.Label} a préparé ta session. Clique pour la retrouver.", () =>
+            _tray.NotifyActionable("Ta séance Nemo est prête", $"{assistant.Label} a préparé ta séance. Clique pour la retrouver.", () =>
             {
                 if (cts.IsCancellationRequested) { _ = RunFreeWindowAsync(r, url, assistantOverride: assistant, initialConversationUrl: claudeConversationUrl); return; }
                 if (window.WindowState == System.Windows.WindowState.Minimized) window.WindowState = System.Windows.WindowState.Normal;
@@ -1668,8 +1668,8 @@ internal sealed class SessionRunner
             var restartReason = completed == false ? BuildReason.EarlyStopRestart : BuildReason.CompletionRestart;
             onRestart = () => _ = EnterBuildAsync(restartReason);
             window.ShowNotice(
-                completed == false ? $"Série arrêtée — lis ton bilan, puis retourne voir {assistant.Label} (ou réitère)." : $"Terminé — bravo ! Lis ton bilan, puis « Retour à {assistant.Label} » pour le débrief.",
-                "Réitérer", offerFinish: true, finishLabel: $"Retour à {assistant.Label}");
+                completed == false ? $"Série arrêtée — lis ton bilan, puis retourne voir {assistant.Label} (ou recommence plus facile)." : $"Terminé — bravo ! Lis ton bilan, puis « Retour à {assistant.Label} » pour le débrief.",
+                completed == false ? "Recommencer plus facile" : "Continuer plus loin", offerFinish: true, finishLabel: $"Retour à {assistant.Label}");
         };
         window.RestartRequested += () => onRestart();
         // « Retour à Claude » (bandeau ou bouton de la page de résultats) : la page de résultats est restée affichée
@@ -1709,7 +1709,7 @@ internal sealed class SessionRunner
         {
             Release();
             Log.Error("Session libre impossible", ex);
-            _tray.Notify("Nemo", "Impossible de préparer une session : " + ex.Message);
+            _tray.Notify("Nemo", UserMessage.Sentence("Impossible de préparer une séance", ex));
             onFailed?.Invoke(ex);
         }
     }
@@ -1851,7 +1851,7 @@ internal sealed class SessionRunner
         {
             _gptSetupWindow?.Close();
             Log.Error("Ajout de Nemo à ChatGPT impossible", ex);
-            _tray.Notify("Nemo", "Impossible d'ajouter Nemo à ChatGPT : " + ex.Message);
+            _tray.Notify("Nemo", UserMessage.Sentence("Impossible d'ajouter Nemo à ChatGPT", ex));
         }
     }
 
@@ -1875,13 +1875,13 @@ internal sealed class SessionRunner
             await window.InitializeAsync(assistant.Host);
             window.Navigate(url);
             Log.Info(conversationUrl is null
-                ? $"Session terminée : {assistant.Label} ouvert (nouvelle conversation)."
-                : $"Session terminée : conversation {assistant.Label} rouverte.");
+                ? $"Séance terminée : {assistant.Label} ouvert (nouvelle conversation)."
+                : $"Séance terminée : conversation {assistant.Label} rouverte.");
         }
         catch (Exception ex)
         {
             Log.Error("Ouverture de Claude après la session impossible", ex);
-            _tray.Notify("Nemo", $"Impossible d'ouvrir {assistant.Label} : " + ex.Message);
+            _tray.Notify("Nemo", UserMessage.Sentence($"Impossible d'ouvrir {assistant.Label}", ex));
         }
     }
 
@@ -1949,13 +1949,13 @@ internal sealed class SessionRunner
     {
         var next = SessionScheduler.Next(_plan, DateTimeOffset.Now, _state.Handled, _schedulerOptions);
         return next is null
-            ? "Aucune session prévue"
-            : $"Prochaine session : {next.StartsAt.ToLocalTime():ddd dd/MM HH:mm} ({next.Minutes} min)";
+            ? "Aucune séance prévue"
+            : $"Prochaine séance : {next.StartsAt.ToLocalTime():ddd dd/MM HH:mm} ({next.Minutes} min)";
     }
 
     private string StatusText()
     {
-        if (_lock.IsLocked) return "Verrouillé — session en cours";
+        if (_lock.IsLocked) return "Verrouillé — séance en cours";
         // Suspendu / désactivé : c'est l'information utile — plus aucun verrou ne viendra, fiabilité du planning ou non.
         if (SessionScheduler.DescribeLockStatus(_schedulerOptions, DateTimeOffset.Now) is { } lockNote) return lockNote;
         if (_plan is null) return _lastPlanError.Length > 0 ? "Hors ligne : " + _lastPlanError : "Planning en cours de chargement…";

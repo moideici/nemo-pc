@@ -345,7 +345,7 @@ internal sealed class LockWindow : Window
             _logo.React(LogoReaction.Correct);
             Flash(Charte.Vert);
         }
-        _logo.SetStreak(streak);
+        // Le logo reste intact : le combo est dans sa pastille « Combo ×n » (revue du tour 2).
         _scoreText.Text = $"✓ {_correct} juste{(_correct > 1 ? "s" : "")}";
         AutomationProperties.SetName(_scorePill, _scoreText.Text);
         _scorePill.Visibility = _correct > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -551,7 +551,7 @@ internal sealed class LockWindow : Window
 
     public void SetCountdown(TimeSpan remaining, DateTimeOffset endsAt)
     {
-        _countdown.Text = $"jusqu'à {endsAt.ToLocalTime():HH:mm}  ·  reste {(int)remaining.TotalMinutes:00}:{remaining.Seconds:00}";
+        _countdown.Text = LockBarPolicy.CountdownText(remaining, endsAt);
     }
 
     /// <param name="restartLabel">Texte du bouton restart, ou null pour le cacher (« Nouvelle série » pendant la
