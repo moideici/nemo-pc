@@ -14,7 +14,8 @@ namespace NemoPc;
 
 /// <summary>
 /// Options de la ligne de commande. --tray : lancement au démarrage de Windows. Les options « test » servent à
-/// vérifier le verrou sans attendre un vrai créneau (elles n'existent que pour le développement) :
+/// vérifier le verrou sans attendre un vrai créneau. Elles n'existent QUE dans un build Debug (voir BuildFlags) : le
+/// binaire Release installé chez l'élève les retire avant de lire les options (DevFlags.Filter).
 ///   --dev                    Esc x3 déverrouille
 ///   --test-lock N            verrouille N secondes sur --test-url, puis quitte
 ///   --test-url URL           page à afficher pendant le test
@@ -39,8 +40,9 @@ namespace NemoPc;
 /// </summary>
 internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null, string? TestLimits = null, int? TestFreeSeconds = null)
 {
-    public static Options Parse(string[] args)
+    public static Options Parse(string[] rawArgs)
     {
+        var args = Core.Startup.DevFlags.Filter(rawArgs, BuildFlags.DevToolsAllowed);
         string? Value(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         int? Int(string name) => int.TryParse(Value(name), out var n) ? n : null;
         return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"), Value("--test-limits"), Int("--test-free"));
@@ -191,8 +193,17 @@ public partial class App : System.Windows.Application
         };
         _tray.OnSettings = () =>
         {
+            var lockedAtOpen = _runner.IsLocked;
             var dialog = new SettingsWindow(store.Load() ?? config);
-            if (dialog.ShowDialog() == true && dialog.Result is { } updated)
+            var saved = dialog.ShowDialog() == true;
+            // Pendant une session verrouillée, les réglages sont en lecture seule : changer de serveur ou de jeton libérerait le verrou.
+            if (saved && (lockedAtOpen || _runner.IsLocked))
+            {
+                Log.Warn("Réglages modifiés pendant un verrou : non enregistrés.");
+                _tray.Notify("Nemo", "Pendant une session verrouillée, les réglages sont en lecture seule : rien n'a été changé.");
+                return;
+            }
+            if (saved && dialog.Result is { } updated)
             {
                 store.Save(updated);
                 var assistant = AssistantSite.From(updated.Assistant);
@@ -207,7 +218,12 @@ public partial class App : System.Windows.Application
         };
         _tray.OnQuit = () =>
         {
-            if (_runner.IsLocked) return;
+            if (_runner.IsLocked)
+            {
+                Log.Info("Quitter refusé : session verrouillée.");
+                _tray.Notify("Nemo", "Pas pendant une session verrouillée : finis ta révision d'abord.");
+                return;
+            }
             _runner.Stop();
             _focus.Stop();
             _phiby?.Dispose();
@@ -222,7 +238,17 @@ public partial class App : System.Windows.Application
             if (SelfUpdater.Start()) _tray.OnQuit?.Invoke();
         };
 
-        _tray.OnAutostartChanged = enabled => _runner.SetAutostartOptOut(!enabled);
+        _tray.OnAutostartChanged = enabled =>
+        {
+            // Pendant un verrou, le démarrage avec Windows ne se coupe pas (sinon : redémarrer = verrou levé).
+            if (!enabled && _runner.IsLocked)
+            {
+                try { Autostart.Set(true); } catch (Exception ex) { Log.Error("Démarrage automatique non rétabli", ex); }
+                _tray.Notify("Nemo", "Pas pendant une session verrouillée : le démarrage avec Windows reste activé.");
+                return;
+            }
+            _runner.SetAutostartOptOut(!enabled);
+        };
         _runner.Start();
         _focus.Start();
         _phiby.Start();
@@ -232,13 +258,13 @@ public partial class App : System.Windows.Application
         modelsTimer.Start();
         _ = CheckForUpdateAsync(config);
         // Lancement normal : l'animation de démarrage, et l'accueil s'ouvre pendant qu'elle s'efface. Au démarrage de Windows (--tray) : rien, Nemo reste discret.
-        if (Environment.GetEnvironmentVariable("NEMO_SHOT_HOME") is { Length: > 0 } shotPath)
+        if (BuildFlags.DevEnvironment("NEMO_SHOT_HOME") is { Length: > 0 } shotPath)
         {
             // Aperçu de développement : la VRAIE fenêtre principale (barre latérale comprise), sans animation de démarrage, écrite en PNG puis fermeture.
             _ = Dispatcher.BeginInvoke(async () =>
             {
                 _home ??= new HomeWindow(_tray, _runner);
-                await _home.ShotAsync(shotPath, Environment.GetEnvironmentVariable("NEMO_SHOT_SECTION") ?? "Accueil", int.TryParse(Environment.GetEnvironmentVariable("NEMO_SHOT_DELAY"), out var d) ? d : 2500);
+                await _home.ShotAsync(shotPath, BuildFlags.DevEnvironment("NEMO_SHOT_SECTION") ?? "Accueil", int.TryParse(BuildFlags.DevEnvironment("NEMO_SHOT_DELAY"), out var d) ? d : 2500);
                 Shutdown();
             });
         }
@@ -512,8 +538,9 @@ public partial class App : System.Windows.Application
 
     private static AppConfig? ConfigFromEnvironment()
     {
-        var url = AppConfig.NormalizeServerUrl(Environment.GetEnvironmentVariable("NEMO_PC_URL"));
-        var token = AppConfig.ExtractToken(Environment.GetEnvironmentVariable("NEMO_PC_TOKEN"));
+        // Configuration sans fenêtre de réglages : développement seulement (ignorée en Release, voir BuildFlags).
+        var url = AppConfig.NormalizeServerUrl(BuildFlags.DevEnvironment("NEMO_PC_URL"));
+        var token = AppConfig.ExtractToken(BuildFlags.DevEnvironment("NEMO_PC_TOKEN"));
         return url is not null && token.Length > 0 ? new AppConfig(url, token) : null;
     }
 

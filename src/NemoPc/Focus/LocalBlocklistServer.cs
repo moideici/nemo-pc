@@ -81,14 +81,25 @@ internal sealed class LocalBlocklistServer
 
     private static void HandleRequest(HttpListenerContext context, IReadOnlyList<string> domains, Func<OpenTarget, OpenOutcome>? onOpen, string? serverUrl)
     {
-        context.Response.AddHeader("Access-Control-Allow-Origin", "*");
-        // Chrome (acces reseau local) : une page https qui sonde 127.0.0.1 envoie un preflight qui doit l'autoriser.
-        context.Response.AddHeader("Access-Control-Allow-Private-Network", "true");
+        // Plus de « * » : seuls le site Nemo configuré, l'extension et les programmes locaux lisent ce serveur (voir LocalServerAccess).
+        var origin = context.Request.Headers["Origin"];
+        var path = context.Request.Url?.AbsolutePath;
+        context.Response.AddHeader("Vary", "Origin");
+        if (LocalServerAccess.CorsOrigin(origin, serverUrl) is { } allowedOrigin)
+        {
+            context.Response.AddHeader("Access-Control-Allow-Origin", allowedOrigin);
+            // Chrome (acces reseau local) : une page https qui sonde 127.0.0.1 envoie un preflight qui doit l'autoriser.
+            context.Response.AddHeader("Access-Control-Allow-Private-Network", "true");
+        }
 
-        if (context.Request.HttpMethod == "OPTIONS")
+        if (!LocalServerAccess.IsLocalHost(context.Request.Headers["Host"], Port) || !LocalServerAccess.MayRead(path, origin, serverUrl))
+        {
+            context.Response.StatusCode = path is "/blocklist" or "/ping" or "/open" ? 403 : 404;
+        }
+        else if (context.Request.HttpMethod == "OPTIONS")
         {
             context.Response.AddHeader("Access-Control-Allow-Methods", "GET, POST");
-            context.Response.AddHeader("Access-Control-Allow-Headers", "*");
+            context.Response.AddHeader("Access-Control-Allow-Headers", "Content-Type");
             context.Response.StatusCode = 204;
         }
         else if (context.Request.HttpMethod == "GET" && context.Request.Url?.AbsolutePath == "/ping")

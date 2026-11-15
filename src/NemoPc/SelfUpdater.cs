@@ -7,7 +7,7 @@ namespace NemoPc;
 /// <summary>
 /// Le bouton « Mettre à jour » : télécharge le dernier build réussi du workflow CI (c'est ce que fait scripts/install.ps1, avec gh), l'installe puis relance l'app.
 /// Le script est copié dans le dossier temporaire avant d'être lancé dans un PowerShell à part (il remplace les fichiers de l'app, scripts\install.ps1 compris),
-/// puis l'app se ferme pour libérer ses fichiers. L'élève confirme toujours : le script arrête aussi le surveillant du blocage, qui tourne en administrateur.
+/// puis l'app se ferme pour libérer ses fichiers. L'élève confirme toujours. Le surveillant du blocage (Program Files, compte SYSTEM) n'est touché que s'il change (une fenêtre UAC).
 /// </summary>
 internal static class SelfUpdater
 {
@@ -46,7 +46,7 @@ internal static class SelfUpdater
             MessageBox.Show("Le script d'installation est introuvable à côté de l'application. Lance scripts\\install.ps1 depuis le dépôt nemo-pc.", "Nemo PC — mise à jour", MessageBoxButton.OK, MessageBoxImage.Information);
             return false;
         }
-        var answer = MessageBox.Show("Nemo PC va télécharger la dernière version, l'installer, puis se relancer (tes réglages restent).\n\nLa mise à jour se fait sans fenêtre ; si la nouvelle version ne démarre pas, l'ancienne est remise en place. Le blocage de sites est interrompu quelques secondes. Continuer ?",
+        var answer = MessageBox.Show("Nemo PC va télécharger la dernière version, l'installer, puis se relancer (tes réglages restent).\n\nLa mise à jour se fait sans fenêtre ; si la nouvelle version ne démarre pas, l'ancienne est remise en place. Une fenêtre Windows (UAC) apparaît seulement si le surveillant du blocage de sites doit être installé ou mis à jour. Continuer ?",
             "Nemo PC — mise à jour", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes) return false;
         try

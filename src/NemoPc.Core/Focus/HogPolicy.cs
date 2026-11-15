@@ -1,7 +1,8 @@
 namespace NemoPc.Core.Focus;
 
 /// <summary>Un processus vu à un instant : la mesure vient de l'app (Process), la décision d'ici (testable sans Windows).</summary>
-public readonly record struct ProcSample(int Pid, string Name, string? Path, bool HasWindow, double CpuPercent);
+/// <param name="SessionId">Session Windows du processus (-1 = inconnue) : hors de la session de l'élève, jamais touché.</param>
+public readonly record struct ProcSample(int Pid, string Name, string? Path, bool HasWindow, double CpuPercent, int SessionId = -1);
 
 public enum HogReason { Game, SustainedHeavy }
 
@@ -15,7 +16,8 @@ public readonly record struct HogVerdict(int Pid, string Name, HogReason Reason,
 /// - un JEU (dossier d'une boutique de jeux, ou nom connu) : fermé dès que le verrou est établi ;
 /// - tout autre processus AVEC fenêtre qui reste lourd (CPU soutenu) plusieurs mesures de suite : fermeture douce d'abord
 ///   (le programme peut proposer d'enregistrer), puis forcée seulement s'il tourne encore et reste lourd.
-/// Les noms listés dans le fichier d'exceptions de l'élève ne sont jamais touchés.
+/// Les noms listés dans le fichier d'exceptions de l'élève ne sont jamais touchés, ni rien de ce que protège
+/// <see cref="CriticalProcesses"/> (système, sécurité, accessibilité, dossier Windows, autre session).
 /// </summary>
 public sealed class HogPolicy
 {
@@ -53,9 +55,16 @@ public sealed class HogPolicy
     private readonly int _heavySamples;
     private readonly Dictionary<int, int> _heavyRuns = new();
     private readonly HashSet<int> _softClosed = new();
+    private readonly int _currentSession;
+    private readonly string? _windowsDir;
 
-    public HogPolicy(IEnumerable<string>? exceptions = null, double heavyCpu = DefaultHeavyCpu, int heavySamples = DefaultHeavySamples)
+    /// <param name="currentSession">Session Windows de l'app (-1 = ne pas contrôler la session).</param>
+    /// <param name="windowsDir">Dossier Windows (null = ne pas contrôler le chemin).</param>
+    public HogPolicy(IEnumerable<string>? exceptions = null, double heavyCpu = DefaultHeavyCpu, int heavySamples = DefaultHeavySamples,
+        int currentSession = -1, string? windowsDir = null)
     {
+        _currentSession = currentSession;
+        _windowsDir = windowsDir;
         _exceptions = new HashSet<string>((exceptions ?? []).Select(Normalize).Where(n => n.Length > 0), StringComparer.OrdinalIgnoreCase);
         _heavyCpu = heavyCpu;
         _heavySamples = Math.Max(1, heavySamples);
@@ -83,7 +92,8 @@ public sealed class HogPolicy
         foreach (var s in samples)
         {
             alive.Add(s.Pid);
-            if (Protected.Contains(s.Name) || _exceptions.Contains(s.Name)) continue;
+            if (Protected.Contains(s.Name) || _exceptions.Contains(s.Name)
+                || CriticalProcesses.IsProtected(s.Name, s.Path, s.SessionId, _currentSession, _windowsDir)) continue;
             if (IsGame(s))
             {
                 // Un jeu n'a aucune raison de survivre au verrou : fermeture douce, puis forcée à la passe suivante s'il est encore là.
