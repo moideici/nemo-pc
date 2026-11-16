@@ -78,6 +78,11 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   l'événement `exit`) : « Fini : sortie dans 4:32 », « Fini : confirmation du serveur en attente… » ; la page reçoit l'heure de sortie
   (`NEMO_LOCK.release: 2`, `releaseAt`). Une session faite sur un autre appareil libère seulement si le créneau est **confirmé** par
   le serveur (`Slots.ConfirmedDone`, `sinceConfirmedMs`). Ancien serveur (route absente) : jamais confirmé, verrou jusqu'à l'heure de fin.
+  **Fin refusée** (raison définitive `arretee`, `trop-rapide`, `reponses-manquantes`, `confirmed: true` d'une autre séance, ou 12 réponses
+  « en cours ») : `LockSession.OnServerRefused` — plus d'« en attente » ; avis « Séance non validée par le serveur : le PC reste verrouillé
+  jusqu'à HH:mm. » avec « Nouvelle série », redit par « Retour » ; la fin du créneau compte alors comme `SlotEnded` (ni « bravo », ni
+  « fait partout »). Une nouvelle série finie relance la vérification. Avant (constat du 16/11/2026) : « Retour » ré-affichait
+  « Fini : confirmation du serveur en attente… » jusqu'à la fin du créneau.
 - **Horloge** : pendant un verrou, le temps est compté par un compteur monotone (`LockClock`, `Environment.TickCount64`) ; changer
   l'heure de Windows ne le raccourcit plus. Le planificateur suit l'heure du serveur (`serverTime` du sync) quand le PC dérive de plus
   de 2 min (`ServerClock`).

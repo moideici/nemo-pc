@@ -122,9 +122,6 @@ internal sealed class LockController
         string? pageExitLabel = null, shownExitLabel = null;
         var pageExitAt = DateTimeOffset.MinValue;
         var confirming = false;
-        // La session a été finie SUR CETTE PAGE (résultat posté ou enregistré localement) : à la fin, on garde la page de
-        // résultats au lieu de tout fermer. Faux pour une fin venue d'ailleurs (verrou partagé libéré par un autre PC).
-        var finishedHere = false;
         // État affiché par le bandeau et les écrans secondaires (un écran branché en cours de route le reprend).
         string stageSubject = "", stageSpec = "";
         int answersCorrect = 0, answersWrong = 0, answerStreak = 0;
@@ -199,6 +196,12 @@ internal sealed class LockController
             if (session.WaitingRelease || session.AwaitingConfirmation)
             {
                 main.ShowNotice(session.ExitLabel(Now()), null, false);
+                return;
+            }
+            // Fin refusée par le serveur : on redit le refus (avant : « confirmation en attente… », faux, ou « Série pas finie »).
+            if (session.Refused)
+            {
+                main.ShowNotice(ReleaseRule.RefusedLabel(session.EndsAt), "Nouvelle série", offerFinish: false);
                 return;
             }
             Log.Info("« Retour à Claude » pendant le verrou : la session n'est pas finie, le verrou continue.");
@@ -679,7 +682,6 @@ internal sealed class LockController
                 }
                 return;
             }
-            finishedHere = true;
             CompletedExerciseId = shown;
             onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
             _ = ConfirmWithServerAsync(shown);
@@ -707,7 +709,9 @@ internal sealed class LockController
                     if (status is not null && (SessionStatusPolicy.Definitive(status) || status.Confirmed == true || ++pending > ConfirmMaxPending))
                     {
                         Log.Warn($"Séance {exerciseId} non confirmée par le serveur ({status.Reason ?? "pas la séance de ce verrou"}) : le PC reste verrouillé jusqu'à l'heure de fin.");
-                        main.ShowNotice($"Séance non validée par le serveur : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", "Nouvelle série", offerFinish: false);
+                        session.OnServerRefused(); // plus d'« en attente » : ni dans la barre, ni par « Retour », ni comme séance faite à la fin
+                        shownExitLabel = null;
+                        main.ShowNotice(ReleaseRule.RefusedLabel(session.EndsAt), "Nouvelle série", offerFinish: false);
                         return;
                     }
                     await Task.Delay(ConfirmRetryDelay);

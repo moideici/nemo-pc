@@ -32,6 +32,9 @@ public static class ReleaseRule
         return $"{s / 60}:{s % 60:00}";
     }
 
+    /// <summary>L'avis quand le serveur refuse la fin annoncée : le verrou tient jusqu'à l'heure de fin.</summary>
+    public static string RefusedLabel(DateTimeOffset endsAt) => $"Séance non validée par le serveur : le PC reste verrouillé jusqu'à {Hhmm(endsAt)}.";
+
     /// <summary>La phrase de sortie (mêmes mots que la page et Android).</summary>
     public static string Label(DateTimeOffset now, DateTimeOffset endsAt, DateTimeOffset? finishedAt, bool awaitingConfirmation = false)
     {

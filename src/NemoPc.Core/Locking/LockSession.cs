@@ -33,6 +33,7 @@ public sealed class LockSession
 
     private DateTimeOffset? _finishedAt;
     private DateTimeOffset? _pageFinishedAt;
+    private bool _refused;
 
     public PlanSession Session { get; }
     public DateTimeOffset StartedAt { get; }
@@ -46,7 +47,12 @@ public sealed class LockSession
     public bool WaitingRelease => Ended == LockEnd.None && _finishedAt is not null;
 
     /// <summary>La page dit la séance finie ici, le serveur ne l'a pas (encore) confirmée : le verrou tient.</summary>
-    public bool AwaitingConfirmation => Ended == LockEnd.None && _pageFinishedAt is not null && _finishedAt is null;
+    public bool AwaitingConfirmation => Ended == LockEnd.None && _pageFinishedAt is not null && _finishedAt is null && !_refused;
+
+    /// <summary>Le serveur a dit NON à la dernière fin annoncée (séance arrêtée, trop rapide, réponses manquantes, pas celle de ce verrou) :
+    /// plus d'« en attente » (essai réel du 16/11/2026 : la phrase « confirmation du serveur en attente… » restait jusqu'à la fin du créneau,
+    /// et « Retour » la ré-affichait par-dessus l'avis de refus) ; le verrou tient jusqu'à l'heure de fin. Une nouvelle fin annoncée repart à zéro.</summary>
+    public bool Refused => Ended == LockEnd.None && _refused && _finishedAt is null;
 
     /// <summary>La séance a été finie SUR CE PC (annonce de la page) : à la fin du créneau, elle compte comme faite (rapport M4).</summary>
     public bool FinishedHere => _pageFinishedAt is not null;
@@ -69,11 +75,11 @@ public sealed class LockSession
     public string ExitLabel(DateTimeOffset now) => ReleaseRule.Label(now, EndsAt, _finishedAt, AwaitingConfirmation);
 
     /// <summary>À appeler régulièrement : l'heure de fin déverrouille toujours ; une fin confirmée, à son heure de sortie.
-    /// À la fin du créneau, une séance finie sur ce PC compte comme faite (<see cref="LockEnd.Completed"/>).</summary>
+    /// À la fin du créneau, une séance finie sur ce PC compte comme faite (<see cref="LockEnd.Completed"/>), sauf si le serveur l'a refusée.</summary>
     public LockEnd Tick(DateTimeOffset now)
     {
         if (Ended != LockEnd.None) return Ended;
-        if (now >= EndsAt) Ended = _finishedAt is not null || _pageFinishedAt is not null ? LockEnd.Completed : LockEnd.SlotEnded;
+        if (now >= EndsAt) Ended = _finishedAt is not null || (_pageFinishedAt is not null && !_refused) ? LockEnd.Completed : LockEnd.SlotEnded;
         else if (_finishedAt is not null && now >= ReleaseAt) Ended = LockEnd.Completed;
         return Ended;
     }
@@ -88,7 +94,15 @@ public sealed class LockSession
         if (Ended != LockEnd.None) return false;
         if (completed == false) { EarlyStops++; return false; }
         _pageFinishedAt ??= now;
+        _refused = false; // une nouvelle fin (autre série) : nouvelle vérification
         return true;
+    }
+
+    /// <summary>Le serveur refuse la fin annoncée (voir <see cref="Refused"/>) : le verrou tient jusqu'à l'heure de fin, qui ne compte pas
+    /// alors comme une séance faite (pas de « bravo », pas de « fait partout »).</summary>
+    public void OnServerRefused()
+    {
+        if (Ended == LockEnd.None && _finishedAt is null && _pageFinishedAt is not null) _refused = true;
     }
 
     /// <summary>Le serveur confirme la fin à <paramref name="finishedAt"/> (heure locale, voir SessionStatusPolicy.FinishedAt).</summary>

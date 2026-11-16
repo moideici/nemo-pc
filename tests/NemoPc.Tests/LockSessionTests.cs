@@ -95,6 +95,57 @@ public class LockSessionTests
     }
 
     [Fact]
+    public void Fin_refusee_par_le_serveur_plus_d_attente_et_le_verrou_tient_jusqu_a_la_fin()
+    {
+        // essai du 16/11/2026 : après un refus (trop rapide, réponses manquantes…), la barre et « Retour » disaient encore
+        // « confirmation du serveur en attente… » jusqu'à la fin, et la fin du créneau comptait la séance comme faite
+        var lockSession = Slot90();
+        Assert.True(lockSession.OnPageFinished(true, Now.AddMinutes(10)));
+        lockSession.OnServerRefused();
+        Assert.False(lockSession.AwaitingConfirmation);
+        Assert.True(lockSession.Refused);
+        Assert.StartsWith("Sortie à ", lockSession.ExitLabel(Now.AddMinutes(11)));
+        Assert.Equal(T, lockSession.ReleaseAt);
+        Assert.Equal(LockEnd.None, lockSession.Tick(T.AddSeconds(-1)));
+        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(T)); // pas de « bravo », pas de « fait partout »
+    }
+
+    [Fact]
+    public void Apres_un_refus_une_nouvelle_fin_repart_en_verification()
+    {
+        var lockSession = Slot90();
+        lockSession.OnPageFinished(true, Now.AddMinutes(10));
+        lockSession.OnServerRefused();
+        Assert.True(lockSession.OnPageFinished(true, Now.AddMinutes(30))); // nouvelle série finie
+        Assert.False(lockSession.Refused);
+        Assert.True(lockSession.AwaitingConfirmation);
+        lockSession.OnServerConfirmed(Now.AddMinutes(30), Now.AddMinutes(30));
+        Assert.Equal(Now.AddMinutes(35), lockSession.ReleaseAt);
+        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(35)));
+    }
+
+    [Fact]
+    public void Un_refus_sans_fin_annoncee_ou_apres_confirmation_ne_change_rien()
+    {
+        var idle = Slot90();
+        idle.OnServerRefused();
+        Assert.False(idle.Refused);
+        var confirmed = Slot90();
+        confirmed.OnPageFinished(true, Now.AddMinutes(10));
+        confirmed.OnServerConfirmed(Now.AddMinutes(10), Now.AddMinutes(10));
+        confirmed.OnServerRefused();
+        Assert.False(confirmed.Refused);
+        Assert.True(confirmed.WaitingRelease);
+    }
+
+    [Fact]
+    public void Avis_de_refus()
+    {
+        var endsAt = new DateTimeOffset(2026, 11, 16, 18, 40, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 11, 16, 18, 40, 0)));
+        Assert.Equal("Séance non validée par le serveur : le PC reste verrouillé jusqu'à 18:40.", ReleaseRule.RefusedLabel(endsAt));
+    }
+
+    [Fact]
     public void Arret_volontaire_ne_change_rien_et_le_creneau_finit_en_SlotEnded()
     {
         var lockSession = Slot90();
