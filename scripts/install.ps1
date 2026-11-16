@@ -4,7 +4,9 @@
   compilée sur la machine (décision du 12/10/2026, même règle que les APK) : pousse ton code, attends le build, installe.
 
   Usage :  powershell -ExecutionPolicy Bypass -File scripts\install.ps1
-  Options: -Run <id>               un build précis (gh run list -R moideici/nemo-pc) au lieu du dernier réussi
+  Options: -Source <dossier>       installe un paquet DÉJÀ TÉLÉCHARGÉ ET EXTRAIT (sans gh) : c'est ce que lance le bouton « Installer » de l'app,
+                                   après avoir téléchargé le zip depuis le serveur Nemo et vérifié sa taille et son SHA-256 (voir SelfUpdater)
+           -Run <id>               un build précis (gh run list -R moideici/nemo-pc) au lieu du dernier réussi
            -InstallDir <dossier>   (défaut : %LOCALAPPDATA%\Programs\NemoPc)
            -NoStart                ne lance pas l'application après l'installation
            -Silent                 mise à jour sans fenêtre ni question (c'est ce que lance le bouton « Mettre à jour » de l'app) : le résultat est écrit
@@ -14,9 +16,10 @@
   l'installation) ne tourne plus 25 secondes après le lancement (ou si la copie échoue), l'ancienne est remise en place et relancée.
   Surveillant du blocage de sites : le seul programme élevé, installé dans %ProgramFiles%\NemoPc\HostsHelper (dossier des administrateurs)
   et lancé sous le compte SYSTEM. Une fenêtre UAC n'apparaît que s'il doit être installé, mis à jour ou migré depuis l'ancienne tâche.
-  Prérequis : gh (GitHub CLI) connecté (dépôt privé ; jeton en LECTURE SEULE conseillé, voir README), runtime .NET 9 Desktop.
+  Prérequis : runtime .NET 9 Desktop ; sans -Source, gh (GitHub CLI) connecté (dépôt privé ; jeton en LECTURE SEULE conseillé, voir README).
 #>
 param(
+    [string]$Source,
     [string]$Run,
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\NemoPc'),
     [switch]$NoStart,
@@ -99,6 +102,12 @@ function Get-HelperState($manifest, [string]$download) {
 }
 
 # ---- 1. Télécharger et vérifier AVANT de toucher à l'app en place : un échec ne laisse jamais le PC sans surveillance ----
+try {
+if ($Source) {
+    # Paquet fourni par l'app (téléchargé depuis le serveur Nemo, taille et SHA-256 déjà vérifiés) : pas de gh. Chaque fichier est revérifié ci-dessous.
+    $download = (Resolve-Path $Source).Path.TrimEnd([char]92)
+    if (-not (Test-Path (Join-Path $download 'NemoPc.exe'))) { throw "Paquet incomplet dans $download : NemoPc.exe absent. Rien n'est installé." }
+} else {
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "gh (GitHub CLI) introuvable : winget install GitHub.cli, puis 'gh auth login'." }
 & gh auth status 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "gh n'est pas connecté : lance 'gh auth login' (le dépôt nemo-pc est privé)." }
@@ -114,7 +123,13 @@ $download = Join-Path ([IO.Path]::GetTempPath()) "nemo-pc-$Run"
 if (Test-Path $download) { Remove-Item $download -Recurse -Force }
 & gh run download $Run -R $repo -n nemo-pc-win-x64 -D $download
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $download 'NemoPc.exe'))) { throw "Téléchargement du build $Run impossible (artefact expiré ?)." }
+}
 $manifest = Test-Manifest $download
+} catch {
+    # Mode silencieux (bouton de l'app) : l'échec est annoncé au prochain démarrage, rien n'a été touché.
+    if ($Silent) { Write-UpdateResult $false ("Mise à jour annulée, rien n'a été modifié : " + $_.Exception.Message) '' }
+    throw
+}
 Write-Host 'Intégrité vérifiée : chaque fichier correspond au manifeste de la CI.'
 $versionFile = Join-Path $download 'version.txt'
 if (Test-Path $versionFile) { $installedVersion = (Get-Content $versionFile -Raw).Trim(); Write-Host ("Version : " + $installedVersion) }

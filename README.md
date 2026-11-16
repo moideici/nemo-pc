@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 16/11/2026 (Phiby : web et formats)
+Dernière mise à jour: 16/11/2026 (mise à jour en un clic, sans gh)
 
 ## Sommaire
 
@@ -46,7 +46,7 @@ verrou, démarrage auto) est en C#.
 | Brique | Dépôt | Rôle | Mise à jour |
 |---|---|---|---|
 | Serveur + site (Cloudflare) | moideici/nemo-https | MCP, cours, planning, API | automatique par la CI à chaque fusion sur `master` |
-| App PC Windows | moideici/nemo-pc | surveillance et blocage, sessions sur le PC | `scripts/install.ps1` (dernier build CI) |
+| App PC Windows | moideici/nemo-pc | surveillance et blocage, sessions sur le PC | bouton « Installer » de l'app (build CI publié sur le serveur) ; première installation : `scripts/install.ps1` |
 | App Android | moideici/nemo-app | app téléphone | `scripts/update-app.ps1` (dernier APK construit par la CI) |
 | Charte + architecture | moideici/nemo-docs | identité visuelle, vue d'ensemble (`ARCHITECTURE.md`) | n/a |
 
@@ -153,7 +153,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   réclame annonce, la pré-construction a lieu dans tous les cas).
 - **Relier sans copier le jeton** : Paramètres → « code de liaison » (affiché sur le site, valable 5 min, à usage unique) remplit l'adresse et le jeton.
 - **Mise à jour** : au lancement, l'app compare sa version (`version.txt`) à `GET /api/version` ; une notification et une carte de l'accueil préviennent
-  (« nouvelle version » ou « mise à jour nécessaire »). La version s'affiche en bas de la fenêtre principale.
+  (« Une mise à jour est prête » ou « Mise à jour nécessaire ») avec un bouton **Installer** qui fait tout, sans outil de développeur (voir
+  [Mise à jour en un clic](#mise-à-jour-en-un-clic-16112026)). La version s'affiche en bas de la fenêtre principale.
 - **« Ce qu'on a vu aujourd'hui » (17/10/2026)** : sur l'accueil, le champ est **pré-rempli avec le cahier de texte** de tes profs (`GET /api/me/taught`, relu toutes les 5 min) ; tu le corriges
   ou le complètes, et il part avec la demande : argument `vu:` de la commande, paramètre `seen` du brief, qui s'en sert pour choisir les passages de ton cours (la FIN du cours, le plus récent, à défaut — les
   cours sont des monolithes, voir nemo-https `docs/pertinence-sessions.md`). Une fois corrigé à la main, il n'est plus réécrit. Valable pour « Lancer ma session », « Revoir aujourd'hui » et « Approfondir ».
@@ -855,11 +856,29 @@ Le workflow tourne sur `windows-latest`, sur **push**, **pull request** ou décl
 (SHA-256 de chaque fichier), que le script vérifie avant d'installer. Les artefacts de `main` sont conservés **14 jours** (3 pour les autres
 branches) ; au-delà, le script signale l'échec sans arrêter l'app installée : il faut un nouveau build CI disponible.
 
-**Pour mettre à jour**, deux moyens. Le bouton **Mettre à jour** de la carte « Nouvelle version disponible » de l'accueil (et la notification, un clic dessus) copie
-`scripts\install.ps1` — livré à côté de l'exécutable — dans le dossier temporaire, le lance **sans fenêtre** (PowerShell caché, option `-Silent`, installation dans le dossier de l'app en cours) puis quitte l'app ;
-le script télécharge le dernier artefact CI avec `gh` et relance Nemo. L'élève confirme avant ; refusé pendant un verrou ; sans `gh` (ou non connecté), un message explique quoi faire
-(`winget install GitHub.cli`, `gh auth login`) et rien n'est touché (`SelfUpdater.cs`). Sinon, relance exactement le même script à la main.
-Options vérifiées dans `scripts/install.ps1` : `-Run <id>` (un build précis), `-InstallDir <dossier>` (autre destination), `-NoStart` (ne lance pas l'app à la fin).
+**Pour mettre à jour**, le bouton **Installer** de l'accueil (ou un clic sur la notification) suffit : voir [Mise à jour en un clic](#mise-à-jour-en-un-clic-16112026).
+`scripts\install.ps1` à la main (avec `gh`) reste le chemin de la **première installation** et des développeurs.
+Options vérifiées dans `scripts/install.ps1` : `-Source <dossier>` (paquet déjà téléchargé et extrait, sans `gh` : ce que lance le bouton), `-Run <id>` (un build précis), `-InstallDir <dossier>` (autre destination), `-NoStart` (ne lance pas l'app à la fin), `-Silent` (sans fenêtre, résultat annoncé au démarrage suivant).
+
+### Mise à jour en un clic (16/11/2026)
+
+Revue du tour 2, C1 : l'élève bloqué par « Mise à jour nécessaire » n'a plus besoin de GitHub CLI.
+1. **CI** (`pc-build.yml`, job `publish`, `main` seulement) : le dossier construit (avec `manifest.json`) est compressé en `nemo-pc-win-x64.zip` et envoyé dans le
+   bucket R2 `nemo-releases` du serveur, avec `pc/<version>/release.json` (`version`, `sha256`, `size`) puis `pc/latest.json`. Le jeton Cloudflare
+   (secret `CLOUDFLARE_API_TOKEN`, conseillé : jeton R2 « Object Read & Write » limité à ce bucket) n'est donné qu'à l'étape d'envoi ; sans lui, rien n'est publié.
+2. **Bouton « Installer »** (`SelfUpdater.cs`, logique testée dans `NemoPc.Core/Api/ServerUpdate.cs`) : `GET /api/app/pc/latest` avec le jeton du PC ;
+   refuse une version qui n'est pas plus récente ; demande confirmation ; télécharge `GET /api/app/pc/download/<version>` dans
+   `%TEMP%
+emo-pc-update\<version>` en vérifiant **taille et SHA-256** (fichier effacé au moindre écart) ; extrait le zip (chemins hors du dossier refusés) ;
+   lance le `scripts\install.ps1` **du paquet vérifié** avec `-Source` et `-Silent` (PowerShell caché), puis quitte. Refusé si une séance verrouillée commence pendant le téléchargement.
+3. **Le script** revérifie chaque fichier contre `manifest.json`, garde l'ancienne version (`.previous`) et la remet en place si la nouvelle ne démarre pas ;
+   une fenêtre UAC n'apparaît que si le surveillant du blocage de sites change (modèle du 15/11 inchangé). Le résultat est annoncé au démarrage suivant.
+4. **Messages** : ni `gh`, ni `PowerShell`, ni `install.ps1` devant l'élève. Serveur injoignable, PC plus relié, trop de demandes : une phrase claire.
+   Si le serveur ne propose aucune version (404/503) et que `gh` est installé (poste de développeur), l'ancien chemin par `gh` est proposé ; sinon
+   « Demande à ton parent… ».
+
+Limites : le zip n'est pas signé Authenticode ; l'ancre de confiance est le serveur Nemo en HTTPS, joint avec le jeton du PC. Une app installée
+**avant** cette version garde l'ancien bouton (par `gh`) : la première mise à jour vers celle-ci se fait une fois avec `scripts\install.ps1`.
 Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
 
 **Mise à jour silencieuse et retour en arrière (06/11/2026, contrôle corrigé le 15/11/2026).** Avant de copier la nouvelle version, le script garde l'ancienne dans `<dossier d'installation>.previous`. Après le lancement, il vérifie que l'interface `NemoPc.exe` **lancée après l'installation** tourne encore 25 secondes plus tard (le surveillant n'est plus compté) ; sinon (ou si la copie échoue), il remet l'ancienne version en place, la relance et sort avec le code 3. Dans tous les cas il écrit `%LOCALAPPDATA%\NemoPc\update-result.json` (`ok`, `message`, `version`) : au démarrage suivant, l'app l'annonce par une notification (« Nemo PC est à jour » ou « Mise à jour annulée ») puis l'efface (`SelfUpdater.AnnounceResult`, logique pure `UpdateResult` dans `SelfUpdate.cs`, testée dans `SilentUpdateTests`). Lancé à la main, `install.ps1 -Silent` fait pareil sans fenêtre.
