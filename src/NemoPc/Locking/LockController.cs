@@ -684,6 +684,7 @@ internal sealed class LockController
             }
             CompletedExerciseId = shown;
             onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
+            main.SetLockEnd(session.EndsAt); // nouvelle fin annoncée : la page oublie un refus précédent, la vérification repart
             _ = ConfirmWithServerAsync(shown);
         }
         // Demande au serveur si la séance affichée est VRAIMENT finie (GET /api/session/:id/status) : seule une fin confirmée, de la séance
@@ -712,6 +713,7 @@ internal sealed class LockController
                         session.OnServerRefused(); // plus d'« en attente » : ni dans la barre, ni par « Retour », ni comme séance faite à la fin
                         shownExitLabel = null;
                         main.ShowNotice(ReleaseRule.RefusedLabel(session.EndsAt), "Nouvelle série", offerFinish: false);
+                        main.SetLockEnd(session.EndsAt, null, new PageLockContract.Refusal(status.Reason)); // la page dit le même refus (refused:{reason})
                         return;
                     }
                     await Task.Delay(ConfirmRetryDelay);

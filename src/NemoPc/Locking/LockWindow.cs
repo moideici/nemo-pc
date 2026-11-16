@@ -815,15 +815,18 @@ internal sealed class LockWindow : Window
     // Contrat de verrou du lecteur de séance (PageLockContract) : heure de fin envoyée à chaque page.
     private DateTimeOffset? _lockEndsAt;
     private DateTimeOffset? _lockReleaseAt;
+    private PageLockContract.Refusal? _lockRefused;
     private string? _lockInitScript;
     /// <summary>Donne à la page l'heure de fin du verrou (null : contrat retiré, p. ex. à la libération) et, une fois la fin confirmée par
     /// le serveur, l'heure de sortie (<paramref name="releaseAt"/>, délai de 5 min compris).</summary>
     private bool _lockApplied;
-    public void SetLockEnd(DateTimeOffset? endsAt, DateTimeOffset? releaseAt = null)
+    public void SetLockEnd(DateTimeOffset? endsAt, DateTimeOffset? releaseAt = null, PageLockContract.Refusal? refused = null)
     {
-        if (_lockApplied && _lockEndsAt == endsAt && _lockReleaseAt == releaseAt) return;
+        var effective = endsAt is null || releaseAt is not null ? null : refused; // une fin confirmée l'emporte sur un refus
+        if (_lockApplied && _lockEndsAt == endsAt && _lockReleaseAt == releaseAt && _lockRefused == effective) return;
         _lockEndsAt = endsAt;
         _lockReleaseAt = endsAt is null ? null : releaseAt;
+        _lockRefused = effective;
         _ = ApplyLockEndAsync();
     }
     private async Task ApplyLockEndAsync()
@@ -833,11 +836,12 @@ internal sealed class LockWindow : Window
         var core = _web.CoreWebView2;
         var endsAt = _lockEndsAt;
         var releaseAt = _lockReleaseAt;
-        _ = core.ExecuteScriptAsync(PageLockContract.UpdateScript(endsAt, releaseAt));
+        var refused = _lockRefused;
+        _ = core.ExecuteScriptAsync(PageLockContract.UpdateScript(endsAt, releaseAt, refused));
         if (_lockInitScript is { } previous) { _lockInitScript = null; core.RemoveScriptToExecuteOnDocumentCreated(previous); }
-        var id = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageLockContract.InitScript(endsAt, releaseAt));
+        var id = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageLockContract.InitScript(endsAt, releaseAt, refused));
         if (_closed) return;
-        if (_lockEndsAt != endsAt || _lockReleaseAt != releaseAt) { core.RemoveScriptToExecuteOnDocumentCreated(id); return; } // un appel plus récent a pris la main
+        if (_lockEndsAt != endsAt || _lockReleaseAt != releaseAt || _lockRefused != refused) { core.RemoveScriptToExecuteOnDocumentCreated(id); return; } // un appel plus récent a pris la main
         _lockInitScript = id;
     }
 

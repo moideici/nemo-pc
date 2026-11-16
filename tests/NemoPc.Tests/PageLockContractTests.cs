@@ -38,6 +38,37 @@ public class PageLockContractTests
     }
 
     [Fact]
+    public void InitScript_AvecRefus_LaPagePartDeLEtatRefuse()
+        => Assert.Equal("window.NEMO_LOCK={endsAt:1794744000000,release:2,refused:{reason:\"trop-rapide\"}};", PageLockContract.InitScript(End, null, new PageLockContract.Refusal("trop-rapide")));
+
+    [Fact]
+    public void UpdateScript_FinRefusee_PousseRefusedALaPageOuverte()
+    {
+        var s = PageLockContract.UpdateScript(End, null, new PageLockContract.Refusal("reponses-manquantes"));
+        Assert.Contains("window.NEMO_LOCK={endsAt:1794744000000,release:2,refused:{reason:\"reponses-manquantes\"}};", s);
+        Assert.Contains("new CustomEvent('nemo:lock',{detail:{endsAt:1794744000000,refused:{reason:\"reponses-manquantes\"}}})", s);
+    }
+
+    [Fact]
+    public void UpdateScript_RefusSansRaison_OuRaisonDouteuse_EnvoieReasonNull()
+    {
+        Assert.Contains("detail:{endsAt:1794744000000,refused:{reason:null}}", PageLockContract.UpdateScript(End, null, new PageLockContract.Refusal(null)));
+        // la raison vient du serveur : jamais injectée telle quelle dans le script de la page
+        var hostile = PageLockContract.UpdateScript(End, null, new PageLockContract.Refusal("x\"});alert(1);({"));
+        Assert.DoesNotContain("alert", hostile);
+        Assert.Contains("refused:{reason:null}", hostile);
+    }
+
+    [Fact]
+    public void UpdateScript_FinConfirmee_LEmporteSurUnRefus_EtSansRefusLaCleDisparait()
+    {
+        var confirmed = PageLockContract.UpdateScript(End, End.AddMinutes(-5), new PageLockContract.Refusal("arretee"));
+        Assert.Contains("detail:{endsAt:1794744000000,releaseAt:1794743700000}", confirmed);
+        Assert.DoesNotContain("refused", confirmed);
+        Assert.DoesNotContain("refused", PageLockContract.UpdateScript(End)); // nouvelle série finie : NEMO_LOCK réécrit sans refus
+    }
+
+    [Fact]
     public void EndsAtLiteral_IndependantDeLaCulture()
     {
         var previous = System.Globalization.CultureInfo.CurrentCulture;

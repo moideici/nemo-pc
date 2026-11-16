@@ -81,7 +81,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   **Fin refusée** (raison définitive `arretee`, `trop-rapide`, `reponses-manquantes`, `confirmed: true` d'une autre séance, ou 12 réponses
   « en cours ») : `LockSession.OnServerRefused` — plus d'« en attente » ; avis « Séance non validée par le serveur : le PC reste verrouillé
   jusqu'à HH:mm. » avec « Nouvelle série », redit par « Retour » ; la fin du créneau compte alors comme `SlotEnded` (ni « bravo », ni
-  « fait partout »). Une nouvelle série finie relance la vérification. Avant (constat du 16/11/2026) : « Retour » ré-affichait
+  « fait partout »). Une nouvelle série finie relance la vérification. La page reçoit le même refus (`NEMO_LOCK.refused: { reason }` / `nemo:lock` `detail.refused`, `PageLockContract`, nemo-https `fix/verrou-refus-page`) :
+  « Séance non validée : sortie à HH:MM » + raison courte, au lieu de « confirmation en attente » ; une nouvelle série finie l'efface. Avant (constat du 16/11/2026) : « Retour » ré-affichait
   « Fini : confirmation du serveur en attente… » jusqu'à la fin du créneau.
 - **Horloge** : pendant un verrou, le temps est compté par un compteur monotone (`LockClock`, `Environment.TickCount64`) ; changer
   l'heure de Windows ne le raccourcit plus. Le planificateur suit l'heure du serveur (`serverTime` du sync) quand le PC dérive de plus
