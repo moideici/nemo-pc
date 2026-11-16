@@ -143,6 +143,9 @@ if ($helperState -in @('legacy', 'outdated')) {
 # ---- 3. Arrêter l'interface qui tourne depuis le dossier d'installation ----
 $dataDir = Join-Path $env:LOCALAPPDATA 'NemoPc'
 Remove-Item (Join-Path $dataDir 'hosts-watch.stop') -ErrorAction SilentlyContinue # signal de l'ancien mécanisme, plus utilisé
+# La garde du verrou (tâche NemoPcGarde, relance l'app arrêtée pendant un créneau) est suspendue pendant la copie, puis réactivée.
+$guard = [bool](Get-ScheduledTask -TaskName NemoPcGarde -ErrorAction SilentlyContinue)
+if ($guard) { & schtasks.exe /Change /TN NemoPcGarde /DISABLE 2>$null | Out-Null }
 
 # Une instance élevée encore là (ancien surveillant, migration refusée) n'expose pas son chemin à un PowerShell normal
 # ($_.Path vide) et refuse Stop-Process : chemin illisible = on la considère comme la nôtre ; refus d'arrêt = on
@@ -187,6 +190,7 @@ try {
     if (Restore-Previous "copie impossible : $($_.Exception.Message)") { $restored = $true } else { throw }
 }
 Write-Host "Installé : $uiExe"
+if ($guard) { & schtasks.exe /Change /TN NemoPcGarde /ENABLE 2>$null | Out-Null }
 
 $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 $shortcutPath = Join-Path $startMenuDir 'Nemo PC.lnk'

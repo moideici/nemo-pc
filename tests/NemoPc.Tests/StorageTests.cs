@@ -147,10 +147,40 @@ public class ConfigStoreTests
     [Theory]
     [InlineData("nemo.moideici.tech", "https://nemo.moideici.tech")]
     [InlineData("  https://nemo.moideici.tech/  ", "https://nemo.moideici.tech")]
-    [InlineData("http://localhost:8790", "http://localhost:8790")]
     [InlineData("https://exemple.fr/nemo/", "https://exemple.fr/nemo")]
     public void L_adresse_du_serveur_est_normalisee(string input, string expected) =>
         Assert.Equal(expected, AppConfig.NormalizeServerUrl(input));
+
+    [Fact]
+    public void Http_seulement_en_build_de_developpement()
+    {
+        // Revue sécurité tour 3 (C3) : en Release, http:// est refusé (n'importe qui sur le réseau pourrait répondre « séance confirmée »).
+        Assert.Null(AppConfig.NormalizeServerUrl("http://localhost:8790"));
+        Assert.Equal("http://localhost:8790", AppConfig.NormalizeServerUrl("http://localhost:8790", allowHttp: true));
+        Assert.Null(AppConfig.NormalizeServerUrl("https://moi:secret@exemple.fr"));
+    }
+
+    [Fact]
+    public void Une_configuration_http_enregistree_est_ignoree_en_release()
+    {
+        using var dir = new TempDir();
+        new ConfigStore(dir.File("config.json"), new XorProtector(), allowHttp: true).Save(new AppConfig("http://localhost:8790", "nm_x"));
+        Assert.Null(new ConfigStore(dir.File("config.json"), new XorProtector()).Load());
+        Assert.Equal("http://localhost:8790", new ConfigStore(dir.File("config.json"), new XorProtector(), allowHttp: true).Load()!.ServerUrl);
+    }
+
+    [Fact]
+    public void Un_verrou_repris_garde_le_serveur_de_son_debut()
+    {
+        var now = DateTimeOffset.Parse("2026-11-16T17:40:00+01:00");
+        var session = new NemoPc.Core.Models.PlanSession { Id = "2026-11-16T17:30", StartsAt = now.AddMinutes(-10), EndsAt = now.AddMinutes(50) };
+        var resumable = new ResumableSession(session, "https://nemo.moideici.tech/exercise/0123456789abcdef", now.AddMinutes(-1), "https://nemo.moideici.tech");
+        Assert.Equal("https://nemo.moideici.tech", AppConfig.PinnedServerForResume("https://faux.workers.dev", resumable, now));
+        Assert.Null(AppConfig.PinnedServerForResume("https://nemo.moideici.tech", resumable, now));
+        Assert.Null(AppConfig.PinnedServerForResume("https://faux.workers.dev", resumable with { ServerUrl = null }, now)); // ancien état
+        Assert.Null(AppConfig.PinnedServerForResume("https://faux.workers.dev", resumable, now.AddHours(2))); // créneau fini
+        Assert.Null(AppConfig.PinnedServerForResume("https://faux.workers.dev", null, now));
+    }
 
     [Theory]
     [InlineData("")]

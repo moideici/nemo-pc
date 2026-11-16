@@ -17,7 +17,7 @@ public enum SlotActionKind
     Wait,
     /// <summary>La session du créneau est prête : l'ouvrir / la garder.</summary>
     Open,
-    /// <summary>Déjà faite (ici ou ailleurs) : ne rien générer, ne pas verrouiller.</summary>
+    /// <summary>Déjà faite (ici ou ailleurs) ET fin confirmée par le serveur : ne rien générer, ne pas verrouiller.</summary>
     Skip
 }
 
@@ -42,9 +42,11 @@ public static class SlotPolicy
     public static SlotAction Decide(SlotResponse? state)
     {
         if (state is null) return new SlotAction(SlotActionKind.Build);
-        if (state.Done || state.Role == "done") return new SlotAction(SlotActionKind.Skip, DoneBy: state.DoneBy);
+        // Revue sécurité tour 3 (C1) : seule une fin CONFIRMÉE par le serveur évite le verrou. Un créneau seulement annoncé « fait »
+        // (rôle done sans confirmation) se traite comme un créneau ordinaire : on ouvre son lien s'il en a un, sinon on génère ici.
+        if (Slots.ConfirmedDone(state)) return new SlotAction(SlotActionKind.Skip, DoneBy: state.DoneBy);
         if (!string.IsNullOrEmpty(state.ExerciseUrl)) return new SlotAction(SlotActionKind.Open, state.ExerciseUrl);
-        if (state.Role == "waiter") return new SlotAction(SlotActionKind.Wait, Device: state.Building?.Device);
+        if (state.Role == "waiter" && !state.Done) return new SlotAction(SlotActionKind.Wait, Device: state.Building?.Device);
         return new SlotAction(SlotActionKind.Build);
     }
 

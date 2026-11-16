@@ -718,7 +718,7 @@ internal sealed class SessionRunner
             switch (slot.Kind)
             {
                 case SlotActionKind.Skip:
-                    Log.Info($"Session {session.Id} : déjà faite sur un appareil — pas de verrou sur ce PC.");
+                    Log.Info($"Session {session.Id} : déjà faite (et confirmée par le serveur) sur un appareil — pas de verrou sur ce PC.");
                     _state.MarkHandled(session.Id, DateTimeOffset.Now);
                     return;
                 case SlotActionKind.Open:
@@ -732,22 +732,30 @@ internal sealed class SessionRunner
         await JoinOrLeadPcLockAsync(session, activeLock);
     }
 
-    private Task JoinOrLeadPcLockAsync(PlanSession session, ActiveLockInfo? activeLock)
+    private async Task JoinOrLeadPcLockAsync(PlanSession session, ActiveLockInfo? activeLock)
     {
         // Un AUTRE PC a déjà TERMINÉ cette session : la reverrouiller ici (même si le créneau court encore) ferait refaire
-        // une session déjà faite — on la marque traitée, sans verrou.
+        // une session déjà faite — on la marque traitée, sans verrou. Revue sécurité tour 3 (C1) : seulement si le créneau partagé
+        // dit la fin CONFIRMÉE par le serveur ; une fin seulement annoncée (jeton de l'élève) ne dispense plus du verrou.
         if (activeLock is { } done && done.SessionId == session.Id && done.CompletedAt is not null)
         {
-            Log.Info($"Session {session.Id} : déjà terminée sur un autre appareil — pas de verrou sur ce PC.");
-            _state.MarkHandled(session.Id, DateTimeOffset.Now);
-            return Task.CompletedTask;
+            if (Slots.ConfirmedDone(await Slots.GetAsync(_api, session.Id, _state.DeviceId)))
+            {
+                Log.Info($"Session {session.Id} : déjà terminée (et confirmée) sur un autre appareil — pas de verrou sur ce PC.");
+                _state.MarkHandled(session.Id, DateTimeOffset.Now);
+                return;
+            }
+            Log.Warn($"Session {session.Id} : annoncée terminée sur un autre PC, sans confirmation du serveur — on verrouille quand même.");
+            await BeginSessionAsync(session);
+            return;
         }
         if (activeLock is { IsLeader: false })
         {
-            if (activeLock.ExerciseUrl is { } url) return BeginSessionAsync(session, resumeExerciseUrl: url);
-            return BeginSessionAsync(session, remoteWait: () => WaitForRemoteLockUrlAsync(session.Id));
+            if (activeLock.ExerciseUrl is { } url) { await BeginSessionAsync(session, resumeExerciseUrl: url); return; }
+            await BeginSessionAsync(session, remoteWait: () => WaitForRemoteLockUrlAsync(session.Id));
+            return;
         }
-        return BeginSessionAsync(session);
+        await BeginSessionAsync(session);
     }
 
     /// <summary>Plafond de l'attente d'un follower (voir <see cref="WaitForRemoteLockUrlAsync"/>) : nettement plus
@@ -1100,6 +1108,7 @@ internal sealed class SessionRunner
         }
         _starting = true;
         var leaseHeld = false; // bail du verrou unique (téléphone + PC) obtenu : à rendre à la fin
+        CancellationTokenSource? heartbeat = null; // signe de vie au serveur pendant le verrou (revue sécurité tour 3, M5)
         var lockRan = false; // le verrou a-t-il DÉJÀ tourné jusqu'au bout ? Une exception après ne veut pas dire « démarrage impossible »
         try
         {
@@ -1149,6 +1158,9 @@ internal sealed class SessionRunner
                 Log.Warn($"Session {session.Id} : bail du verrou indisponible ({lease.Detail}) — on verrouille quand même.");
             _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
             _activeLockClock = lockClock;
+            // Signe de vie toutes les 60 s tant que le verrou tient : un PC muet pendant un créneau (app tuée, réseau coupé) est noté côté serveur.
+            heartbeat = new CancellationTokenSource();
+            _ = LockHeartbeat.RunAsync(_api, session.Id, _state.DeviceId, heartbeat.Token);
             if (onStarted is not null) onStarted(lockSession);
             else _tray.Notify("Séance de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou 5 min après la fin de ta séance.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
@@ -1221,6 +1233,8 @@ internal sealed class SessionRunner
             _starting = false;
             _activeSharedLockSession = null;
             _activeLockClock = null;
+            heartbeat?.Cancel();
+            heartbeat?.Dispose();
             if (leaseHeld) _ = LockLease.ReleaseAsync(_api, session.Id, _state.DeviceId); // fin, sortie ou abandon : on rend le bail
         }
     }
@@ -1456,7 +1470,7 @@ internal sealed class SessionRunner
     /// une mise en veille/fermeture.</summary>
     private void OnExerciseReady(PlanSession session, string exerciseUrl)
     {
-        _state.SaveResumable(new ResumableSession(session, exerciseUrl, DateTimeOffset.Now));
+        _state.SaveResumable(new ResumableSession(session, exerciseUrl, DateTimeOffset.Now, _config.ServerUrl));
         // Verrou partagé (voir pcLink.js) : que CE PC en soit le leader (construction normale) ou qu'il vienne
         // d'être promu (le précédent a disparu sans publier), les follower éventuels doivent connaître cette URL.
         // Sans effet si aucun verrou partagé n'est actif pour cette session (session libre, reprise locale...).

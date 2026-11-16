@@ -150,7 +150,7 @@ public static class LinkCode
         }
         var token = doc.RootElement.TryGetProperty("token", out var t) ? t.GetString() : null;
         if (string.IsNullOrWhiteSpace(token)) throw new NemoApiException(-1, "Réponse sans jeton.");
-        var server = doc.RootElement.TryGetProperty("server", out var s) ? AppConfig.NormalizeServerUrl(s.GetString()) : null;
+        var server = doc.RootElement.TryGetProperty("server", out var s) ? AppConfig.NormalizeServerUrl(s.GetString(), allowHttp: baseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) : null;
         return (server ?? baseUrl, token);
     }
 

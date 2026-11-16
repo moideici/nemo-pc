@@ -127,3 +127,18 @@ public sealed class GatedToolSource(IToolSource inner, Func<bool> enabled) : ITo
             ? inner.CallAsync(toolName, argumentsJson, ct)
             : Task.FromResult(new ToolOutcome("L'élève n'a pas autorisé l'accès à ses cours Nemo. Dis-lui de cocher « Cours Nemo » en haut du panneau Phiby.", IsError: true));
 }
+
+/// <summary>Une source d'outils dont chaque appel réussi est signalé (<paramref name="called"/>) : sert à savoir que la conversation a lu un contenu
+/// non fiable (document, écran, presse-papiers, cours) — voir <see cref="PhibyWebTools.NoteUntrustedContent"/>.</summary>
+public sealed class ObservedToolSource(IToolSource inner, Action<string> called) : IToolSource
+{
+    public IReadOnlyList<LlmTool> Tools => inner.Tools;
+    public bool Owns(string toolName) => inner.Owns(toolName);
+
+    public async Task<ToolOutcome> CallAsync(string toolName, string argumentsJson, CancellationToken ct)
+    {
+        var outcome = await inner.CallAsync(toolName, argumentsJson, ct).ConfigureAwait(false);
+        if (!outcome.IsError) called(toolName);
+        return outcome;
+    }
+}

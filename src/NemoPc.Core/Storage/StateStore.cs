@@ -6,7 +6,9 @@ namespace NemoPc.Core.Storage;
 
 /// <summary>Le dernier exercice affiché (construit par Claude, ou repris) : de quoi reprendre le PC verrouillé
 /// dessus après une mise en veille/fermeture, plutôt que d'en reconstruire un autre.</summary>
-public sealed record ResumableSession(PlanSession Session, string ExerciseUrl, DateTimeOffset SavedAt);
+/// <param name="ServerUrl">Le serveur configuré quand le verrou a commencé : un verrou repris après un redémarrage de l'app reste sur ce serveur
+/// (voir <see cref="AppConfig.PinnedServerForResume"/>). Null pour un état écrit par une version d'avant le 16/11/2026.</param>
+public sealed record ResumableSession(PlanSession Session, string ExerciseUrl, DateTimeOffset SavedAt, string? ServerUrl = null);
 
 /// <summary>Même chose que <see cref="ResumableSession"/>, mais pour une session « Réviser maintenant » (pas de
 /// <see cref="PlanSession"/> : ni créneau ni verrou).</summary>
