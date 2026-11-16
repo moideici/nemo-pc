@@ -6,20 +6,61 @@ name: Nemo PC
 # Chaque build réussi de main est AUSSI publié dans le bucket R2 nemo-releases (job publish) : le bouton « Installer » de l'app
 # le télécharge depuis le serveur Nemo, sans gh (nemo-https, docs/mises-a-jour-apps.md).
 
+# Budget Actions (voir AGENTS.md, « Budget CI ») : le runner Windows compte DOUBLE (1 min de build = 2 min facturées). Donc :
+# seulement sur push de la branche par défaut et sur pull request (pas sur chaque branche), un nouveau push annule le passage
+# en cours, pas de build pour une fusion de documentation seule, cache NuGet.
 on:
   push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: pc-build-${{ github.ref }}
+  cancel-in-progress: true
 
 # Le build ne fait que lire le dépôt et publier un artefact.
 permissions:
   contents: read
 
 jobs:
+  # Vérification requise `build` (protection de la branche par défaut) : un `paths-ignore` au niveau du workflow laisserait
+  # la vérification « en attente » sur une PR de documentation. Ici le job `build` est simplement SAUTÉ (une vérification
+  # sautée compte comme réussie, et ne coûte aucune minute) ; seul ce petit job Linux tourne.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: La PR touche-t-elle autre chose que de la documentation ?
+        id: diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -Evq '(\.md$|^docs/)'; then
+            echo "Documentation seule : build sauté." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     outputs:
       version: ${{ steps.publish.outputs.version }}
+    timeout-minutes: 30
 
     steps:
       # Actions épinglées par commit (v4), pas par étiquette : une étiquette déplacée ne change pas ce qui tourne.
@@ -30,6 +71,14 @@ jobs:
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           global-json-file: global.json
+
+      # Cache des paquets NuGet (pas de packages.lock.json : clé = fichiers de projet et SDK). Épinglé par commit (v4.3.0).
+      - name: Cache NuGet
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
 
       - name: Tests
         run: dotnet test -c Release
