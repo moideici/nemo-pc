@@ -17,3 +17,11 @@ Vue d'ensemble de Nemo : dépôt `moideici/nemo-docs` (`ARCHITECTURE.md`).
 - **Changement de doc seule** : ajouter `[skip ci]` au message de commit (sinon un build complet est relancé).
 - Si une demande de nouvelle fonction arrive alors qu'un point plus important ou plus grave est en attente, le dire avant de commencer.
 - Ne jamais écrire de secret (jetons, clés) dans le dépôt, un brief ou un message de commit.
+
+## Budget CI (minutes GitHub Actions)
+Le plafond de dépenses Actions a été atteint le 16/11/2026 après deux jours d'activité d'agents intense : les jobs sont refusés tant que la facturation n'est pas réglée. Ici le runner est **Windows : minutes facturées ×2**. Règles :
+- **Tester en local d'abord** (`dotnet test -c Release`) ; la CI confirme, elle n'est pas un outil d'essai.
+- **Regrouper les pushes** : un seul push quand le travail est prêt, pas de série de pushes ni de force-push répétés sur une branche de PR (chaque push relance un build). Les commits intermédiaires restent en local.
+- **Pas de PR pour un état intermédiaire** : ouvrir la PR quand elle est prête à être fusionnée. Pas de PR « pour voir si la CI passe ».
+- Déjà en place : build seulement sur PR et push de `main`, annulé par un push plus récent ; PR de documentation seule = job `build` sauté (la vérification requise reste verte) ; Dependabot mensuel (2 PR ouvertes au plus).
+- Un workflow ajouté doit déclarer `concurrency` (annulation des passages périmés) et `timeout-minutes`.

@@ -1,21 +1,20 @@
-# Veille des dépendances de l'app PC (NuGet) et des actions de la CI : une PR groupée par semaine.
+# Veille des dépendances de l'app PC (NuGet) et des actions de la CI : une PR groupée par MOIS (budget Actions : chaque PR Dependabot déclenche un build).
 # Le SDK .NET est figé par global.json : ne pas le monter par Dependabot (changement de build à valider en CI Windows).
 version: 2
 updates:
   - package-ecosystem: nuget
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 2
     groups:
       nuget:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
+    open-pull-requests-limit: 2
     groups:
       actions:
         patterns: ["*"]
