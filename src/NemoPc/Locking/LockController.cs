@@ -38,12 +38,16 @@ internal sealed class LockController
     /// c'est alors son bouton « Retour à Claude » qui ouvre Claude, pas l'appelant (voir SessionRunner).</summary>
     public bool ResultsShown { get; private set; }
 
+    /// <summary>L'exercice dont la fin a été annoncée sur CE PC pendant le dernier verrou (envoyé avec « créneau fait », que le serveur vérifie).</summary>
+    public string? CompletedExerciseId { get; private set; }
+
     /// <summary>Attente avant de recharger une page injoignable (voir <see cref="LockSession.ShouldAbortOnUnreachable"/>).</summary>
     private static readonly TimeSpan UnreachableRetryDelay = TimeSpan.FromSeconds(5);
 
-    /// <summary>Au bout de combien de temps sans confirmation du serveur on explique à l'élève que son résultat est
-    /// seulement enregistré (sinon le message clignoterait à chaque fin de session, réseau normal).</summary>
-    private static readonly TimeSpan LocalCompletionNoticeDelay = TimeSpan.FromSeconds(3);
+    /// <summary>Intervalle des demandes de confirmation au serveur tant que la fin n'est pas confirmée (hors ligne : indéfiniment).</summary>
+    private static readonly TimeSpan ConfirmRetryDelay = TimeSpan.FromSeconds(15);
+    /// <summary>Réponses « en cours » / « aucun résultat » tolérées (dernier résultat encore en route) avant d'abandonner.</summary>
+    private const int ConfirmMaxPending = 12;
 
     /// <param name="session">La session programmée (bornes du verrou).</param>
     /// <param name="waitForBuiltExerciseAsync">Attend qu'un exercice/parcours ait été publié depuis l'instant
@@ -85,8 +89,14 @@ internal sealed class LockController
         Action<LockWindow, string>? onExerciseLink = null,
         Action? onHomeRequested = null,
         Func<DateTimeOffset, Task<EmergencyOutcome>>? requestPause = null,
-        Func<Task<int>>? pausesRemaining = null)
+        Func<Task<int>>? pausesRemaining = null,
+        Func<string, Task<SessionStatus?>>? checkStatus = null,
+        LockClock? clock = null)
     {
+        // Horloge du verrou : monotone (changer l'heure de Windows ne le raccourcit pas), ancrée sur l'heure du serveur si elle est connue.
+        clock ??= new LockClock(DateTimeOffset.Now);
+        DateTimeOffset Now() => clock.Now;
+        CompletedExerciseId = null;
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
         ClaudeConversationUrl = null;
@@ -108,7 +118,10 @@ internal sealed class LockController
         var triedReserve = false;
 
         var unreachableNotice = false;
-        var localNoticeShown = false;
+        var unreachableTries = 0;
+        string? pageExitLabel = null, shownExitLabel = null;
+        var pageExitAt = DateTimeOffset.MinValue;
+        var confirming = false;
         // La session a été finie SUR CETTE PAGE (résultat posté ou enregistré localement) : à la fin, on garde la page de
         // résultats au lieu de tout fermer. Faux pour une fin venue d'ailleurs (verrou partagé libéré par un autre PC).
         var finishedHere = false;
@@ -182,7 +195,12 @@ internal sealed class LockController
         // Boutons « Retour à Claude » (page) et principal du bandeau : réassignés quand la page de résultats prend le relais.
         Action onBack = () =>
         {
-            // Série arrêtée avant la fin : le verrou continue, on le DIT (un bouton muet serait pire).
+            // Séance finie (confirmée ou en attente du serveur) : la même phrase que la page ; sinon série arrêtée, le verrou continue, on le DIT.
+            if (session.WaitingRelease || session.AwaitingConfirmation)
+            {
+                main.ShowNotice(session.ExitLabel(Now()), null, false);
+                return;
+            }
             Log.Info("« Retour à Claude » pendant le verrou : la session n'est pas finie, le verrou continue.");
             main.ShowNotice($"Série pas finie : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}. Trop dur ? Tu peux recommencer plus facile.", "Recommencer plus facile", offerFinish: false);
         };
@@ -236,7 +254,9 @@ internal sealed class LockController
             covers.Clear();
             dual.Close();
             main.SetDual("all", false);
-            main.EnterResultsMode($"Séance terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief.");
+            main.EnterResultsMode(session.Ended == LockEnd.SlotEnded
+                ? $"Créneau terminé : tu peux sortir. « Retour à {main.Assistant.Label} » quand tu veux."
+                : $"Séance terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief.");
             var claudeUrl = ClaudeConversationUrl ?? main.Assistant.NewChatUrl;
             var gone = false;
             void Back()
@@ -250,8 +270,8 @@ internal sealed class LockController
             onFinish = Back;
             IsLocked = false;
             ResultsShown = true;
-            Log.Info("Verrou terminé : Completed — page de résultats laissée ouverte, PC libéré.");
-            done.TrySetResult(LockEnd.Completed);
+            Log.Info($"Verrou terminé : {session.Ended} — page laissée ouverte, PC libéré.");
+            done.TrySetResult(session.Ended == LockEnd.None ? LockEnd.Completed : session.Ended);
         }
 
         // Ecran branché/débranché EN PLEIN VERROU (portable posé sur un dock, projecteur relié...) : sans ça, les
@@ -383,7 +403,7 @@ internal sealed class LockController
             if (requestPause is null || done.Task.IsCompleted) return;
             try
             {
-                var now = DateTimeOffset.Now;
+                var now = Now();
                 var refusal = pause.Check(session, now);
                 if (refusal != PauseRefusal.None)
                 {
@@ -414,7 +434,7 @@ internal sealed class LockController
                     return;
                 }
                 if (session.Ended != LockEnd.None) return;
-                BeginPause(DateTimeOffset.Now, outcome.Minutes, outcome.Kind == EmergencyKind.GrantedLocal);
+                BeginPause(Now(), outcome.Minutes, outcome.Kind == EmergencyKind.GrantedLocal);
             }
             catch (Exception ex)
             {
@@ -597,12 +617,13 @@ internal sealed class LockController
         // plante), l'heure de fin du créneau libère toujours le PC.
         tick.Tick += (_, _) =>
         {
-            var now = DateTimeOffset.Now;
+            var now = Now();
             main.SetCountdown(session.Remaining(now), session.EndsAt);
             if (session.Tick(now) != LockEnd.None)
             {
-                // Finie ici (y compris hors ligne, une fois la grâce écoulée) : on garde la page de résultats ; sinon on ferme.
-                if (session.Ended == LockEnd.Completed && finishedHere) ReleaseToResults();
+                // Une page de séance est affichée (finie ici, ou créneau terminé en pleine question) : on la LAISSE à l'écran, PC libéré
+                // (rapport M4 : avant, End() fermait tout et le bilan, le « fait partout » étaient perdus). Finie ailleurs ou pas de page : on ferme.
+                if (exerciseShown && !session.FinishedElsewhere) ReleaseToResults();
                 else End();
                 return;
             }
@@ -612,11 +633,15 @@ internal sealed class LockController
                 pauseWindow?.Update(pause.Remaining(now));
                 if (pause.Tick(now)) EndPause("Pause terminée.");
             }
-            // Session finie côté élève mais réseau coupé/lent : on lui explique pourquoi le PC ne se libère pas tout de suite.
-            if (!localNoticeShown && session.LocalCompletionAt is { } at && now - at >= LocalCompletionNoticeDelay)
+            // Séance finie : UNE phrase, celle de la page si elle vient de la donner (événement « exit »), sinon la même règle ici.
+            if (session.WaitingRelease || session.AwaitingConfirmation)
             {
-                localNoticeShown = true;
-                main.ShowNotice("Séance terminée — connexion perdue : ton résultat est enregistré et partira dès qu'elle revient. Le PC se libère dans quelques secondes.", null, false);
+                var label = pageExitLabel is { } text && now - pageExitAt < TimeSpan.FromSeconds(3) && text.StartsWith("Fini", StringComparison.Ordinal) ? text : session.ExitLabel(now);
+                if (label != shownExitLabel)
+                {
+                    shownExitLabel = label;
+                    main.ShowNotice(label, null, false);
+                }
             }
         };
         // Maintien au premier plan : friction (voir README) — l'utilisateur peut encore utiliser Ctrl+Alt+Suppr.
@@ -634,31 +659,65 @@ internal sealed class LockController
         tick.Start();
         focus.Start();
 
-        main.ResultPosted += completed =>
+        // Fin annoncée par la page (résultat posté OU enregistré localement) : jamais une libération, une VÉRIFICATION du serveur.
+        // Un résultat d'un AUTRE exercice (file d'envoi rejouée) est ignoré (critique tour 2, C1) ; completed:false = arrêt volontaire.
+        void OnPageResult(PageResult result)
         {
             if (session.Ended != LockEnd.None) return;
-            var end = session.OnResultPosted(completed, DateTimeOffset.Now);
-            if (end == LockEnd.Completed)
+            var shown = SessionStatusPolicy.ExerciseIdOf(main.CurrentUrl);
+            if (shown is null || (result.ExerciseId is { } id && id != shown))
             {
-                // Avant : la fenêtre se fermait au tick suivant (250 ms) et Claude s'ouvrait — la page de résultats n'était
-                // jamais vue. Désormais le PC est libéré mais la page reste, avec « Retour à Claude ».
-                finishedHere = true;
-                ReleaseToResults();
+                Log.Warn($"Fin annoncée pour l'exercice {result.ExerciseId ?? "?"}, alors que {shown ?? "aucun exercice"} est affiché : ignorée.");
+                return;
             }
-            else if (session.FinishedTooEarly)
+            if (!session.OnPageFinished(result.Completed, Now()))
             {
-                // Tout est fait mais il reste plus de 30 min : pas de libération anticipée, on enchaîne (libération à EndsAt - 30 min).
-                finishedHere = true;
-                var releaseAt = session.EndsAt - LockSession.EarlyReleaseWindow;
-                onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
-                main.ShowNotice($"Série terminée ! Il reste du temps : le PC se libère à {releaseAt.ToLocalTime():HH:mm} (30 min avant la fin). Lance une nouvelle série pour continuer.", "Nouvelle série", offerFinish: false);
+                if (result.Completed == false)
+                {
+                    onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
+                    main.ShowNotice($"Série arrêtée avant la fin : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}. Trop dur ? Recommence plus facile, sur les mêmes notions.", "Recommencer plus facile", offerFinish: false);
+                }
+                return;
             }
-            else
+            finishedHere = true;
+            CompletedExerciseId = shown;
+            onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
+            _ = ConfirmWithServerAsync(shown);
+        }
+        // Demande au serveur si la séance affichée est VRAIMENT finie (GET /api/session/:id/status) : seule une fin confirmée, de la séance
+        // de ce verrou, avance la sortie (règle ReleaseRule). Réseau coupé : on redemande indéfiniment, le verrou tient.
+        async Task ConfirmWithServerAsync(string exerciseId)
+        {
+            if (confirming || checkStatus is null) return;
+            confirming = true;
+            try
             {
-                onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
-                main.ShowNotice($"Série arrêtée avant la fin : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}. Trop dur ? Recommence plus facile, sur les mêmes notions.", "Recommencer plus facile", offerFinish: false);
+                var pending = 0;
+                while (!done.Task.IsCompleted && session.Ended == LockEnd.None && session.FinishedAt is null)
+                {
+                    var status = await checkStatus(exerciseId);
+                    if (done.Task.IsCompleted || session.Ended != LockEnd.None) return;
+                    if (SessionStatusPolicy.Releases(status, exerciseId, session.Session.Id, session.StartedAt))
+                    {
+                        session.OnServerConfirmed(SessionStatusPolicy.FinishedAt(Now(), status!.SinceCompletedMs), Now());
+                        Log.Info($"Fin de la séance {exerciseId} confirmée par le serveur : sortie à {session.ReleaseAt.ToLocalTime():HH:mm:ss}.");
+                        main.SetLockEnd(session.EndsAt, session.ReleaseAt); // la page affiche la même heure de sortie
+                        return;
+                    }
+                    if (status is not null && (SessionStatusPolicy.Definitive(status) || status.Confirmed == true || ++pending > ConfirmMaxPending))
+                    {
+                        Log.Warn($"Séance {exerciseId} non confirmée par le serveur ({status.Reason ?? "pas la séance de ce verrou"}) : le PC reste verrouillé jusqu'à l'heure de fin.");
+                        main.ShowNotice($"Séance non validée par le serveur : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", "Nouvelle série", offerFinish: false);
+                        return;
+                    }
+                    await Task.Delay(ConfirmRetryDelay);
+                }
             }
-        };
+            finally { confirming = false; }
+        }
+        main.ResultPosted += OnPageResult;
+        main.LocalResult += OnPageResult;
+        main.ExitLabelReceived += label => { pageExitLabel = label; pageExitAt = Now(); };
         if (requestPause is not null)
         {
             main.EnablePause(LockPause.ButtonLabel(EmergencyExits.DefaultMinutes, null));
@@ -668,10 +727,7 @@ internal sealed class LockController
         main.RestartRequested += () => onRestart();
         main.FinishRequested += () => onFinish();
         main.BackToClaudeRequested += () => onBack();
-        main.LocalResult += completed =>
-        {
-            if (completed != false) finishedHere = true;
-        };
+
         // Logo et bandeau vivants : la fenêtre principale réagit d'elle-même (LockWindow.OnAnswer...), on relaie aux
         // écrans secondaires et on retient l'état pour un écran branché en cours de route.
         main.AnswerReceived += (correct, streak) =>
@@ -699,7 +755,7 @@ internal sealed class LockController
         };
         // La page dit si elle est une tâche complexe, relais entre les deux pages, « Tout regrouper » / « Séparer » : DualCoordinator.
         main.OfflineReadyChanged += ready => session.OfflineReady = ready;
-        main.LocalResult += completed => session.OnLocalResult(completed, DateTimeOffset.Now);
+
         main.PendingResultsChanged += pending =>
         {
             if (pending > 0) Log.Info($"{pending} résultat(s) de la page en attente d'envoi.");
@@ -718,19 +774,18 @@ internal sealed class LockController
         main.LoadFailed += () =>
         {
             if (TryFallbackToReserve()) return;
-            // Un exercice est DÉJÀ affiché : une coupure en pleine session ne libère plus le PC ni ne fait perdre la
-            // session (comme elle le faisait le 28/09 : « Page inaccessible : le PC est libéré » 8 s après la coupure). Le
-            // parcours est en général déjà en mémoire (voir LockSession.OfflineReady) ; sinon, un délai de grâce avant de
-            // renoncer. Avant qu'un exercice ait été affiché (construction Claude, réserve), on libère comme avant :
-            // il n'y a alors aucune session à protéger.
-            if (exerciseShown && !session.ShouldAbortOnUnreachable(DateTimeOffset.Now))
+            // Coupure réseau : le verrou TIENT toujours (rapport M12 : avant, couper le réseau avant le créneau libérait le PC en ~12 s),
+            // exercice affiché ou non ; on réessaie (5 s, puis jusqu'à 30 s), la réserve hors ligne a déjà été tentée, la pause d'urgence
+            // reste disponible et l'heure de fin libère de toute façon.
+            if (!session.ShouldAbortOnUnreachable(Now()))
             {
+                unreachableTries++;
                 Log.Warn(session.OfflineReady
                     ? "Connexion perdue (parcours déjà en mémoire) : nouvel essai, le PC reste verrouillé."
-                    : "Connexion perdue : nouvel essai avant de libérer le PC.");
+                    : "Connexion perdue : nouvel essai, le PC reste verrouillé.");
                 unreachableNotice = true;
-                main.ShowNotice("Connexion perdue — nouvelle tentative…", null, false);
-                var retry = new DispatcherTimer { Interval = UnreachableRetryDelay };
+                main.ShowNotice($"Pas de connexion : le verrou tient jusqu'à {session.EndsAt.ToLocalTime():HH:mm}. Nouvelle tentative…", null, false);
+                var retry = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Min(30, UnreachableRetryDelay.TotalSeconds * unreachableTries)) };
                 retry.Tick += (_, _) =>
                 {
                     retry.Stop();
@@ -768,7 +823,7 @@ internal sealed class LockController
         NativeMethods.ForceForeground(main.Handle);
         // Le départ de la session : une courte animation par-dessus le verrou (jamais de focus volé, un clic la ferme).
         SessionIntroWindow.Play(locked: true, "C'est parti !",
-            string.IsNullOrWhiteSpace(subject) ? $"{Math.Max(1, (int)Math.Round((session.EndsAt - DateTimeOffset.Now).TotalMinutes))} min de révision" : $"{subject.Trim()} · {Math.Max(1, (int)Math.Round((session.EndsAt - DateTimeOffset.Now).TotalMinutes))} min");
+            string.IsNullOrWhiteSpace(subject) ? $"{Math.Max(1, (int)Math.Round((session.EndsAt - Now()).TotalMinutes))} min de révision" : $"{subject.Trim()} · {Math.Max(1, (int)Math.Round((session.EndsAt - Now()).TotalMinutes))} min");
 
         try
         {

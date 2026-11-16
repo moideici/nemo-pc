@@ -58,7 +58,10 @@ public class LockBarModeTests
     public void La_page_signe_le_contrat_par_un_element_de_verrou_visible()
     {
         var src = WebShimSource();
-        Assert.Contains("#nemo-session .session-lock, [data-nemo-lock]", src); // lecteur de séance, ou tout gabarit qui montre le temps
+        // seulement les éléments DU LECTEUR (jauge #session-exit, pastille #pb-pill), jamais un [data-nemo-lock] venu du contenu
+        Assert.Contains("var ids = ['session-exit', 'pb-pill'];", src);
+        Assert.DoesNotContain("querySelector('#nemo-session .session-lock, [data-nemo-lock]')", src);
+        Assert.Contains("querySelectorAll('#' + ids[i]).length !== 1", src); // un doublon d'identifiant : personne n'est cru
         Assert.Contains("!el.hidden", src);                                    // jauge masquée faute d'heure de fin : pas de signature
         Assert.Contains("setInterval(probeLock", src);                         // revu pendant la page (jauge qui apparaît ou disparaît)
     }

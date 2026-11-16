@@ -6,16 +6,21 @@ public enum LockEnd { None, Completed, SlotEnded, Failed }
 
 /// <summary>
 /// La machine d'état d'UN verrouillage (sans aucune interface : testable seule).
-/// Deux façons d'en sortir, celles choisies pour l'app : la session est TERMINÉE, ou l'heure de fin du créneau est
-/// atteinte. Aucune autre porte, mais cette dernière est un plafond DUR (garde-fou anti-enfermement) :
-/// le verrou ne dépasse jamais l'heure de fin, quoi qu'il arrive dans l'interface. Seule exception : la page de
-/// révision est inaccessible (<see cref="Abort"/>) — on ne punit pas l'élève d'une panne du serveur.
+/// Deux façons d'en sortir : la séance est finie ET confirmée par le serveur (règle <see cref="ReleaseRule"/> : tout de suite dans les
+/// 30 dernières minutes, sinon 5 min après), ou l'heure de fin du créneau est atteinte — plafond DUR (garde-fou anti-enfermement) :
+/// le verrou ne dépasse jamais l'heure de fin. La page ne libère jamais rien par elle-même : ses annonces (<see cref="OnPageFinished"/>)
+/// déclenchent seulement une vérification du serveur (contrat : nemo-https docs/verrou-fin-confirmee.md). Une coupure réseau ne libère
+/// plus le PC (rapport M12) : seule une page impossible à AFFICHER (WebView2 en panne, <see cref="Abort"/>) le fait.
+/// Le temps est celui d'une <see cref="LockClock"/> (monotone) : changer l'heure de Windows ne raccourcit pas le verrou.
 /// </summary>
 public sealed class LockSession
 {
     /// <summary>Plafond absolu par défaut, même si le serveur annonçait un créneau plus long — repli si le
     /// planning (settings.lockMaxDurationMinutes, voir <c>NemoApiClient.GetPlanConfigAsync</c>) est indisponible.</summary>
     public static readonly TimeSpan MaxDuration = TimeSpan.FromMinutes(95);
+
+    /// <summary>Ancienne règle (libération seulement dans les 30 dernières minutes) : désormais la fenêtre de <see cref="ReleaseRule"/>.</summary>
+    public static TimeSpan EarlyReleaseWindow => ReleaseRule.Window;
 
     /// <param name="maxDuration">Plafond effectif pour CETTE session (repli sur <see cref="MaxDuration"/> si absent) —
     /// jamais plus que la borne de sécurité serveur (voir <c>normalizeSettings</c> côté nemo-https, [30, 180] min).</param>
@@ -26,128 +31,90 @@ public sealed class LockSession
         EndsAt = Min(session.EndsAt, startedAt + (maxDuration ?? MaxDuration));
     }
 
-    /// <summary>Combien de temps la fin d'une session enregistrée SEULEMENT en local (résultat en file d'envoi dans la
-    /// page, pas encore reçu par le serveur) attend sa confirmation avant que le PC soit libéré quand même. Assez pour
-    /// un réseau lent ou qui revient à l'instant ; jamais plus : l'élève a fini, on ne le garde pas enfermé pour ça.
-    /// Le résultat, lui, reste dans la file de la page et part à sa prochaine ouverture.</summary>
-    public static readonly TimeSpan LocalCompletionGrace = TimeSpan.FromSeconds(45);
-
-    /// <summary>Combien de temps une page injoignable est retentée avant de libérer le PC, quand le parcours N'a PAS pu
-    /// être pré-chargé (voir <see cref="OfflineReady"/>). Sans pré-chargement, une coupure en pleine session la rend
-    /// vraiment irrécupérable : on laisse une vraie chance au réseau de revenir avant de renoncer.</summary>
-    public static readonly TimeSpan UnreachableGrace = TimeSpan.FromMinutes(3);
-
-    /// <summary>Libération anticipée : toutes les questions faites, le PC ne se libère que s'il reste au plus ce temps avant
-    /// la fin du créneau (règle du propriétaire, 13/11/2026). Au-delà, l'élève enchaîne une nouvelle série et le PC se libère
-    /// dès que ce seuil est franchi.</summary>
-    public static readonly TimeSpan EarlyReleaseWindow = TimeSpan.FromMinutes(30);
-
-    private DateTimeOffset? _localCompletionAt;
     private DateTimeOffset? _finishedAt;
-    private DateTimeOffset? _unreachableSince;
+    private DateTimeOffset? _pageFinishedAt;
 
     public PlanSession Session { get; }
     public DateTimeOffset StartedAt { get; }
     public DateTimeOffset EndsAt { get; }
     public LockEnd Ended { get; private set; } = LockEnd.None;
 
-    /// <summary>Vrai quand tout est fait mais qu'il reste plus de <see cref="EarlyReleaseWindow"/> : le PC reste verrouillé.</summary>
-    public bool FinishedTooEarly => Ended == LockEnd.None && _finishedAt is not null;
+    /// <summary>Fin CONFIRMÉE par le serveur (heure locale de la fin), ou null.</summary>
+    public DateTimeOffset? FinishedAt => _finishedAt;
+
+    /// <summary>Fin confirmée, sortie pas encore atteinte (délai de 5 min en cours).</summary>
+    public bool WaitingRelease => Ended == LockEnd.None && _finishedAt is not null;
+
+    /// <summary>La page dit la séance finie ici, le serveur ne l'a pas (encore) confirmée : le verrou tient.</summary>
+    public bool AwaitingConfirmation => Ended == LockEnd.None && _pageFinishedAt is not null && _finishedAt is null;
+
+    /// <summary>La séance a été finie SUR CE PC (annonce de la page) : à la fin du créneau, elle compte comme faite (rapport M4).</summary>
+    public bool FinishedHere => _pageFinishedAt is not null;
+
+    /// <summary>Confirmée par un AUTRE appareil (créneau partagé) : pas de page de résultats ici.</summary>
+    public bool FinishedElsewhere { get; private set; }
 
     /// <summary>Nombre de fois où l'élève a arrêté une série AVANT la fin (le PC reste verrouillé).</summary>
     public int EarlyStops { get; private set; }
 
-    /// <summary>Vrai quand la page a confirmé que TOUT le parcours affiché est en mémoire (service worker) : une
-    /// coupure réseau ne peut alors plus le casser, et ne libère donc jamais le PC (voir
-    /// <see cref="ShouldAbortOnUnreachable"/>). À remettre à faux quand un AUTRE exercice est affiché.</summary>
+    /// <summary>Vrai quand la page a confirmé que TOUT le parcours affiché est en mémoire (service worker).</summary>
     public bool OfflineReady { get; set; }
 
-    /// <summary>Heure à laquelle la page a annoncé la fin de session en local, si la confirmation du serveur est attendue.</summary>
-    public DateTimeOffset? LocalCompletionAt => Ended == LockEnd.None ? _localCompletionAt : null;
-
-    /// <summary>La session est finie côté élève mais le serveur ne l'a pas encore confirmé (réseau coupé ou lent).</summary>
-    public bool AwaitingConfirmation => LocalCompletionAt is not null;
+    /// <summary>L'heure de sortie selon la règle commune.</summary>
+    public DateTimeOffset ReleaseAt => ReleaseRule.ReleaseAt(EndsAt, _finishedAt);
 
     public TimeSpan Remaining(DateTimeOffset now) => now >= EndsAt ? TimeSpan.Zero : EndsAt - now;
 
-    /// <summary>À appeler régulièrement : l'heure de fin déverrouille toujours — et une fin de session enregistrée en
-    /// local libère le PC dès la fin du délai de grâce (<see cref="LocalCompletionGrace"/>) si le serveur ne l'a pas
-    /// confirmée entre-temps.</summary>
+    /// <summary>La phrase de sortie à afficher (mêmes mots que la page et Android).</summary>
+    public string ExitLabel(DateTimeOffset now) => ReleaseRule.Label(now, EndsAt, _finishedAt, AwaitingConfirmation);
+
+    /// <summary>À appeler régulièrement : l'heure de fin déverrouille toujours ; une fin confirmée, à son heure de sortie.
+    /// À la fin du créneau, une séance finie sur ce PC compte comme faite (<see cref="LockEnd.Completed"/>).</summary>
     public LockEnd Tick(DateTimeOffset now)
     {
-        if (Ended == LockEnd.None && now >= EndsAt) Ended = LockEnd.SlotEnded;
-        else if (Ended == LockEnd.None && _finishedAt is not null && Remaining(now) <= EarlyReleaseWindow) Ended = LockEnd.Completed;
-        else if (Ended == LockEnd.None && _localCompletionAt is { } at && now - at >= LocalCompletionGrace) Ended = LockEnd.Completed;
+        if (Ended != LockEnd.None) return Ended;
+        if (now >= EndsAt) Ended = _finishedAt is not null || _pageFinishedAt is not null ? LockEnd.Completed : LockEnd.SlotEnded;
+        else if (_finishedAt is not null && now >= ReleaseAt) Ended = LockEnd.Completed;
         return Ended;
     }
 
     /// <summary>
-    /// La page annonce la fin de la session LOCALEMENT — son résultat est enregistré dans sa file d'envoi, mais peut-être
-    /// pas encore reçu par le serveur (réseau coupé au dernier écran). Même règle que <see cref="OnResultPosted"/> :
-    /// <paramref name="completed"/> == false (arrêt volontaire) ne change RIEN — on reste verrouillé ; sinon on attend
-    /// la confirmation du serveur au plus <see cref="LocalCompletionGrace"/>, puis on libère (voir <see cref="Tick"/>).
+    /// La page annonce une fin (résultat posté ou enregistré localement). <paramref name="completed"/> == false (« Terminer maintenant »,
+    /// « Arrêter ici ») : rien ne change, on reste verrouillé. Sinon (true, ou null d'une vieille page) : la fin est notée, mais rien
+    /// n'est libéré tant que le serveur ne l'a pas confirmée (<see cref="OnServerConfirmed"/>). Renvoie vrai s'il faut demander au serveur.
     /// </summary>
-    public void OnLocalResult(bool? completed, DateTimeOffset now)
+    public bool OnPageFinished(bool? completed, DateTimeOffset now)
     {
-        if (Ended != LockEnd.None || completed == false) return;
-        if (Remaining(now) > EarlyReleaseWindow) { _finishedAt ??= now; return; }
-        _localCompletionAt ??= now;
+        if (Ended != LockEnd.None) return false;
+        if (completed == false) { EarlyStops++; return false; }
+        _pageFinishedAt ??= now;
+        return true;
     }
 
-    /// <summary>
-    /// La page d'exercice est injoignable après les essais de la fenêtre. Vrai = libérer le PC (<see cref="Abort"/>) ;
-    /// faux = continuer d'essayer (l'heure de fin libère de toute façon). Jamais de libération tant que le parcours est
-    /// entièrement en mémoire (<see cref="OfflineReady"/>) : la coupure ne doit jamais coûter la session ; sinon, un délai
-    /// de grâce (<see cref="UnreachableGrace"/>) avant de renoncer comme avant.
-    /// </summary>
-    public bool ShouldAbortOnUnreachable(DateTimeOffset now)
-    {
-        _unreachableSince ??= now;
-        if (OfflineReady) return false;
-        return now - _unreachableSince.Value >= UnreachableGrace;
-    }
-
-    /// <summary>La page s'est de nouveau chargée : le compte à rebours de la grâce repart de zéro à la prochaine coupure.</summary>
-    public void OnPageReachable() => _unreachableSince = null;
-
-    /// <summary>
-    /// Un résultat vient d'être posté par la page. <paramref name="completed"/> : false = arrêt volontaire avant la fin
-    /// (« Terminer maintenant », « Terminer la session ici ») → on reste verrouillé, sinon il suffirait de
-    /// cliquer « terminer » pour s'échapper. null/true = la session est finie : libération si au plus 30 minutes restent, sinon le PC reste verrouillé.
-    /// </summary>
-    public LockEnd OnResultPosted(bool? completed, DateTimeOffset now)
+    /// <summary>Le serveur confirme la fin à <paramref name="finishedAt"/> (heure locale, voir SessionStatusPolicy.FinishedAt).</summary>
+    public LockEnd OnServerConfirmed(DateTimeOffset finishedAt, DateTimeOffset now)
     {
         if (Ended != LockEnd.None) return Ended;
-        if (completed == false)
-        {
-            EarlyStops++;
-            return LockEnd.None;
-        }
-        // Tout est fait, mais il reste plus de 30 min : on ne libère pas (voir EarlyReleaseWindow) ; Tick libère au seuil.
-        if (Remaining(now) > EarlyReleaseWindow)
-        {
-            _finishedAt ??= now;
-            return LockEnd.None;
-        }
-        Ended = LockEnd.Completed;
-        return Ended;
+        var at = finishedAt > now ? now : finishedAt;
+        _finishedAt = _finishedAt is { } prev && prev <= at ? prev : at;
+        return Tick(now);
     }
 
-    /// <summary>La session a été faite sur un AUTRE appareil (créneau partagé) : même règle que sur ce PC — libération s'il reste au plus
-    /// <see cref="EarlyReleaseWindow"/>, sinon le PC reste verrouillé et <see cref="Tick"/> le libère au seuil (tout l'élève est bloqué partout jusque-là).</summary>
-    public LockEnd ReleaseFromElsewhere(DateTimeOffset now)
+    /// <summary>La séance a été faite (et CONFIRMÉE par le serveur) sur un AUTRE appareil : même règle que sur ce PC.</summary>
+    public LockEnd ReleaseFromElsewhere(DateTimeOffset finishedAt, DateTimeOffset now)
     {
         if (Ended != LockEnd.None) return Ended;
-        if (Remaining(now) > EarlyReleaseWindow)
-        {
-            _finishedAt ??= now;
-            return LockEnd.None;
-        }
-        Ended = LockEnd.Completed;
-        return Ended;
+        if (_finishedAt is null) FinishedElsewhere = true;
+        return OnServerConfirmed(finishedAt, now);
     }
 
-    /// <summary>La page de révision est inaccessible (serveur en panne, hors ligne) : on libère le PC.</summary>
+    /// <summary>Une page injoignable ne libère plus jamais le PC (rapport M12) : on réessaie, l'heure de fin libère de toute façon.</summary>
+    public bool ShouldAbortOnUnreachable(DateTimeOffset now) => false;
+
+    /// <summary>La page d'exercice s'est de nouveau chargée (sans effet : gardé pour l'appelant).</summary>
+    public void OnPageReachable() { }
+
+    /// <summary>La page de révision ne PEUT PAS s'afficher (WebView2 en panne) : on libère le PC — jamais un écran noir verrouillé.</summary>
     public LockEnd Abort()
     {
         if (Ended == LockEnd.None) Ended = LockEnd.Failed;

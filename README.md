@@ -65,7 +65,29 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Prévenu avant le créneau** (notification de la barre des tâches), puis verrou plein écran sur **tous** les écrans.
   Le préavis est réglé par `settings.warnLeadMinutes` du planning (`GET /api/plan/config`), **5 min par défaut**.
   L'ancienne indication « 2 min avant » est obsolète. La pré-construction démarre au même moment.
-- **Libération anticipée (13/11/2026).** Tout fini ne libère le PC que s'il reste **au plus 30 min** avant la fin du créneau (`LockSession.EarlyReleaseWindow`). Avec plus de temps, le PC reste verrouillé, un bandeau propose une **nouvelle série** et la libération se fait d'elle-même 30 min avant la fin. Une session faite sur un autre appareil suit la même règle (`ReleaseFromElsewhere(now)`) : l'élève reste bloqué partout jusqu'à `fin − 30 min`.
+- **Sortie du verrou (15/11/2026, contrat commun web / PC / Android : nemo-https `docs/verrou-fin-confirmee.md`).** Le PC se libère
+  à l'heure de fin, ou une fois la séance **finie et confirmée par le serveur** : tout de suite si elle finit dans les **30 dernières
+  minutes**, sinon **5 min après** la fin (`ReleaseRule` : fini à T-60 → sortie à T-55 ; T-31 → T-26 ; T-30 ou T-5 → tout de suite).
+  La page ne libère jamais rien : sa fin (`resultPosted`, `localResult`, avec l'identifiant de l'exercice) déclenche
+  `GET /api/session/:id/status` avec le jeton du PC, toutes les 15 s tant qu'il ne répond pas ; seul `confirmed: true` (toutes les
+  étapes enregistrées par le serveur, vraies réponses, rythme plausible), pour l'exercice affiché et une séance de CE verrou (rattachée
+  au créneau ou publiée pendant le verrou), avance la sortie (`SessionStatusPolicy`). Un résultat d'un autre exercice (file d'envoi
+  rejouée) est ignoré ; `completed:null` ne vaut plus « fini ». Le bandeau dit une seule phrase, la même que la page (relayée par
+  l'événement `exit`) : « Fini : sortie dans 4:32 », « Fini : confirmation du serveur en attente… » ; la page reçoit l'heure de sortie
+  (`NEMO_LOCK.release: 2`, `releaseAt`). Une session faite sur un autre appareil libère seulement si le créneau est **confirmé** par
+  le serveur (`Slots.ConfirmedDone`, `sinceConfirmedMs`). Ancien serveur (route absente) : jamais confirmé, verrou jusqu'à l'heure de fin.
+- **Horloge** : pendant un verrou, le temps est compté par un compteur monotone (`LockClock`, `Environment.TickCount64`) ; changer
+  l'heure de Windows ne le raccourcit plus. Le planificateur suit l'heure du serveur (`serverTime` du sync) quand le PC dérive de plus
+  de 2 min (`ServerClock`).
+- **Fin du créneau en pleine question** : la page reste affichée en fenêtre normale (PC libéré), jamais fermée net ; une séance finie
+  sur ce PC à cet instant compte comme faite (« fait partout » envoyé avec l'exercice, que le serveur vérifie).
+- **Démarrage** : un seul à la fois. Le planificateur pose son drapeau avant les attentes réseau (annonce, créneau, bail) ; un second
+  appel ne touche ni au bail ni à l'état du verrou en cours. Une page impossible à afficher (`LockEnd.Failed`) ne marque plus le
+  créneau traité : il pourra reverrouiller après le délai entre deux essais.
+- **Préavis** : il annonce toujours le verrou (« À 18:30, le PC se verrouille jusqu'à 19:15… »), même aux heures calmes. Une séance
+  suffisante faite plus tôt le même jour (confirmée par le serveur) valide le créneau : pas de verrou ensuite (`/api/slot/claim` avec
+  `endsAt`, `/api/lock/lease`).
+- **`state.json` chiffré** (DPAPI, compte Windows) : le modifier à la main (« session traitée ») fait repartir l'état de zéro, verrous compris.
 - **Fin de session : la page de résultats reste à l'écran.** Dès que la session est menée au bout, le PC est libéré
   (écrans secondaires rendus, fenêtre ordinaire, plus de premier plan forcé) mais le bilan de la page reste affiché ;
   **« Retour à Claude »** (bouton du bandeau, et bouton de la page elle-même via `backToClaude()`) bascule cette même
@@ -509,14 +531,14 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   Une réserve de moins de **7 jours** peut servir si la construction échoue entièrement avant tout exercice affiché (`RefreshReserveExerciseAsync`, `ReserveMaxAge`).
   Elle est distincte de la session libre « en stock » de 36 h.
 - **Une coupure en pleine session ne la fait plus perdre** : la page pré-charge *toutes* les étapes du parcours
-  (service worker de nemo-https) et l'annonce à l'app (`offlineReady`). Tant que c'est le cas, une page injoignable
-  ne libère JAMAIS le PC : on réessaie toutes les 5 s (« Connexion perdue — nouvelle tentative… ») jusqu'au retour du
-  réseau ou à l'heure de fin. Sans pré-chargement confirmé, 3 minutes de grâce avant de renoncer (avant : 8 secondes,
-  et la session était perdue — constaté le 28/09).
+  (service worker de nemo-https) et l'annonce à l'app (`offlineReady`). Une page injoignable ne libère JAMAIS le PC
+  (depuis le 15/11, même avant qu'un exercice soit affiché : rapport M12, couper le réseau libérait le PC en ~12 s) : la
+  réserve hors ligne est tentée, puis on réessaie (5 s, puis jusqu'à 30 s : « Pas de connexion : le verrou tient jusqu'à… »)
+  jusqu'au retour du réseau ou à l'heure de fin ; la pause d'urgence reste disponible. Seule une page impossible à afficher
+  (WebView2 qui ne démarre pas) libère le PC.
 - **Fin de session hors ligne** : le résultat est enregistré dans la file d'envoi de la page et signalé à l'app tout de
-  suite (`localResult`) ; le PC se libère dès que le serveur confirme, ou au bout de 45 s au plus si le réseau ne
-  revient pas (le résultat part alors à la prochaine ouverture d'une page nemo). Un arrêt volontaire
-  (« Terminer maintenant ») ne libère jamais rien, hors ligne comme en ligne.
+  suite (`localResult`) ; le PC se libère seulement quand le serveur confirme la fin (plus de libération au bout de 45 s :
+  hors ligne, le verrou tient jusqu'à l'heure de fin). Un arrêt volontaire (« Terminer maintenant ») ne libère jamais rien.
 - **À la fin d'une session menée jusqu'au bout, Claude est à un clic** : « Retour à Claude » ouvre la conversation qui a
   construit la session si elle est connue (c'est là que Claude reçoit le résultat et débriefe), sinon une nouvelle
   conversation (même profil WebView2 que le verrou, donc déjà connectée). Une session finie sur un AUTRE PC (verrou
@@ -558,7 +580,7 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
   verrou, y compris la reprise d'une session interrompue. Un verrou déjà en cours n'est pas levé. Le menu de la barre
   des tâches dit « Verrouillage suspendu jusqu'à … » ou « Verrouillage désactivé ».
 - **Silencieux.** Une panne du sync n'affiche rien et ne change rien : une seule ligne de journal par panne (pas une
-  à chaque sync), jamais de notification. Le verrou et la logique hors ligne (grâces de 45 s et 3 min, planning en cache
+  à chaque sync), jamais de notification. Le verrou et la logique hors ligne (planning en cache
   24 h par défaut) n'en dépendent pas. En revanche, constater qu'une session a été faite sur un autre appareil dépend bien d'une synchronisation réussie.
 
 ## Concentration et blocage des sites

@@ -9,7 +9,11 @@ public class PageLockContractTests
 
     [Fact]
     public void InitScript_PoseLeContratEnMillisecondes()
-        => Assert.Equal("window.NEMO_LOCK={endsAt:1794744000000};", PageLockContract.InitScript(End));
+        => Assert.Equal("window.NEMO_LOCK={endsAt:1794744000000,release:2};", PageLockContract.InitScript(End));
+
+    [Fact]
+    public void InitScript_AvecSortieConfirmee_LaDonneALaPage()
+        => Assert.Equal("window.NEMO_LOCK={endsAt:1794744000000,release:2,releaseAt:1794743700000};", PageLockContract.InitScript(End, End.AddMinutes(-5)));
 
     [Fact]
     public void InitScript_SansFin_RetireLeContrat()
@@ -19,8 +23,10 @@ public class PageLockContractTests
     public void UpdateScript_PrevientLaPageOuverte()
     {
         var s = PageLockContract.UpdateScript(End);
-        Assert.Contains("window.NEMO_LOCK={endsAt:1794744000000};", s);
+        Assert.Contains("window.NEMO_LOCK={endsAt:1794744000000,release:2};", s);
         Assert.Contains("new CustomEvent('nemo:lock',{detail:{endsAt:1794744000000}})", s);
+        var confirmed = PageLockContract.UpdateScript(End, End.AddMinutes(-5));
+        Assert.Contains("detail:{endsAt:1794744000000,releaseAt:1794743700000}", confirmed);
     }
 
     [Fact]
