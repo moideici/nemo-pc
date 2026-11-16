@@ -179,6 +179,11 @@ internal static class ClaudeBuildPrompt
     /// un clic qui ne vient jamais (surtout en arrière-plan, fenêtre cachée). Ce petit guetteur, lancé avec le prompt, clique tout seul « Toujours
     /// autoriser » (sinon « Autoriser une fois » ; ChatGPT : « Confirmer ») dès que la demande apparaît. Libellés EXACTS seulement (jamais « Refuser »),
     /// et uniquement pendant 30 minutes. Best-effort : si la page change, l'élève garde la main.
+    /// SEULEMENT pour le connecteur Nemo (revue du 15/11/2026, M6) : avant, n'importe quelle demande d'autorisation était acceptée, y compris celle
+    /// d'un AUTRE connecteur (messagerie, Drive…) qu'une consigne injectée dans un cours aurait déclenchée, sur un PC verrouillé et souvent caché.
+    /// Le guetteur ne clique que si la boîte de la demande (le plus proche parent qui contient aussi un bouton de refus) nomme le connecteur
+    /// « nemo » ou un outil propre à Nemo ; sinon il ne touche à rien (l'élève ou personne décide). Chaque clic et chaque demande ignorée sont
+    /// journalisés dans la console et dans <c>window.__nemoAutoAllowLog</c>.
     /// </summary>
     internal const string AutoAllowScript = """
         if (!window.__nemoAutoAllow) {
@@ -187,18 +192,56 @@ internal static class ClaudeBuildPrompt
                 var started = Date.now();
                 var always = /^(toujours autoriser|always allow|allow always|toujours permettre)$/i;
                 var once = /^(autoriser une fois|autoriser|allow once|allow|confirmer|confirm|continuer|continue)$/i;
+                var deny = /^(refuser|deny|annuler|cancel|decline)$/i;
+                // Le connecteur Nemo, ou un outil qui n'existe que chez Nemo (un autre connecteur peut avoir un read_course, pas un publish_session).
+                var nemo = /(^|[^a-z0-9_])nemo([^a-z0-9_]|$)|publish_session|publish_exercise|prepare_(full_session|review_today|deep_dive|restart|exam_scan)|wait_for_result|get_format_doc|get_exercise_status|declare_exam|finish_exam_scan|update_progression|create_followup_exercise|suggest_variation/i;
+                var log = window.__nemoAutoAllowLog = window.__nemoAutoAllowLog || [];
+                var ignored = typeof WeakSet === 'function' ? new WeakSet() : null;
                 function label(b) { return (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim(); }
                 function visible(b) { return !b.disabled && b.offsetParent !== null; }
+                function note(what, text) {
+                    var entry = { at: new Date().toISOString(), what: what, prompt: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 160) };
+                    if (log.length < 50) log.push(entry);
+                    try { console.info('[nemo-auto-allow] ' + what + ' : ' + entry.prompt); } catch (e) {}
+                }
+                // La boîte de la demande : le plus proche parent (6 niveaux au plus) qui contient aussi un bouton de refus.
+                // Le texte d'un bloc HORS de ses boutons (ce que la demande dit : outil, connecteur).
+                function prose(n) {
+                    var copy = n.cloneNode(true);
+                    Array.prototype.forEach.call(copy.querySelectorAll('button, [role="button"]'), function (x) { x.remove(); });
+                    return (copy.innerText || copy.textContent || '').replace(/\s+/g, ' ').trim();
+                }
+                // La boîte de la demande : la boîte de dialogue qui contient le bouton, sinon le plus proche parent (6 niveaux) qui contient aussi
+                // un bouton de refus, élargi (4 niveaux au plus) jusqu'à ce qu'il porte du texte en plus de ses boutons.
+                function box(b) {
+                    var dialog = b.closest && b.closest('[role="dialog"], [role="alertdialog"]');
+                    var n = b.parentElement, found = null;
+                    for (var depth = 0; n && depth < 6 && !found; depth++, n = n.parentElement) {
+                        var inside = Array.prototype.some.call(n.querySelectorAll('button, [role="button"]'), function (x) { return x !== b && deny.test(label(x)); });
+                        if (inside) found = n;
+                    }
+                    if (!found) return null;
+                    if (dialog && dialog.contains(found)) return dialog;
+                    for (var up = 0; up < 4 && found.parentElement && prose(found).length < 12; up++) found = found.parentElement;
+                    return found;
+                }
                 function tick() {
                     if (Date.now() - started > 30 * 60 * 1000) { clearInterval(timer); window.__nemoAutoAllow = false; return; }
                     var buttons = Array.prototype.filter.call(document.querySelectorAll('button, [role="button"]'), visible);
-                    var pick = buttons.find(function (b) { return always.test(label(b)); });
-                    if (!pick) {
-                        // « Autoriser une fois » / « Confirmer » seulement s'il y a aussi un refus à côté : c'est bien une demande d'autorisation
-                        var hasDeny = buttons.some(function (b) { return /^(refuser|deny|annuler|cancel|decline)$/i.test(label(b)); });
-                        if (hasDeny) pick = buttons.find(function (b) { return once.test(label(b)); });
+                    // « Toujours autoriser » d'abord, puis « Autoriser une fois » / « Confirmer » : dans les deux cas, une vraie demande (un refus à côté).
+                    var candidates = buttons.filter(function (b) { return always.test(label(b)); }).concat(buttons.filter(function (b) { return once.test(label(b)); }));
+                    for (var i = 0; i < candidates.length; i++) {
+                        var b = candidates[i], scope = box(b);
+                        if (!scope) continue;
+                        var text = prose(scope);
+                        if (!nemo.test(text)) {
+                            if (ignored && !ignored.has(scope)) { ignored.add(scope); note('ignoree (pas Nemo)', text); }
+                            continue;
+                        }
+                        note('autorise (' + label(b) + ')', text);
+                        b.click();
+                        return;
                     }
-                    if (pick) pick.click();
                 }
                 var timer = setInterval(tick, 700);
             })();

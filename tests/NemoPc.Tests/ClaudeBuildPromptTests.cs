@@ -290,6 +290,25 @@ public class ClaudeCommandPromptTests
     }
 
     [Fact]
+    public void L_auto_autorisation_ne_vaut_que_pour_le_connecteur_Nemo_et_journalise_chaque_decision()
+    {
+        // Revue du 15/11/2026 (M6) : avant, TOUTE demande d'autorisation était acceptée pendant 30 min, celle d'un autre connecteur comprise.
+        var script = ClaudeBuildPrompt.AutoAllowScript;
+        Assert.Contains("if (!nemo.test(text))", script);
+        Assert.Contains("nemo([^a-z0-9_]|$)", script);
+        Assert.Contains("publish_session", script);
+        Assert.Contains("function box(b)", script);
+        Assert.Contains("if (!scope) continue;", script);
+        Assert.Contains("__nemoAutoAllowLog", script);
+        Assert.Contains("ignoree (pas Nemo)", script);
+        // le clic n'a lieu qu'après le contrôle du connecteur, jamais directement sur un bouton trouvé dans la page
+        var check = script.IndexOf("if (!nemo.test(text))", StringComparison.Ordinal);
+        var click = script.IndexOf("b.click()", StringComparison.Ordinal);
+        Assert.True(check > 0 && click > check);
+        Assert.DoesNotContain("pick.click()", script);
+    }
+
+    [Fact]
     public void Le_script_de_remplissage_choisit_le_modele_avant_d_ecrire_seulement_s_il_y_a_un_choix()
     {
         var plain = ClaudeBuildPrompt.FillComposerScript("bonjour");
