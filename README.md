@@ -17,6 +17,8 @@ Dernière mise à jour: 16/11/2026 (Phiby : web et formats)
 - [Concentration et blocage des sites](#concentration-et-blocage-des-sites)
 - [Limites](#limites-à-connaître)
 - [Sécurité du PC](#sécurité-du-pc-15112026)
+  - [Verrou inviolable (revue du 16/11/2026)](#verrou-inviolable-revue-sécurité-du-16112026)
+  - [Première fenêtre UAC : seulement après une installation officielle](#première-fenêtre-uac--seulement-après-une-installation-officielle)
 - [Installer et mettre à jour](#installer)
 - [Développement](#développement)
 - [Structure](#structure)
@@ -624,7 +626,14 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
 
 ## Autorisations automatiques limitées au connecteur Nemo (16/11/2026)
 
-Pour qu'une session se construise sans personne devant l'écran (verrou programmé, préconstruction cachée), le script envoyé avec le prompt (`ClaudeBuildPrompt.AutoAllowScript`) clique « Toujours autoriser » (sinon « Autoriser une fois », « Confirmer ») pendant 30 minutes. Il ne le fait plus que si la demande d'autorisation (la boîte qui contient aussi un bouton de refus) nomme le connecteur **nemo** ou un outil propre à Nemo (`publish_session`, `prepare_full_session`, `wait_for_result`…) : une demande d'un autre connecteur (messagerie, Drive…), qu'une consigne cachée dans un cours pourrait déclencher, n'est jamais acceptée. Chaque clic et chaque demande ignorée sont notés dans la console de la page et dans `window.__nemoAutoAllowLog`. Revue « génération IA » du 15/11/2026, point M6.
+Pour qu'une session se construise sans personne devant l'écran (verrou programmé, préconstruction cachée), le script envoyé avec le prompt (`ClaudeBuildPrompt.AutoAllowScript`) clique « Autoriser une fois » (ChatGPT : « Confirmer ») pendant 30 minutes. **Jamais « Toujours autoriser »** (une autorisation permanente survivrait à la séance), jamais « Refuser ».
+
+Il ne clique que si la demande vient du connecteur **nemo**, reconnu par la **structure** de la boîte, pas par une recherche dans tout son texte (revue sécurité du 16/11/2026, M6 : avant, un connecteur `nemo-mail` ou l'appel d'un autre outil dont les arguments citaient « Nemo » passait) :
+- seul l'**en-tête** de la boîte compte : ses 4 premiers éléments de texte, avant tout bloc d'arguments (`pre`, `code`, `details`, `table`, `dl`, champs). Les arguments de l'appel ne sont jamais lus ;
+- si le titre nomme un connecteur (« … de X ? », « … from X »), X doit valoir exactement `nemo` (« de nemo-mail » ou « de Gmail » : refusé, même si la suite cite Nemo) ;
+- sinon, l'un des 2 premiers éléments doit valoir exactement `nemo`, un outil propre à Nemo (`publish_session`, `prepare_full_session`, `wait_for_result`…) ou `nemo: outil`.
+
+Une demande non reconnue est laissée à l'élève. Chaque clic et chaque demande ignorée sont notés dans la console de la page et dans `window.__nemoAutoAllowLog`. Limite : si claude.ai change sa boîte (titre sans nom de connecteur, outil dans un bloc `code`), l'auto-autorisation s'abstient et la construction attend un clic ; elle ne devient jamais plus permissive.
 
 ## Concentration et blocage des sites
 
@@ -653,7 +662,8 @@ Les limites quotidiennes par site ou application et leur méthode de décompte s
 C'est un **verrou à friction**, pas une prison : il maintient la fenêtre au premier plan sur chaque écran, mais
 Ctrl+Alt+Suppr, le Gestionnaire des tâches et le mode sans échec restent possibles sur un compte administrateur.
 Le vrai rempart serait un compte Windows standard dont quelqu'un d'autre détient le mot de passe administrateur.
-Blocage des touches Win/Alt+Tab et relance automatique si l'app est tuée : phase suivante.
+Blocage des touches Win/Alt+Tab : phase suivante. Relance si l'app est tuée pendant un créneau : la garde `NemoPcGarde` (voir
+[Verrou inviolable](#verrou-inviolable-revue-sécurité-du-16112026)).
 
 ## Sécurité du PC (15/11/2026)
 
@@ -744,8 +754,68 @@ son arbre (un descendant pouvait être un outil ou un processus protégé).
   par un administrateur. Les variables d'environnement de l'utilisateur ne s'appliquent pas à une tâche SYSTEM.
 - Zen et les navigateurs qui ignorent ces stratégies restent couverts seulement par l'extension `zen-extension/`.
 - `hog-exceptions.txt` est modifiable par l'élève (il peut y mettre un jeu).
-- L'app tourne sous le compte de l'élève : il peut la tuer (Gestionnaire des tâches). La relance automatique et la détection côté serveur d'un
-  PC muet pendant un créneau relèvent du lot « verrou ».
+- L'app tourne sous le compte de l'élève : il peut la tuer (Gestionnaire des tâches). Depuis le 16/11/2026, la garde la relance pendant un
+  créneau et le serveur note un PC muet (voir ci-dessous) ; l'élève peut encore supprimer la garde, mais pas le constat côté serveur.
+
+### Verrou inviolable (revue sécurité du 16/11/2026)
+
+Revue « tour 3 », points C1, C3, M4, M5 et M6 côté PC (le serveur, nemo-https, porte la même revue : fin confirmée, durée liée au créneau).
+
+- **Un créneau « fait » sans confirmation ne dispense plus du verrou (C1).** Avant, un `POST /api/slot/done` envoyé avec le jeton de l'élève
+  (ou une fin annoncée par un autre PC) suffisait : le PC ne verrouillait plus. Désormais `SlotPolicy.Decide` ne saute le créneau que si le
+  serveur le dit **confirmé** (`confirmed: true` et `sinceConfirmedMs`) ; un créneau seulement « fait » se traite comme un créneau ordinaire
+  (son lien s'il en a un, sinon une génération ici). Un bail refusé avec `done: true` sans `confirmed: true` (ancien serveur, fin annoncée)
+  donne un verrou quand même (`LeaseOutcome.Fallback`). Une fin annoncée par un autre PC (`activeLock.completedAt`) est revérifiée sur le
+  créneau partagé avant de renoncer au verrou.
+- **Serveur figé (C3).** En Release, l'adresse du serveur doit être en `https://` (réglages, code de liaison, `config.json` relu au démarrage :
+  une adresse `http://` enregistrée fait revenir la fenêtre de réglages) ; `http://` reste permis dans un build Debug (serveur local). Les
+  réglages restent en lecture seule pendant un verrou. Nouveau : un verrou interrompu (app tuée, PC redémarré) puis repris garde le serveur de
+  **son début** (`ResumableSession.ServerUrl`, `AppConfig.PinnedServerForResume`) : tuer l'app, pointer `config.json` vers son propre serveur
+  et la relancer ne fait plus confirmer la fin par ce serveur.
+- **Garde du verrou (M5).** Une 2e tâche planifiée, `NemoPcGarde` (utilisateur courant, sans élévation), lance `NemoPc.exe --watchdog` toutes
+  les **2 min**. L'app tourne déjà : ce lancement se tait et s'arrête. Elle ne tourne pas : elle n'est relancée que **pendant un créneau du
+  planning en cache (ou 10 min avant), ou s'il y a un verrou interrompu à reprendre** (`Watchdog.ShouldRelaunch`) ; en dehors, « Quitter »
+  reste respecté. La tâche est créée avec le démarrage automatique, vérifiée (et réactivée) à chaque lancement, suspendue par `install.ps1`
+  pendant la copie, supprimée avec le démarrage automatique et par `uninstall.ps1`.
+- **Signe de vie (M5).** Pendant tout le verrou, l'app envoie `POST /api/lock/heartbeat {sessionId, deviceId, device:"pc"}` (jeton du PC)
+  dès le début puis toutes les **60 s** (`LockHeartbeat`), sans jamais bloquer ni prévenir l'élève (4 s au plus par envoi, erreurs et ancien
+  serveur ignorés). Le serveur note dans le journal du créneau un appareil muet plus de 3 min : c'est le seul contrôle que l'élève ne peut pas
+  supprimer de son PC.
+- **Auto-autorisation stricte et Phiby (M6).** Voir [Autorisations automatiques](#autorisations-automatiques-limitées-au-connecteur-nemo-16112026).
+  Phiby : après la lecture d'un contenu non fiable (page web, résultat de recherche, document, écran, presse-papiers, cours), `web_ouvrir`
+  vers une adresse **nouvelle** (autre site, ou adresse avec des paramètres, qui n'a pas été vue telle quelle comme résultat de recherche ou
+  lien d'une page lue) demande l'accord de l'élève (« Ouvrir cette page ? ») ; refusé, rien n'est ouvert (`WebOpenPolicy`).
+- **Surveillant contrôlé avant l'invite UAC (M4).** La CI publie le surveillant d'abord, calcule l'empreinte de l'ensemble de ses fichiers et
+  la grave dans `NemoPc.exe` (`-p:NemoHelperDigest=…`, `HelperDigest`). Avant toute fenêtre UAC, l'app relit les fichiers du surveillant en
+  mémoire : empreinte différente, ou build livré sans empreinte (construit hors CI) → **pas d'invite** (journal : « NON lancé avec
+  élévation »). L'empreinte est passée au surveillant élevé (`--expect-digest`, aussi par `install.ps1`), qui la recalcule sur les octets
+  qu'il copie dans `%ProgramFiles%` : un fichier échangé entre le contrôle et la copie est refusé (code 20).
+
+**Ce qui reste (honnêtement).**
+- M4 : `NemoPc.exe` est dans le même dossier modifiable que le surveillant. Qui peut remplacer le surveillant peut aussi remplacer `NemoPc.exe`
+  (avec une empreinte à sa convenance) ; l'invite UAC affiche « éditeur inconnu » dans tous les cas. Le contrôle ferme l'échange du seul
+  surveillant (ou de sa DLL) et la course entre contrôle et copie, pas un remplacement complet. Il reste aussi une petite fenêtre entre le
+  contrôle de l'app et le démarrage de l'exécutable élevé : un exécutable échangé à cet instant tourne en administrateur (il ne fera pas le
+  contrôle). Vraie parade : signature Authenticode vérifiée avant l'élévation, et première installation du surveillant par le parent.
+- M5 : la garde est une tâche au nom de l'élève, qu'il peut supprimer ; `plan-cache.json` et `state.json` restent modifiables par lui (la garde
+  peut donc être trompée). Le constat serveur (« appareil muet ») ne peut pas l'être ; il n'y a pas encore de notification au parent.
+- C3 : `state.json` est sous le contrôle de l'élève (DPAPI au nom de son compte) : effacer l'état du verrou interrompu supprime aussi le serveur
+  épinglé. Le serveur de production n'est pas épinglé en dur côté PC (un autre serveur https reste réglable hors verrou).
+- M6 : la confirmation Phiby ne couvre que `web_ouvrir` ; `web_saisir` dans un formulaire d'une page déjà ouverte reste possible avec le droit
+  « Piloter des pages » (déjà limité : jamais de mot de passe ni de donnée personnelle).
+
+### Première fenêtre UAC : seulement après une installation officielle
+
+La fenêtre UAC « NemoPcHostsHelper.exe, éditeur inconnu » donne les droits **administrateur puis SYSTEM** au programme qu'elle lance. Elle
+vient d'un dossier que l'élève (et tout programme qui tourne sous son compte) peut modifier, et le programme n'est pas signé. Donc :
+
+1. **N'accepter la première fenêtre UAC qu'après une installation fraîche depuis le canal officiel** : `scripts\install.ps1` lancé par le
+   parent (il télécharge le build de la CI de `moideici/nemo-pc` avec `gh` et vérifie chaque fichier contre `manifest.json`), jamais depuis un
+   exécutable reçu autrement (clé USB, pièce jointe, dossier partagé).
+2. Idéalement, l'installer **pendant que le parent est devant le PC**, juste après le téléchargement, puis vérifier dans
+   `%ProgramFiles%\NemoPc\logs\hosts-helper.log` la ligne « Surveillant installé et actif ».
+3. Une invite UAC Nemo **inattendue** (aucune installation ni mise à jour en cours) : la refuser et réinstaller depuis le canal officiel.
+4. Sur un compte élève **standard** (recommandé), c'est le parent qui tape le mot de passe administrateur : il choisit donc à chaque fois.
 
 ### Migration de l'installation existante (avant le 15/11/2026)
 

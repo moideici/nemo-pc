@@ -34,10 +34,21 @@ jobs:
         shell: pwsh
         run: |
           $version = "0.1.$env:GITHUB_RUN_NUMBER"
-          dotnet publish src/NemoPc/NemoPc.csproj -c Release -r win-x64 --self-contained false -p:Version=$version -o dist/NemoPc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Surveillant du blocage de sites : seul programme élevé, copié dans %ProgramFiles%\NemoPc par l'installation (voir README).
+          # Publié EN PREMIER : l'empreinte de ses fichiers est gravée dans NemoPc.exe, qui refuse ensuite de lancer avec élévation un
+          # surveillant différent (revue sécurité tour 3, M4 ; même calcul que NemoPc.Core.Security.HelperDigest).
           dotnet publish src/NemoPc.HostsHelper/NemoPc.HostsHelper.csproj -c Release -r win-x64 --self-contained false -p:Version=$version -o dist/NemoPc/hosts-helper
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $helperRoot = (Resolve-Path dist/NemoPc/hosts-helper).Path
+          $lines = [System.Collections.Generic.List[string]]::new()
+          Get-ChildItem $helperRoot -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($helperRoot.Length + 1).Replace('\', '/').ToLowerInvariant()
+            $lines.Add("${rel}:" + (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "`n")
+          }
+          $sorted = [string[]]$lines.ToArray(); [Array]::Sort($sorted, [StringComparer]::Ordinal)
+          $helperDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($sorted -join '')))).ToLowerInvariant()
+          Write-Host "Empreinte du surveillant : $helperDigest"
+          dotnet publish src/NemoPc/NemoPc.csproj -c Release -r win-x64 --self-contained false -p:Version=$version -p:NemoHelperDigest=$helperDigest -o dist/NemoPc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "$version $env:GITHUB_SHA" | Out-File -Encoding ascii dist/NemoPc/version.txt
           # Empreintes SHA-256 de chaque fichier : install.ps1 et l'installation du surveillant refusent un fichier différent.

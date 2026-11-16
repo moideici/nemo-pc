@@ -20,7 +20,9 @@ namespace NemoPc.HostsHelper;
 /// </summary>
 internal static class Installer
 {
-    public static int Run(string source, string uiExe, string userSid)
+    /// <param name="expectedDigest">Empreinte de l'ensemble des fichiers du surveillant que l'app (ou install.ps1) a contrôlée avant l'invite UAC
+    /// (revue sécurité tour 3, M4, voir <see cref="HelperDigest"/>) : les octets lus ici doivent la redonner, sinon rien n'est copié.</param>
+    public static int Run(string source, string uiExe, string userSid, string? expectedDigest = null)
     {
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
         {
@@ -45,6 +47,8 @@ internal static class Installer
             files = ReadTree(Path.Combine(source, HelperLocation.ArtifactFolder));
             var problems = HelperManifest.Verify(expected, files);
             if (problems.Count > 0) return Fail(14, "Contrôle d'intégrité en échec : " + string.Join(" ; ", problems.Take(5)));
+            if (expectedDigest is not null && !string.Equals(HelperDigest.Compute(files), expectedDigest.Trim(), StringComparison.OrdinalIgnoreCase))
+                return Fail(20, "Fichiers du surveillant différents de ceux contrôlés avant l'invite UAC : rien n'est installé.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

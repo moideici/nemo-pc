@@ -69,3 +69,14 @@ internal sealed class TempDir : IDisposable
         try { Directory.Delete(Path, recursive: true); } catch (IOException) { /* nettoyage au mieux */ }
     }
 }
+
+internal static class TestPaths
+{
+    /// <summary>La racine du dépôt (dossier de NemoPc.sln), depuis le dossier de sortie des tests.</summary>
+    public static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "NemoPc.sln"))) dir = dir.Parent;
+        return dir?.FullName ?? throw new InvalidOperationException("NemoPc.sln introuvable");
+    }
+}

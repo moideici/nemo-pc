@@ -128,9 +128,16 @@ $helperState = Get-HelperState $manifest $download
 if ($helperState -in @('legacy', 'outdated')) {
     $installer = Join-Path $download 'hosts-helper\NemoPcHostsHelper.exe'
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    # Empreinte de l'ensemble des fichiers du surveillant, vérifiés plus haut contre le manifeste : l'étape élevée la recalcule sur ce qu'elle
+    # copie (--expect-digest, revue sécurité tour 3 M4 ; même calcul que NemoPc.Core.Security.HelperDigest).
+    $lines = @($manifest.files.PSObject.Properties | Where-Object { $_.Name.StartsWith('hosts-helper/') } | ForEach-Object {
+        $_.Name.Substring('hosts-helper/'.Length).ToLowerInvariant() + ':' + "$($_.Value)".ToLowerInvariant() + "`n" })
+    $sorted = [string[]]$lines; [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $helperDigest = (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($sorted -join ''))) | ForEach-Object { $_.ToString('x2') }) -join '')
     Write-Host ($(if ($helperState -eq 'legacy') { 'Migration du blocage de sites vers le dossier protégé' } else { 'Mise à jour du surveillant du blocage de sites' }) + ' : accepte la fenêtre Windows (UAC)...')
     try {
-        $p = Start-Process -FilePath $installer -ArgumentList "--install --source `"$($download.TrimEnd('\'))`" --ui-exe `"$uiExe`" --user-sid $sid" -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+        $p = Start-Process -FilePath $installer -ArgumentList "--install --source `"$($download.TrimEnd('\'))`" --ui-exe `"$uiExe`" --user-sid $sid --expect-digest $helperDigest" -Verb RunAs -Wait -PassThru -WindowStyle Hidden
         if ($p.ExitCode -eq 0) { Write-Host "Surveillant installé : $helperExe (compte SYSTEM)." }
         else { $msg = "Surveillant du blocage de sites non installé (code $($p.ExitCode), voir $programFiles\NemoPc\logs)."; $notes.Add($msg); Write-Warning $msg }
     } catch {

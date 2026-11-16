@@ -167,10 +167,30 @@ internal static class HostsBlocker
                 _installAllowed = false;
                 return false;
             }
+            // Revue sécurité tour 3 (M4) : les fichiers du surveillant doivent être ceux du build (empreinte gravée dans NemoPc.exe par la CI),
+            // sinon pas d'invite UAC — un surveillant remplacé dans ce dossier modifiable ne sera pas lancé en administrateur par Nemo.
+            string digest;
             try
             {
-                Log.Info($"Installation du surveillant du blocage de sites ({reason}) : fenêtre UAC.");
-                using var process = Process.Start(new ProcessStartInfo(installer, $"--install --source \"{baseDir}\" --ui-exe \"{uiExe}\" --user-sid {sid}")
+                digest = HelperDigest.Compute(HelperDigest.ReadFolder(Path.Combine(baseDir, HelperLocation.ArtifactFolder)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Warn("Fichiers du surveillant illisibles : pas d'invite UAC. " + ex.Message);
+                _installAllowed = false;
+                return false;
+            }
+            var (allowed, why) = HelperDigest.Decide(BuildInfo.HelperDigest, digest, releaseBuild: !BuildFlags.DevToolsAllowed);
+            if (!allowed)
+            {
+                Log.Warn("Surveillant du blocage de sites NON lancé avec élévation : " + why + ". Réinstalle Nemo PC depuis la source officielle (README).");
+                _installAllowed = false;
+                return false;
+            }
+            try
+            {
+                Log.Info($"Installation du surveillant du blocage de sites ({reason}, {why}) : fenêtre UAC.");
+                using var process = Process.Start(new ProcessStartInfo(installer, $"--install --source \"{baseDir}\" --ui-exe \"{uiExe}\" --user-sid {sid} --expect-digest {digest}")
                 {
                     UseShellExecute = true,
                     Verb = "runas",
