@@ -58,7 +58,8 @@ public static class OpenDocumentTitle
 /// <summary>Le texte des fichiers Office (.docx, .pptx, .xlsx), sans aucun programme installé : ce sont des archives ZIP de XML. Lecture seule.</summary>
 public static class OfficeText
 {
-    public static readonly string[] Extensions = [".docx", ".pptx", ".xlsx"];
+    /// <summary>Les variantes à macros (.docm, .xlsm, .pptm) et le modèle Word (.dotx) ont le même XML : lu pareil, les macros ne sont jamais exécutées.</summary>
+    public static readonly string[] Extensions = [".docx", ".pptx", ".xlsx", ".docm", ".dotx", ".pptm", ".xlsm"];
 
     private static readonly XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private static readonly XNamespace A = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -76,9 +77,9 @@ public static class OfficeText
             using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
             return System.IO.Path.GetExtension(path).ToLowerInvariant() switch
             {
-                ".docx" => Docx(zip),
-                ".pptx" => Pptx(zip),
-                ".xlsx" => Xlsx(zip),
+                ".docx" or ".docm" or ".dotx" => Docx(zip),
+                ".pptx" or ".pptm" => Pptx(zip),
+                ".xlsx" or ".xlsm" => Xlsx(zip),
                 _ => null
             };
         }

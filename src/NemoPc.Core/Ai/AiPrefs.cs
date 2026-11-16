@@ -4,10 +4,13 @@ namespace NemoPc.Core.Ai;
 public sealed record ModelEffort(string Model, string Effort);
 
 /// <summary>Ce que Phiby a le droit de faire. Chaque case a une valeur par défaut dans les réglages ; l'élève peut la changer à chaque ouverture.</summary>
-public sealed record PhibyPermissions(bool Screen = false, bool Folder = false, bool Clipboard = false, bool Courses = true, bool OpenFile = false, bool Control = false, bool Edit = false)
+/// <remarks>« Internet » (<c>Web</c>) : chercher, ouvrir et lire des pages dans la visionneuse ; « Piloter des pages » (<c>WebControl</c>) : y cliquer, écrire, faire défiler.
+/// Les deux sont décochés par défaut, et piloter suppose de voir (comme <c>Control</c> suppose <c>Screen</c>).</remarks>
+public sealed record PhibyPermissions(bool Screen = false, bool Folder = false, bool Clipboard = false, bool Courses = true, bool OpenFile = false, bool Control = false, bool Edit = false,
+    bool Web = false, bool WebControl = false)
 {
-    public static PhibyPermissions None { get; } = new(false, false, false, false, false, false, false);
-    public bool Any => Screen || Folder || Clipboard || Courses || OpenFile || Control || Edit;
+    public static PhibyPermissions None { get; } = new(false, false, false, false, false, false, false, false, false);
+    public bool Any => Screen || Folder || Clipboard || Courses || OpenFile || Control || Edit || Web || WebControl;
 }
 
 /// <summary>Le ton du prof : <c>Direct</c> donne la réponse, <c>Guide</c> n'aide qu'étape par étape, <c>Balanced</c> (défaut) guide mais cède si l'élève insiste.</summary>
@@ -26,6 +29,8 @@ public sealed record PhibyPrefs
     public string CoursesFolder { get; init; } = "";
     public PhibyPermissions Permissions { get; init; } = new();
     public TeachingStyle Style { get; init; } = TeachingStyle.Balanced;
+    /// <summary>Le moteur de la recherche web : un modèle d'adresse https avec « {q} » (vide ou invalide = DuckDuckGo, filtre strict ; voir <see cref="WebSearch"/>).</summary>
+    public string SearchUrl { get; init; } = "";
 
     /// <summary>Remet une valeur inconnue ou vide sur une valeur utilisable : jamais d'exception pour un fichier ancien.</summary>
     public PhibyPrefs Normalized()
@@ -38,7 +43,8 @@ public sealed record PhibyPrefs
             Effort = info.HasEffort(Effort) ? Effort : info.DefaultEffort,
             Shortcut = Hotkey.TryParse(Shortcut, out _) ? Shortcut : "Ctrl+Alt+P",
             Permissions = Permissions ?? new PhibyPermissions(),
-            CoursesFolder = (CoursesFolder ?? "").Trim()
+            CoursesFolder = (CoursesFolder ?? "").Trim(),
+            SearchUrl = WebSearch.Template(SearchUrl) == WebSearch.DefaultTemplate ? "" : SearchUrl.Trim()
         };
     }
 }
