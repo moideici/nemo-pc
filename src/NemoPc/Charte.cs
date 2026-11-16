@@ -300,12 +300,16 @@ internal static class Charte
     /// </summary>
     public static Style FocusRing(double radius = 14)
     {
-        var key = X(Action) + "/" + I(radius);
+        // Deux tons (audit WCAG 1.4.11) : l'accent LISIBLE (≥ 4,5:1 sur le fond, NativeAppearance.ReadableAccent) dehors, un liseré de la
+        // couleur du fond dedans ; en fête, l'encre du thème. Avec l'accent brut, Ambre et Sarcelle tombaient sous 3:1 en clair.
+        var ring = _style is not null ? Ink : Hex(NativeAppearance.ReadableAccent(AccentHex, IsDark));
+        var key = X(ring) + "/" + X(Bg) + "/" + I(radius);
         if (FocusRings.TryGetValue(key, out var cached)) return cached;
         var style = (Style)XamlReader.Parse(
-            "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Setter Property='Control.Template'><Setter.Value><ControlTemplate>" +
-            $"<Rectangle Margin='-3' Stroke='{X(Action)}' StrokeThickness='2.5' RadiusX='{I(radius)}' RadiusY='{I(radius)}' SnapsToDevicePixels='True'/>" +
-            "</ControlTemplate></Setter.Value></Setter></Style>");
+            "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Setter Property='Control.Template'><Setter.Value><ControlTemplate><Grid>" +
+            $"<Rectangle Margin='-4' Stroke='{X(ring)}' StrokeThickness='2.5' RadiusX='{I(radius + 1)}' RadiusY='{I(radius + 1)}' SnapsToDevicePixels='True'/>" +
+            $"<Rectangle Margin='-1.5' Stroke='{X(Bg)}' StrokeThickness='1.5' RadiusX='{I(radius)}' RadiusY='{I(radius)}' SnapsToDevicePixels='True'/>" +
+            "</Grid></ControlTemplate></Setter.Value></Setter></Style>");
         style.Seal();
         return FocusRings[key] = style;
     }

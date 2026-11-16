@@ -498,6 +498,13 @@ L'interface native suit celle du site (nemo-https, `public/static/interface/toke
 - **Mots communs aux trois plateformes** : « série » = le jeu de questions ; « combo ×n » = bonnes réponses d'affilée (bandeau, couverture, test de Phiby) ; « jours d'affilée » = la série de jours du jeu, avec ses repos (tuile de l'accueil) ; « Sortie d'urgence » = le bouton natif qui libère le PC.
 - **Réduire les animations partout** (`Motion.Enabled` : Windows, mode confort du profil, réglage de l'app) : rebond des pastilles et voile du bandeau, annonce de matière et vague de la couverture, réactions du logo.
 - **Accessibilité du verrou** : noms et aides `AutomationProperties` (barre, bouton de sortie d'urgence, temps restant, avis annoncé quand il change, fenêtre de sortie d'urgence, couverture). Au clavier, **Tab** sort de la fin de la page vers les boutons de la barre (WebView2 relaie `MoveFocusRequested`, la fenêtre boucle) et **F6** saute de la page à la barre et retour.
+- **Zoom et lecteur d'écran (audit WCAG 2.2 du 15/11)** : dans la fenêtre du verrou, la 2e fenêtre (documents) et Phiby, le zoom est
+  permis **même verrouillé** : Ctrl + molette, et Ctrl + / Ctrl − / Ctrl 0 gérés par l'app (`WebZoom`, paliers de `WebZoomPolicy` de 50 à
+  300 %) ; les autres touches du navigateur restent coupées (Ctrl+N, F12, Ctrl+P…). Départ à 100 % pour les pages Nemo (elles appliquent
+  déjà « Taille du texte » du profil, un zoom en plus doublerait l'agrandissement), à la taille du profil pour Phiby (grand 110 %, très
+  grand 125 %). Pastilles nommées avec leur valeur (« Matière en cours : Maths », « Combo : 3 bonnes réponses d'affilée »), temps restant
+  lu avec sa valeur et annoncé une seule fois à 10, 5 et 1 minute (`LockBarPolicy.CountdownAnnouncement`). Anneau de focus à deux tons :
+  l'accent **lisible** (`NativeAppearance.ReadableAccent`, même calcul que le site, ≥ 4,5:1 pour les 6 accents) et un liseré du fond.
 - **Aide de Phiby en sombre** : les touches affichées quand Phiby pilote le PC (`ControlOverlay`) prennent le fond carte et l'encre du thème (elles étaient blanc sur blanc en sombre).
 - **Revue du tour 2 (15/11)** :
   - **Phiby dit ce qu'il peut faire** : « par défaut il ne fait que lire », mais on peut l'autoriser à modifier un fichier ou à piloter la souris et le clavier ; ces deux droits (décochés par défaut) sont aussi dans Réglages → Phiby, avec les mêmes libellés que dans le panneau.

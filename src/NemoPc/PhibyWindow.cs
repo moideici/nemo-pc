@@ -118,8 +118,10 @@ internal sealed class PhibyWindow : Window
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.IsStatusBarEnabled = false;
-        core.Settings.IsZoomControlEnabled = false;
+        core.Settings.IsZoomControlEnabled = true; // Ctrl + molette ; Ctrl + / − / 0 par WebZoom
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        // Pages locales de Phiby : elles n'appliquent pas le confort du site, le zoom de départ suit « Taille du texte » du profil.
+        WebZoom.Attach(_web, () => NemoPc.Core.Locking.WebZoomPolicy.ForComfort(PrefsState.Current.Comfort.Text));
         core.Settings.IsPasswordAutosaveEnabled = false;
         core.Settings.IsGeneralAutofillEnabled = false;
         core.SetVirtualHostNameToFolderMapping(PageHost, Path.Combine(AppContext.BaseDirectory, "Assets", "Phiby"), CoreWebView2HostResourceAccessKind.Allow);

@@ -197,6 +197,9 @@ internal sealed class LockWindow : Window
         bar.Children.Add(_title);
         bar.Children.Add(_stagePill);
         bar.Children.Add(_countdownPill);
+        AutomationProperties.SetLiveSetting(_spoken, AutomationLiveSetting.Polite);
+        DockPanel.SetDock(_spoken, Dock.Right);
+        bar.Children.Add(_spoken);
         bar.Children.Add(_finish);
         bar.Children.Add(_pause);
         bar.Children.Add(_dualToggle);
@@ -351,10 +354,11 @@ internal sealed class LockWindow : Window
         }
         // Le logo reste intact : le combo est dans sa pastille « Combo ×n » (revue du tour 2).
         _scoreText.Text = $"✓ {_correct} juste{(_correct > 1 ? "s" : "")}";
-        AutomationProperties.SetName(_scorePill, _scoreText.Text);
+        AutomationProperties.SetName(_scoreText, $"{_correct} bonne{(_correct > 1 ? "s" : "")} réponse{(_correct > 1 ? "s" : "")}");
         _scorePill.Visibility = _correct > 0 ? Visibility.Visible : Visibility.Collapsed;
         // « Série » = le jeu de questions ; les bonnes réponses d'affilée s'appellent « combo », comme dans le bandeau du lecteur web.
         _streakText.Text = $"Combo ×{streak}";
+        AutomationProperties.SetName(_streakText, $"Combo : {streak} bonnes réponses d'affilée");
         _streakPill.Visibility = streak >= 3 ? Visibility.Visible : Visibility.Collapsed;
         _lastStreak = streak;
         if (streak >= 3) Bump(_streakPill);
@@ -392,6 +396,7 @@ internal sealed class LockWindow : Window
         if (gameBar) return;
         var label = string.IsNullOrWhiteSpace(spec) ? subject : $"{subject} · {spec}";
         _stageText.Text = label;
+        AutomationProperties.SetName(_stageText, "Matière en cours : " + label);
         _stagePill.Visibility = string.IsNullOrWhiteSpace(label) ? Visibility.Collapsed : Visibility.Visible;
         // La matière dit déjà où on en est : le titre générique (« Session de révision ») laisse la place au score et à la série.
         _title.Visibility = string.IsNullOrWhiteSpace(label) ? Visibility.Visible : Visibility.Collapsed;
@@ -431,8 +436,11 @@ internal sealed class LockWindow : Window
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.IsStatusBarEnabled = false;
-        core.Settings.IsZoomControlEnabled = false;
+        // Zoom permis même verrouillé (WCAG 1.4.4) : Ctrl + molette, et Ctrl + / − / 0 gérés par l'app (WebZoom) ; les autres touches
+        // du navigateur restent coupées. 100 % au départ : la page applique déjà la taille de texte du profil.
+        core.Settings.IsZoomControlEnabled = true;
         if (_locked) core.Settings.AreBrowserAcceleratorKeysEnabled = false; // pas de Ctrl+N, F12, Ctrl+P...
+        WebZoom.Attach(_web, () => 1.0);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(WebShim.Script);
         if (_lockEndsAt is not null) await ApplyLockEndAsync(); // SetLockEnd appelé avant que WebView2 soit prêt
 
@@ -556,6 +564,21 @@ internal sealed class LockWindow : Window
     public void SetCountdown(TimeSpan remaining, DateTimeOffset endsAt)
     {
         _countdown.Text = LockBarPolicy.CountdownText(remaining, endsAt);
+        // Lu à la demande avec sa valeur (le nom seul « Temps restant » cachait l'heure) ; annoncé seulement aux paliers 10 / 5 / 1 min.
+        AutomationProperties.SetName(_countdown, "Temps restant du verrou : " + _countdown.Text);
+        if (_lastRemaining is { } previous && LockBarPolicy.CountdownAnnouncement(previous, remaining) is { } said && _countdownPill.IsVisible) Say(said);
+        _lastRemaining = remaining;
+    }
+
+    private TimeSpan? _lastRemaining;
+    // Région « live » discrète (1 px, transparente : présente dans l'arbre d'automatisation, invisible) pour les annonces ponctuelles.
+    private readonly TextBlock _spoken = new() { Width = 1, Height = 1, Opacity = 0, IsHitTestVisible = false, Focusable = false };
+
+    private void Say(string text)
+    {
+        _spoken.Text = text;
+        AutomationProperties.SetName(_spoken, text);
+        (UIElementAutomationPeer.FromElement(_spoken) ?? UIElementAutomationPeer.CreatePeerForElement(_spoken))?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     /// <param name="restartLabel">Texte du bouton restart, ou null pour le cacher (« Nouvelle série » pendant la

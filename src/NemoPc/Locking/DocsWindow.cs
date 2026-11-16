@@ -144,8 +144,9 @@ internal sealed class DocsWindow : Window
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.IsStatusBarEnabled = false;
-        core.Settings.IsZoomControlEnabled = false;
+        core.Settings.IsZoomControlEnabled = true; // Ctrl + molette ; Ctrl + / − / 0 par WebZoom (touches du navigateur coupées)
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        WebZoom.Attach(_web, () => 1.0);
         // Pas de boîte « Quitter le site ? » : la copie du lecteur de séance croit protéger un verrou (lockEnds dans l'adresse) et
         // bloquait le rechargement demandé par l'app (changement de rôle) — la fenêtre restait sur l'ancienne page, « lente à charger ».
         // Les autres boîtes (alert, confirm) n'ont rien à faire dans cette copie : refusées.
