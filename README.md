@@ -12,6 +12,7 @@ Dernière mise à jour: 15/11/2026 (sécurité du PC)
 - [Une session par créneau, entre appareils](#une-session-par-créneau-entre-appareils)
 - [Garde-fous](#garde-fous-pour-ne-jamais-tenfermer)
 - [Démarrage depuis le planning](#démarrage-depuis-le-planning)
+- [Autorisations automatiques limitées au connecteur Nemo](#autorisations-automatiques-limitées-au-connecteur-nemo-16112026)
 - [Concentration et blocage des sites](#concentration-et-blocage-des-sites)
 - [Limites](#limites-à-connaître)
 - [Sécurité du PC](#sécurité-du-pc-15112026)
@@ -582,6 +583,10 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
 - **Silencieux.** Une panne du sync n'affiche rien et ne change rien : une seule ligne de journal par panne (pas une
   à chaque sync), jamais de notification. Le verrou et la logique hors ligne (planning en cache
   24 h par défaut) n'en dépendent pas. En revanche, constater qu'une session a été faite sur un autre appareil dépend bien d'une synchronisation réussie.
+
+## Autorisations automatiques limitées au connecteur Nemo (16/11/2026)
+
+Pour qu'une session se construise sans personne devant l'écran (verrou programmé, préconstruction cachée), le script envoyé avec le prompt (`ClaudeBuildPrompt.AutoAllowScript`) clique « Toujours autoriser » (sinon « Autoriser une fois », « Confirmer ») pendant 30 minutes. Il ne le fait plus que si la demande d'autorisation (la boîte qui contient aussi un bouton de refus) nomme le connecteur **nemo** ou un outil propre à Nemo (`publish_session`, `prepare_full_session`, `wait_for_result`…) : une demande d'un autre connecteur (messagerie, Drive…), qu'une consigne cachée dans un cours pourrait déclencher, n'est jamais acceptée. Chaque clic et chaque demande ignorée sont notés dans la console de la page et dans `window.__nemoAutoAllowLog`. Revue « génération IA » du 15/11/2026, point M6.
 
 ## Concentration et blocage des sites
 
