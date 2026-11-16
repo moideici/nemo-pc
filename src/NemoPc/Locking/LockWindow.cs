@@ -87,6 +87,10 @@ internal sealed class LockWindow : Window
             Width = 1100;
             Height = 820;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            // Écran à 150 % (1920×1080 = 1280×688 unités utiles) : 820 de haut ne tient pas, la fenêtre centrée partait au-dessus de
+            // l'écran avec sa barre de titre et sa barre (Accueil, « 2 écrans »). Une fois posée, elle est ramenée dans la zone utile.
+            // Seulement pour une fenêtre centrée : les fenêtres de travail cachées (hors écran, Manual) ne bougent pas.
+            Loaded += (_, _) => FitIntoWorkArea();
         }
 
         var root = new Grid();
@@ -532,6 +536,20 @@ internal sealed class LockWindow : Window
                 }
             }
         }
+    }
+
+    /// <summary>Fenêtre ordinaire centrée : ramenée entière dans la zone utile de son écran (voir <see cref="ScreenLayout.FitInside"/>).</summary>
+    private void FitIntoWorkArea()
+    {
+        if (_locked || WindowStartupLocation != WindowStartupLocation.CenterScreen || WindowState != WindowState.Normal) return;
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero || !NativeMethods.GetWindowRect(handle, out var r)) return;
+        var work = Forms.Screen.FromHandle(handle).WorkingArea;
+        var current = new NemoPc.Core.Ai.PixelRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+        var fitted = ScreenLayout.FitInside(current, new NemoPc.Core.Ai.PixelRect(work.X, work.Y, work.Width, work.Height));
+        if (fitted == current) return;
+        NativeMethods.SetWindowPos(handle, IntPtr.Zero, fitted.X, fitted.Y, fitted.Width, fitted.Height, NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        Log.Info($"Fenêtre « {Title} » ramenée dans l'écran : {current.Width}×{current.Height} en ({current.X},{current.Y}) -> {fitted.Width}×{fitted.Height} en ({fitted.X},{fitted.Y}).");
     }
 
     public void PlaceOn(Forms.Screen screen)
