@@ -35,6 +35,10 @@ internal sealed class PhibyController : IDisposable
     private readonly GlobalHotkey _hotkey = new();
     private readonly PhibyEnvironment _env = new();
     private readonly PhibyTools _tools;
+    /// <summary>La visionneuse web (créée au premier besoin) et ses outils ; le journal des pages vit autant que l'app.</summary>
+    private readonly PhibyWebTools _webTools;
+    private readonly WebVisitLog _visits = new();
+    private PhibyBrowserWindow? _browser;
     private McpClient? _mcp;
     private GatedToolSource? _courses;
     private PhibyChat _chat;
@@ -81,6 +85,8 @@ internal sealed class PhibyController : IDisposable
             approver: new ChatApprover(() => _window), backupFolder: () => AppPaths.PhibyBackups,
             onSuggestions: visible => Application.Current.Dispatcher.BeginInvoke(() => _window?.PushSuggestions(visible)),
             onTestOffer: offer => Application.Current.Dispatcher.BeginInvoke(() => _window?.PushTestConfig(offer)));
+        _webTools = new PhibyWebTools(() => _permissions, () => Application.Current.Dispatcher.Invoke(EnsureBrowser), WebContextNow,
+            () => AiRuntime.Prefs.Phiby.SearchUrl, activity => Application.Current.Dispatcher.BeginInvoke(() => _window?.SetActivity(activity)));
         _chat = NewChat();
         _hands.ActionStarting += (action, index, total) => Application.Current.Dispatcher.BeginInvoke(() => OnHands(action, index, total));
         _hands.Finished += () => Application.Current.Dispatcher.BeginInvoke(() => { _overlay?.Done(); _overlay = null; });
@@ -121,6 +127,8 @@ internal sealed class PhibyController : IDisposable
     {
         var prefs = PhibyWindowSettings.Current;
         WatchFocus(prefs);
+        // Un verrou commence : la visionneuse se vide et se cache (et la politique d'adresses refuse tout hors de la liste éducative).
+        if (_isLocked()) _browser?.CloseForLock();
         if (!AiRuntime.Prefs.Phiby.Enabled || _isLocked()) return;
         _window?.SetContextFlags(_sessionOpen(), _homeworkOpen());
         var busyMode = PhibyLayout.WhenBusy(prefs, _sessionOpen());
@@ -249,7 +257,29 @@ internal sealed class PhibyController : IDisposable
 
     private PhibyChat NewChat() =>
         // Le MCP est créé à la demande (il faut le jeton) ; GatedToolSource le coupe à chaud quand « Cours Nemo » est décoché.
-        new([_tools, new LateToolSource(() => _courses)]);
+        new([_tools, _webTools, new LateToolSource(() => _courses)]);
+
+    /// <summary>Le contexte des navigations : verrou en cours, et la liste éducative du verrou (aucune aujourd'hui : rien ne s'ouvre pendant un verrou).</summary>
+    private WebContext WebContextNow() => new(_isLocked(), []);
+
+    /// <summary>La visionneuse web, créée au premier besoin (fil de l'interface), posée à côté du panneau.</summary>
+    private PhibyBrowserWindow EnsureBrowser()
+    {
+        if (_browser is not null) return _browser;
+        var browser = new PhibyBrowserWindow(_visits, WebContextNow, () => AiRuntime.Prefs.Phiby.SearchUrl);
+        browser.StopRequested += () => _running?.Cancel();
+        browser.Anchor = () => _window is { IsVisible: true } w ? (w.ActualRect(), w.Screen) : (null, null);
+        _browser = browser;
+        return browser;
+    }
+
+    /// <summary>L'élève ouvre lui-même la visionneuse (menu « + ») : seulement avec le droit « Internet », jamais pendant un verrou.</summary>
+    private void OpenBrowser()
+    {
+        if (_isLocked()) return;
+        if (!_permissions.Web) { _window?.ShowNotice("Coche d'abord « Internet » dans le menu « + ».", error: false); return; }
+        _ = EnsureBrowser().ShowBesideAsync(_window?.ActualRect(), _window?.Screen);
+    }
 
     /// <summary>Raccourci pressé : cache le panneau s'il est devant, sinon l'ouvre sur l'écran de la fenêtre active.</summary>
     public void Toggle()
@@ -266,7 +296,8 @@ internal sealed class PhibyController : IDisposable
         var window = new PhibyWindow();
         _window = window;
         window.NemoServerUrl = _serverUrl;
-        window.IsBusyForAutoHide = () => _running is not null || _pickingFolder || _calc is { IsVisible: true };
+        window.IsBusyForAutoHide = () => _running is not null || _pickingFolder || _calc is { IsVisible: true } || _browser is { IsVisible: true };
+        window.BrowserRequested += OpenBrowser;
         if (_openNemoLink is not null) window.NemoLinkRequested += _openNemoLink;
         window.SendRequested += (text, choice) => _ = AskAsync(text, choice);
         window.ForceRequested += choice => _ = AskAsync(ForcePrompt, choice);
@@ -475,7 +506,8 @@ internal sealed class PhibyController : IDisposable
         {
             await EnsureCoursesAsync(cts.Token);
             var system = PhibyPrompt.Build(prefs.Style, choice.Permissions, !string.IsNullOrWhiteSpace(prefs.CoursesFolder), _name, DateTimeOffset.Now, choice.Subject) + TestContext();
-            await _chat.AskAsync(client, new ModelEffort(model, effort), system, text, OnAgentEvent, cts.Token);
+            // Chercher, ouvrir, lire puis cliquer : une recherche web demande plus d'allers-retours qu'une question sur un cours.
+            await _chat.AskAsync(client, new ModelEffort(model, effort), system, text, OnAgentEvent, cts.Token, maxSteps: choice.Permissions.Web ? 16 : AgentLoop.MaxSteps);
         }
         catch (OperationCanceledException)
         {
@@ -494,6 +526,7 @@ internal sealed class PhibyController : IDisposable
         finally
         {
             _running = null;
+            _browser?.SetActing(false);
             window.EndAssistant();
             window.SetWorking(null);
             window.SetBusy(false);
@@ -858,6 +891,7 @@ internal sealed class PhibyController : IDisposable
                     if (!_openSteps.TryGetValue(started.Name, out var queue)) _openSteps[started.Name] = queue = new Queue<int>();
                     queue.Enqueue(id);
                     if (started.Name == "controle_pc") _controlStep = id;
+                    if (started.Name.StartsWith("web_", StringComparison.Ordinal)) _browser?.SetActing(true);
                     if (step.Kind is "edit" or "control") _actedThisTurn = true;
                     _window.PushStep(id, step.Label, step.Detail, step.Kind);
                     _window.SetWorking(step.Kind is "edit" or "control" ? step.Kind : "think");
@@ -891,6 +925,10 @@ internal sealed class PhibyController : IDisposable
         "lister_dossier" => "Phiby ouvre ton dossier de cours…",
         "chercher_dans_dossier" => "Phiby cherche dans ton dossier de cours…",
         "lire_fichier" => "Phiby lit un fichier de cours…",
+        "web_chercher" => "Phiby cherche sur le web…",
+        "web_ouvrir" or "web_retour" => "Phiby ouvre une page web…",
+        "web_lire" => "Phiby lit la page…",
+        "web_cliquer" or "web_saisir" or "web_defiler" => "Phiby pilote la page… (Échap pour l'arrêter)",
         _ when tool.StartsWith("read_", StringComparison.Ordinal) => "Phiby lit ton cours Nemo…",
         _ when tool.StartsWith("search_", StringComparison.Ordinal) => "Phiby cherche dans tes manuels…",
         _ => "Phiby consulte tes données Nemo…"
@@ -906,6 +944,7 @@ internal sealed class PhibyController : IDisposable
         _focusHotkey.Dispose();
         FocusMode.Stop();
         _calc?.Close();
+        if (_browser is not null) { _browser.AllowClose = true; _browser.Close(); }
         if (_window is not null)
         {
             _window.AllowClose = true;

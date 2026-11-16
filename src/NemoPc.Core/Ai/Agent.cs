@@ -41,13 +41,14 @@ public sealed class AgentLoop
 
     public IReadOnlyList<LlmTool> AllTools => _sources.SelectMany(s => s.Tools).ToList();
 
-    public async Task RunAsync(string model, string effort, string system, List<LlmMessage> history, Action<AgentEvent> report, CancellationToken ct, int maxTokens = 8192)
+    /// <param name="maxSteps">Borne des allers-retours (défaut <see cref="MaxSteps"/>) : une recherche web (chercher, ouvrir, lire, cliquer…) en demande davantage.</param>
+    public async Task RunAsync(string model, string effort, string system, List<LlmMessage> history, Action<AgentEvent> report, CancellationToken ct, int maxTokens = 8192, int maxSteps = MaxSteps)
     {
-        var tools = AllTools;
-        for (var step = 0; step < MaxSteps; step++)
+        for (var step = 0; step < Math.Clamp(maxSteps, 1, 30); step++)
         {
             ct.ThrowIfCancellationRequested();
-            var request = new LlmRequest(model, effort, system, history.ToList(), tools, maxTokens);
+            // Relus à chaque tour : une case cochée ou décochée en cours de route change tout de suite ce que le modèle peut appeler.
+            var request = new LlmRequest(model, effort, system, history.ToList(), AllTools, maxTokens);
             var text = new StringBuilder();
             var parts = new List<LlmPart>();
             var calls = new List<ToolCallPart>();

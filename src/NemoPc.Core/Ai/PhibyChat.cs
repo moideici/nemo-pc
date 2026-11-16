@@ -19,13 +19,13 @@ public sealed class PhibyChat
 
     public void Reset() => _history.Clear();
 
-    public async Task AskAsync(ILlmClient client, ModelEffort choice, string system, string question, Action<AgentEvent> report, CancellationToken ct)
+    public async Task AskAsync(ILlmClient client, ModelEffort choice, string system, string question, Action<AgentEvent> report, CancellationToken ct, int maxSteps = AgentLoop.MaxSteps)
     {
         var before = _history.Count;
         _history.Add(LlmMessage.User(question));
         try
         {
-            await new AgentLoop(client, _sources).RunAsync(choice.Model, choice.Effort, system, _history, report, ct, maxTokens: 8192).ConfigureAwait(false);
+            await new AgentLoop(client, _sources).RunAsync(choice.Model, choice.Effort, system, _history, report, ct, maxTokens: 8192, maxSteps: maxSteps).ConfigureAwait(false);
         }
         catch
         {

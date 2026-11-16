@@ -35,6 +35,11 @@ internal static class UiPreview
             await RunPhibyPlacementAsync();
             return;
         }
+        if (name == "phibyweb")
+        {
+            await RunPhibyWebAsync(shotPath);
+            return;
+        }
         if (name == "phiby")
         {
             await RunPhibyAsync(shotPath);
@@ -239,6 +244,62 @@ internal static class UiPreview
         await w.CaptureAsync(shotPath);
         Log.Info("Capture d'aperçu écrite : " + shotPath);
         Application.Current.Shutdown();
+    }
+
+    /// <summary>
+    /// La visionneuse web de Phiby, pilotée comme le ferait l'agent : ouvrir une page publique, la lire (texte et éléments numérotés), écrire dans sa recherche
+    /// sans valider, montrer le bandeau et le journal. NEMO_PREVIEW_SEARCH=1 : lance aussi une recherche et note le nombre de résultats lus. Profil privé, rien de gardé.
+    /// </summary>
+    private static async Task RunPhibyWebAsync(string? shotPath)
+    {
+        var log = new NemoPc.Core.Ai.WebVisitLog();
+        var browser = new PhibyBrowserWindow(log, () => NemoPc.Core.Ai.WebContext.Free, () => null) { Topmost = true, AllowClose = true };
+        var ct = CancellationToken.None;
+        try
+        {
+            if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_SEARCH") == "1")
+            {
+                var results = NemoPc.Core.Ai.WebSearch.ResultsUrl("atome définition", null);
+                var nav = await browser.NavigateAsync(new Uri(results), ct);
+                var hits = NemoPc.Core.Ai.WebSearch.Clean(await browser.ReadSearchResultsAsync(ct), nav.Url, NemoPc.Core.Ai.WebContext.Free);
+                Log.Info($"PHIBYWEB recherche ok={nav.Ok} {nav.Message} résultats={hits.Count} premier={(hits.Count > 0 ? hits[0].Url : "-")}");
+            }
+            var page = await browser.NavigateAsync(new Uri(Environment.GetEnvironmentVariable("NEMO_PREVIEW_URL") ?? "https://fr.wikipedia.org/wiki/Atome"), ct);
+            Log.Info($"PHIBYWEB ouverture ok={page.Ok} titre={page.Title} {page.Message}");
+            var read = await browser.ReadAsync(true, ct);
+            Log.Info($"PHIBYWEB lecture : {read.Text.Length} caractères, {read.Elements.Count} éléments ; début : {NemoPc.Core.Ai.WebData.OneLine(read.Text, 160)}");
+            foreach (var e in read.Elements.Take(12)) Log.Info("PHIBYWEB " + NemoPc.Core.Ai.PhibyWebTools.ElementLine(e));
+            var field = read.Elements.FirstOrDefault(e => e.Tag == "input" && e.Type is "search" or "text" && NemoPc.Core.Ai.WebElementPolicy.WhyNotType(e, "Thalès") is null);
+            if (field is not null) Log.Info("PHIBYWEB saisie : " + (await browser.TypeAsync(field.Id, "Thalès", false, ct)).Message);
+            Log.Info("PHIBYWEB défilement : " + (await browser.ScrollAsync(true, ct)).Message);
+            var link = read.Elements.FirstOrDefault(e => e.Tag == "a" && e.Href.Contains("/wiki/", StringComparison.Ordinal) && !e.Href.Contains("Atome", StringComparison.Ordinal) && e.Label.Length > 4);
+            if (link is not null)
+            {
+                var click = await browser.ClickAsync(link.Id, ct);
+                Log.Info($"PHIBYWEB clic sur « {link.Label} » : {click.Message} → {browser.CurrentUrl}");
+                Log.Info("PHIBYWEB retour : " + (await browser.BackAsync(ct)).Url);
+            }
+            var blocked = await browser.NavigateAsync(new Uri("http://192.168.1.1/"), ct);
+            Log.Info($"PHIBYWEB réseau local : ok={blocked.Ok} {blocked.Message}");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("PHIBYWEB échec", ex);
+        }
+        browser.SetActing(true);
+        browser.ShowJournalForPreview();
+        await Task.Delay(1200);
+        if (shotPath is not null)
+        {
+            var handle = new System.Windows.Interop.WindowInteropHelper(browser).Handle;
+            NativeMethods.GetWindowRect(handle, out var r);
+            using var bmp = new System.Drawing.Bitmap(r.Right - r.Left, r.Bottom - r.Top);
+            using (var g = System.Drawing.Graphics.FromImage(bmp)) g.CopyFromScreen(r.Left, r.Top, 0, 0, bmp.Size);
+            bmp.Save(shotPath, System.Drawing.Imaging.ImageFormat.Png);
+            Log.Info("Capture d'aperçu écrite : " + shotPath);
+            browser.Close();
+            Application.Current.Shutdown();
+        }
     }
 
     /// <summary>La bande « Phiby contrôle ton PC » en direct : un clic, un raccourci, du texte (aperçu seulement).</summary>

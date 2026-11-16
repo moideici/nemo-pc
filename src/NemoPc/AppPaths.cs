@@ -39,4 +39,7 @@ internal static class AppPaths
     public static string WebViewData => Path.Combine(DataDir, "webview");
     /// <summary>Profil WebView2 de Phiby, à part de celui des assistants : sa page locale n'a aucune raison de partager des cookies avec claude.ai ou chatgpt.com.</summary>
     public static string PhibyWebViewData => Path.Combine(DataDir, "webview-phiby");
+
+    /// <summary>Profil WebView2 de la visionneuse web de Phiby, à part de tous les autres (et ouvert en navigation privée : rien n'y est gardé).</summary>
+    public static string PhibyBrowserData => Path.Combine(DataDir, "webview-phiby-web");
 }
