@@ -26,6 +26,21 @@ public static class LockBarPolicy
             : minutes % 60 == 0 ? $"{end} · encore {minutes / 60} h" : $"{end} · encore {minutes / 60} h {minutes % 60:00}";
     }
 
+    /// <summary>
+    /// Le compte à rebours change chaque seconde : il n'est jamais annoncé tout seul (LiveSetting Off), SAUF aux paliers 10 min, 5 min
+    /// et 1 min, une fois chacun (WCAG 4.1.3 / 2.2.1 : dire le temps restant sans bavarder). Renvoie la phrase à dire, ou null.
+    /// </summary>
+    public static string? CountdownAnnouncement(TimeSpan previous, TimeSpan remaining)
+    {
+        foreach (var minutes in new[] { 10, 5, 1 })
+        {
+            var mark = TimeSpan.FromMinutes(minutes);
+            if (previous > mark && remaining <= mark && remaining > TimeSpan.Zero)
+                return minutes == 1 ? "Il reste une minute de séance." : $"Il reste {minutes} minutes de séance.";
+        }
+        return null;
+    }
+
     /// <summary>La pastille « Fin à HH:mm · encore N min » n'est montrée que sous verrou, et si la page n'affiche pas déjà le temps restant.</summary>
     public static bool ShowCountdown(bool locked, bool pageShowsLock) => locked && !pageShowsLock;
 

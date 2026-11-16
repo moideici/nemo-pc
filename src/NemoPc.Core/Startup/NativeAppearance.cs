@@ -39,6 +39,25 @@ public static class NativeAppearance
     /// <summary>Le texte posé sur l'accent : noir ou blanc, selon le meilleur contraste (≥ 4,5:1 pour les six accents).</summary>
     public static string OnAccent(string accent) => Contrast(accent, "#000000") >= Contrast(accent, "#FFFFFF") ? "#000000" : "#FFFFFF";
 
+    /// <summary>
+    /// Accent LISIBLE (même calcul que readableAccent de nemo-https, src/appearance.js) : l'accent mélangé vers l'encre (clair) ou vers le
+    /// blanc (sombre) juste assez pour 4,6:1 contre le fond le plus défavorable. Sert à l'anneau de focus (≥ 3:1 exigé par WCAG 1.4.11 ;
+    /// avec l'accent brut, Ambre tombait à 1,9:1 et Sarcelle à 2,2:1 en clair).
+    /// </summary>
+    public static string ReadableAccent(string hex, bool dark)
+    {
+        var worst = dark ? "#1E2128" : "#EAE9E4";
+        var (tr, tg, tb) = dark ? (255, 255, 255) : (0x14, 0x16, 0x1B);
+        var (r, g, b) = Rgb(NormalizeAccent(hex));
+        var result = NormalizeAccent(hex);
+        for (var t = 0.0; t <= 1.0001; t += 0.02)
+        {
+            result = $"#{(int)Math.Round(r * (1 - t) + tr * t):X2}{(int)Math.Round(g * (1 - t) + tg * t):X2}{(int)Math.Round(b * (1 - t) + tb * t):X2}";
+            if (Contrast(result, worst) >= 4.6) break;
+        }
+        return result;
+    }
+
     /// <summary>Jetons de base (clair, sombre) : fond, panneau, texte, texte atténué, trait, neutre (ex-pastels).</summary>
     public readonly record struct Tokens(string Bg, string Card, string Ink, string Muted, string Line, string Neutral);
     public static readonly Tokens Light = new("#F2F1ED", "#FFFFFF", "#14161B", "#555B68", "#DCDAD3", "#F7F6F2");
