@@ -1166,6 +1166,8 @@ internal sealed class SessionRunner
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
                 resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject,
                 exerciseServerUrl: _config.ServerUrl,
+                // Séance jouée connectée : le serveur ne confirme la fin d'une séance de créneau que dans ce cas (nemo-https, tour 3, C2).
+                exerciseSignInToken: _config.Token,
                 onGenerated: () => _tray.Notify("Ta séance Nemo est prête", "La génération est terminée : ta révision est ouverte."),
                 onExerciseLink: OpenLinkedExercise,
                 onHomeRequested: () => _tray.OnOpenHome?.Invoke(),

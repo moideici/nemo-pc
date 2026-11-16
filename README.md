@@ -781,6 +781,10 @@ Revue « tour 3 », points C1, C3, M4, M5 et M6 côté PC (le serveur, nemo-http
   dès le début puis toutes les **60 s** (`LockHeartbeat`), sans jamais bloquer ni prévenir l'élève (4 s au plus par envoi, erreurs et ancien
   serveur ignorés). Le serveur note dans le journal du créneau un appareil muet plus de 3 min : c'est le seul contrôle que l'élève ne peut pas
   supprimer de son PC.
+- **Séance jouée connectée (C2 côté serveur).** Le serveur ne confirme la fin d'une séance de créneau que si ses résultats ont été postés par
+  l'élève **connecté**. La première page d'exercice que le verrou ouvre porte donc le jeton (`?key=`, `ExerciseSignIn.WithKey`, seulement vers
+  une page `/exercise/` ou `/fiche/` du serveur configuré) : le serveur pose le cookie de session et revient aussitôt à l'adresse sans le jeton.
+  L'adresse est masquée dans le journal (`DiagnosticReport.Redact`).
 - **Auto-autorisation stricte et Phiby (M6).** Voir [Autorisations automatiques](#autorisations-automatiques-limitées-au-connecteur-nemo-16112026).
   Phiby : après la lecture d'un contenu non fiable (page web, résultat de recherche, document, écran, presse-papiers, cours), `web_ouvrir`
   vers une adresse **nouvelle** (autre site, ou adresse avec des paramètres, qui n'a pas été vue telle quelle comme résultat de recherche ou

@@ -60,6 +60,12 @@ internal sealed class LockWindow : Window
 
     /// <summary>Serveur Nemo dont les liens de révision restent utilisables, même après le débrief.</summary>
     public string? ExerciseServerUrl { get; set; }
+    /// <summary>
+    /// Jeton du profil : la PREMIÈRE page d'exercice du serveur Nemo s'ouvre avec <c>?key=</c> pour que la séance soit jouée connectée
+    /// (le serveur pose le cookie et revient à l'adresse sans le jeton ; voir <see cref="ExerciseSignIn"/>). Null : pas de connexion.
+    /// </summary>
+    public string? ExerciseSignInToken { get; set; }
+    private bool _signedIn;
     /// <summary>Lien de révision cliqué en dehors d'une génération surveillée.</summary>
     public event Action<string>? ExerciseOpenRequested;
     public event Action? HomeRequested;
@@ -576,6 +582,12 @@ internal sealed class LockWindow : Window
     {
         _navigationRetry?.Stop();
         _loadFailures = 0;
+        if (!_signedIn && ExerciseSignInToken is { } token)
+        {
+            var signed = ExerciseSignIn.WithKey(url, ExerciseServerUrl, token);
+            if (!ReferenceEquals(signed, url)) _signedIn = true;
+            url = signed;
+        }
         _web.CoreWebView2.Navigate(url);
     }
 
@@ -978,7 +990,7 @@ internal sealed class LockWindow : Window
         _loadFailures++;
         // L'adresse dans le journal : sans elle, impossible de savoir QUELLE étape a échoué (les coupures du 28/09
         // s'y lisaient « Chargement de la page échoué » sans autre indice).
-        Log.Warn($"Chargement de la page échoué ({e.WebErrorStatus}) sur {_web.CoreWebView2?.Source}, essai {_loadFailures}/3.");
+        Log.Warn($"Chargement de la page échoué ({e.WebErrorStatus}) sur {NemoPc.Core.Startup.DiagnosticReport.Redact(_web.CoreWebView2?.Source)}, essai {_loadFailures}/3.");
         if (_loadFailures >= 3)
         {
             LoadFailed?.Invoke();

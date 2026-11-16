@@ -86,6 +86,7 @@ internal sealed class LockController
         string? subject = null,
         string? exerciseServerUrl = null,
         Action? onGenerated = null,
+        string? exerciseSignInToken = null,
         Action<LockWindow, string>? onExerciseLink = null,
         Action? onHomeRequested = null,
         Func<DateTimeOffset, Task<EmergencyOutcome>>? requestPause = null,
@@ -103,7 +104,7 @@ internal sealed class LockController
         ResultsShown = false;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
-        var main = new LockWindow(locked: true, "Séance de révision") { ExerciseServerUrl = exerciseServerUrl };
+        var main = new LockWindow(locked: true, "Séance de révision") { ExerciseServerUrl = exerciseServerUrl, ExerciseSignInToken = exerciseSignInToken };
         main.SetLockEnd(session.EndsAt); // le lecteur de séance affiche le temps restant réel (PageLockContract)
         main.HomeRequested += () => onHomeRequested?.Invoke();
         if (onExerciseLink is not null) main.ExerciseOpenRequested += url => onExerciseLink(main, url);
