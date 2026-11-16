@@ -859,6 +859,7 @@ branches) ; au-delà, le script signale l'échec sans arrêter l'app installée 
 **Pour mettre à jour**, le bouton **Installer** de l'accueil (ou un clic sur la notification) suffit : voir [Mise à jour en un clic](#mise-à-jour-en-un-clic-16112026).
 `scripts\install.ps1` à la main (avec `gh`) reste le chemin de la **première installation** et des développeurs.
 Options vérifiées dans `scripts/install.ps1` : `-Source <dossier>` (paquet déjà téléchargé et extrait, sans `gh` : ce que lance le bouton), `-Run <id>` (un build précis), `-InstallDir <dossier>` (autre destination), `-NoStart` (ne lance pas l'app à la fin), `-Silent` (sans fenêtre, résultat annoncé au démarrage suivant).
+Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
 
 ### Mise à jour en un clic (16/11/2026)
 
@@ -868,8 +869,7 @@ Revue du tour 2, C1 : l'élève bloqué par « Mise à jour nécessaire » n'a p
    (secret `CLOUDFLARE_API_TOKEN`, conseillé : jeton R2 « Object Read & Write » limité à ce bucket) n'est donné qu'à l'étape d'envoi ; sans lui, rien n'est publié.
 2. **Bouton « Installer »** (`SelfUpdater.cs`, logique testée dans `NemoPc.Core/Api/ServerUpdate.cs`) : `GET /api/app/pc/latest` avec le jeton du PC ;
    refuse une version qui n'est pas plus récente ; demande confirmation ; télécharge `GET /api/app/pc/download/<version>` dans
-   `%TEMP%
-emo-pc-update\<version>` en vérifiant **taille et SHA-256** (fichier effacé au moindre écart) ; extrait le zip (chemins hors du dossier refusés) ;
+   `%TEMP%\nemo-pc-update\<version>` en vérifiant **taille et SHA-256** (fichier effacé au moindre écart) ; extrait le zip (chemins hors du dossier refusés) ;
    lance le `scripts\install.ps1` **du paquet vérifié** avec `-Source` et `-Silent` (PowerShell caché), puis quitte. Refusé si une séance verrouillée commence pendant le téléchargement.
 3. **Le script** revérifie chaque fichier contre `manifest.json`, garde l'ancienne version (`.previous`) et la remet en place si la nouvelle ne démarre pas ;
    une fenêtre UAC n'apparaît que si le surveillant du blocage de sites change (modèle du 15/11 inchangé). Le résultat est annoncé au démarrage suivant.
@@ -879,7 +879,6 @@ emo-pc-update\<version>` en vérifiant **taille et SHA-256** (fichier effacé au
 
 Limites : le zip n'est pas signé Authenticode ; l'ancre de confiance est le serveur Nemo en HTTPS, joint avec le jeton du PC. Une app installée
 **avant** cette version garde l'ancien bouton (par `gh`) : la première mise à jour vers celle-ci se fait une fois avec `scripts\install.ps1`.
-Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
 
 **Mise à jour silencieuse et retour en arrière (06/11/2026, contrôle corrigé le 15/11/2026).** Avant de copier la nouvelle version, le script garde l'ancienne dans `<dossier d'installation>.previous`. Après le lancement, il vérifie que l'interface `NemoPc.exe` **lancée après l'installation** tourne encore 25 secondes plus tard (le surveillant n'est plus compté) ; sinon (ou si la copie échoue), il remet l'ancienne version en place, la relance et sort avec le code 3. Dans tous les cas il écrit `%LOCALAPPDATA%\NemoPc\update-result.json` (`ok`, `message`, `version`) : au démarrage suivant, l'app l'annonce par une notification (« Nemo PC est à jour » ou « Mise à jour annulée ») puis l'efface (`SelfUpdater.AnnounceResult`, logique pure `UpdateResult` dans `SelfUpdate.cs`, testée dans `SilentUpdateTests`). Lancé à la main, `install.ps1 -Silent` fait pareil sans fenêtre.
 
