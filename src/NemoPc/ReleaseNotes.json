@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-11-16-phiby-web-formats",
+    "date": "2026-11-16",
+    "title": "Phiby sait chercher sur internet",
+    "highlights": [
+      { "icon": "●", "title": "Une visionneuse web", "text": "Coche « Internet » dans le menu + : Phiby cherche et lit des pages dans une fenêtre à côté du panneau, sous tes yeux. Le bouton Journal liste tout ce qui s'est ouvert." },
+      { "icon": "●", "title": "Piloter des pages, si tu veux", "text": "Avec « Piloter des pages », il peut cliquer, écrire et faire défiler. Jamais de mot de passe, d'achat ni de téléchargement ; Échap l'arrête. Rien de tout ça pendant une séance verrouillée." },
+      { "icon": "●", "title": "Plus de formats", "text": "Phiby lit aussi les fichiers LibreOffice, les livres .epub, les pages web enregistrées, les .rtf et les carnets Jupyter de ton dossier de cours." }
+    ]
+  },
+  {
     "id": "2026-11-14-interface-unique",
     "date": "2026-11-14",
     "title": "Une seule interface, comme sur le site",

@@ -54,6 +54,8 @@ internal sealed class PhibyWindow : Window
     public event Action<PhibyChoice>? ChoiceChanged;
     /// <summary>L'élève veut ajouter un dossier à cette conversation (bouton « + » → « Un autre dossier »).</summary>
     public event Action? PickFolderRequested;
+    /// <summary>L'élève ouvre la visionneuse web (menu « + », droit « Internet »).</summary>
+    public event Action? BrowserRequested;
     /// <summary>L'élève retire le dossier ajouté.</summary>
     public event Action? ClearFolderRequested;
     /// <summary>« /teste-moi » : le réglage du test et le choix en cours (fournisseur, modèle, prof, autorisations).</summary>
@@ -194,6 +196,7 @@ internal sealed class PhibyWindow : Window
                     if (_approvals.TryRemove(root.GetProperty("id").GetString() ?? "", out var pending)) pending.TrySetResult(root.GetProperty("ok").GetBoolean());
                     break;
                 case "pickFolder": PickFolderRequested?.Invoke(); break;
+                case "browser": BrowserRequested?.Invoke(); break;
                 case "clearFolder": ClearFolderRequested?.Invoke(); break;
                 case "hide": Hide(); break;
                 case "dragStart": BeginDrag(Str(root, "kind")); break;
@@ -232,7 +235,7 @@ internal sealed class PhibyWindow : Window
     {
         string Str(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         var permissions = c.TryGetProperty("permissions", out var p) && p.ValueKind == JsonValueKind.Object
-            ? new PhibyPermissions(Flag(p, "screen"), Flag(p, "folder"), Flag(p, "clipboard"), Flag(p, "courses"), Flag(p, "openFile"), Flag(p, "control"), Flag(p, "edit"))
+            ? new PhibyPermissions(Flag(p, "screen"), Flag(p, "folder"), Flag(p, "clipboard"), Flag(p, "courses"), Flag(p, "openFile"), Flag(p, "control"), Flag(p, "edit"), Flag(p, "web"), Flag(p, "webControl"))
             : PhibyPermissions.None;
         var effort = Str("effort");
         return new PhibyChoice(Str("provider"), Str("account") is { Length: > 0 } account ? account : null, Str("model"), effort.Length == 0 ? "auto" : effort,
@@ -306,7 +309,7 @@ internal sealed class PhibyWindow : Window
                 model = ResolvedPhibyModel(info, defaults),
                 effort = defaults.Effort,
                 subject = "",
-                permissions = new { screen = defaults.Permissions.Screen, folder = defaults.Permissions.Folder, clipboard = defaults.Permissions.Clipboard, courses = defaults.Permissions.Courses, openFile = defaults.Permissions.OpenFile, control = false, edit = false }
+                permissions = new { screen = defaults.Permissions.Screen, folder = defaults.Permissions.Folder, clipboard = defaults.Permissions.Clipboard, courses = defaults.Permissions.Courses, openFile = defaults.Permissions.OpenFile, control = false, edit = false, web = defaults.Permissions.Web, webControl = defaults.Permissions.Web && defaults.Permissions.WebControl }
             }
         });
     }

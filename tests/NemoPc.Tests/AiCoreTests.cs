@@ -571,6 +571,17 @@ public class AgentLoopTests
         Assert.Equal(AgentLoop.MaxSteps, client.Requests.Count);
         Assert.True(Assert.IsType<AgentFinished>(events.Last()).StepLimit);
     }
+
+    [Fact]
+    public async Task La_borne_d_etapes_se_regle_mais_reste_plafonnee()
+    {
+        var client = new ScriptedClient([new ToolCallEvent(new ToolCallPart("c", "lire", "{}")), new DoneEvent()]);
+        await new AgentLoop(client, [new FakeTools(_ => new ToolOutcome("ok"))]).RunAsync("m", "auto", "s", [LlmMessage.User("x")], _ => { }, CancellationToken.None, maxSteps: 16);
+        Assert.Equal(16, client.Requests.Count);
+        var greedy = new ScriptedClient([new ToolCallEvent(new ToolCallPart("c", "lire", "{}")), new DoneEvent()]);
+        await new AgentLoop(greedy, [new FakeTools(_ => new ToolOutcome("ok"))]).RunAsync("m", "auto", "s", [LlmMessage.User("x")], _ => { }, CancellationToken.None, maxSteps: 1000);
+        Assert.Equal(30, greedy.Requests.Count);
+    }
 }
 
 public class McpClientTests

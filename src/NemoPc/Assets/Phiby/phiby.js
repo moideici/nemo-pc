@@ -25,7 +25,7 @@
 
   const state = {
     providers: [], subjects: [], hotkey: "",
-    choice: { provider: "", account: "", model: "", effort: "auto", subject: "", permissions: { screen: false, folder: false, clipboard: false, courses: true, openFile: false, control: false, edit: false } },
+    choice: { provider: "", account: "", model: "", effort: "auto", subject: "", permissions: { screen: false, folder: false, clipboard: false, courses: true, openFile: false, control: false, edit: false, web: false, webControl: false } },
     openDoc: null, extraFolder: null, quickOn: true,
     busy: false, live: null, buffer: ""
   };
@@ -162,8 +162,10 @@
     if (state.extraFolder) chips.push({ label: "Dossier : " + state.extraFolder, off: () => { state.extraFolder = null; post({ type: "clearFolder" }); renderCtx(); } });
     if (perms.clipboard) chips.push({ label: "Copié", off: () => setPerm("clipboard", false) });
     if (perms.courses) chips.push({ label: "Cours Nemo", off: () => setPerm("courses", false) });
+    if (perms.web && !perms.webControl) chips.push({ label: "Internet", off: () => setPerm("web", false) });
     if (perms.edit) chips.push({ label: "Modifier mes fichiers", warn: true, off: () => setPerm("edit", false) });
     if (perms.control) chips.push({ label: "Contrôle du PC · Échap = stop", warn: true, off: () => setPerm("control", false) });
+    if (perms.webControl) chips.push({ label: "Internet · pilote les pages · Échap = stop", warn: true, off: () => setPerm("webControl", false) });
     chips.filter(Boolean).forEach((c) => {
       const el = document.createElement("span");
       el.className = "chip-ctx" + (c.file ? " file" : "") + (c.sub ? " sub" : "") + (c.warn ? " warn" : "");
@@ -183,6 +185,7 @@
 
   function setPerm(key, value) {
     state.choice.permissions[key] = value;
+    if (key === "web" && !value) state.choice.permissions.webControl = false; // piloter suppose de voir les pages
     emitChoice();
   }
 
@@ -237,6 +240,7 @@
   }
 
   const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
+  const WEB_ICON = '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>';
 
   /** Le menu « + » : tout ce que Phiby peut voir, en cases à allumer ; le fichier ouvert détecté et un dossier de plus. */
   $("btn-plus").addEventListener("click", (e) => {
@@ -260,12 +264,25 @@
       item("extra", state.extraFolder ? "Dossier : " + state.extraFolder : "Un autre dossier…", state.extraFolder ? "Ajouté à cette conversation — clique pour en changer" : "En plus du dossier de cours, pour cette conversation", '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6"/>', !!state.extraFolder, false, () => { closePopover(); post({ type: "pickFolder" }); });
       item("clipboard", "Ce que j'ai copié", "Le texte du presse-papiers", PERMS[2][3], perms.clipboard, false, toggle("clipboard"));
       item("courses", "Mes cours Nemo", "Cours, notes, devoirs, agenda", PERMS[3][3], perms.courses, false, toggle("courses"));
+      item("web", "Internet", "Chercher et lire des pages, sous tes yeux", WEB_ICON, perms.web, false, () => {
+        const on = !state.choice.permissions.web;
+        state.choice.permissions.web = on;
+        if (!on) state.choice.permissions.webControl = false;
+        emitChoice(); closePopover();
+      });
+      if (perms.web) item("browser", "Ouvrir la visionneuse web", "Pour chercher ou lire toi-même, à côté du panneau", '<path d="M3 5h18v14H3zM3 9h18M7 7h.01M10 7h.01"/>', false, false, () => { closePopover(); post({ type: "browser" }); });
       root.insertAdjacentHTML("beforeend", "<h4>Laisser Phiby agir (désactivé par défaut)</h4>");
       item("edit", "Modifier mes fichiers", "Fichiers texte du dossier. Tu autorises chaque modification dans la conversation ; une sauvegarde est gardée.", '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>', perms.edit, false, toggle("edit"));
       item("control", "Contrôler mon PC", "Souris et clavier, par enchaînements (clics, texte, raccourcis). Échap ou un coup de souris l'arrête.", '<path d="M5 3l5 15 2-6 6-2zM13 13l5 5"/>', perms.control, false, () => {
         const on = !state.choice.permissions.control;
         state.choice.permissions.control = on;
         if (on) state.choice.permissions.screen = true; // pour agir, Phiby doit voir l'écran
+        emitChoice(); closePopover();
+      });
+      item("webControl", "Piloter des pages", "Cliquer, écrire, défiler · jamais d'achat · Échap l'arrête", WEB_ICON, perms.webControl, false, () => {
+        const on = !state.choice.permissions.webControl;
+        state.choice.permissions.webControl = on;
+        if (on) state.choice.permissions.web = true; // pour piloter une page, Phiby doit pouvoir l'ouvrir
         emitChoice(); closePopover();
       });
     }, "plus");
@@ -589,6 +606,7 @@
     read: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
     control: '<path d="M5 3l5 15 2-6 6-2zM13 13l5 5"/>',
+    web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>',
     screen: '<path d="M3 5h18v11H3zM8 20h8M12 16v4"/>',
     think: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>'
   };

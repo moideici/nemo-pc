@@ -377,6 +377,33 @@ public class PhibyWebToolsTests
     }
 
     [Fact]
+    public void Outils_montres_selon_les_droits()
+    {
+        var browser = new FakeBrowser();
+        Assert.Empty(Tools(PhibyPermissions.None, browser).Tools);
+        var read = Tools(Read, browser).Tools.Select(t => t.Name).ToList();
+        Assert.Contains("web_chercher", read);
+        Assert.DoesNotContain("web_cliquer", read);
+        Assert.Equal(PhibyWebTools.AllTools.Count, Tools(Drive, browser).Tools.Count);
+        // même cachés, les outils restent reconnus : un appel tardif est refusé proprement, pas « outil inconnu »
+        Assert.True(Tools(PhibyPermissions.None, browser).Owns("web_cliquer"));
+    }
+
+    [Theory]
+    [InlineData("web_chercher", """{"requete":"atome"}""", "Cherche sur le web", "web")]
+    [InlineData("web_ouvrir", """{"url":"https://fr.wikipedia.org/wiki/Atome?x=1"}""", "Ouvre la page", "web")]
+    [InlineData("web_cliquer", """{"element":12}""", "Clique dans la page", "control")]
+    [InlineData("web_saisir", """{"element":3,"texte":"Thalès"}""", "Écrit dans la page", "control")]
+    public void Historique_d_actions_lisible(string tool, string args, string label, string kind)
+    {
+        var step = ToolStepDescriber.Describe(tool, args);
+        Assert.Equal(label, step.Label);
+        Assert.Equal(kind, step.Kind);
+        if (tool == "web_ouvrir") Assert.Equal("fr.wikipedia.org/wiki/Atome", step.Detail);
+        if (tool == "web_cliquer") Assert.Equal("[12]", step.Detail);
+    }
+
+    [Fact]
     public void Droits_web_decoches_par_defaut()
     {
         var prefs = AiPrefs.Default.Normalized();

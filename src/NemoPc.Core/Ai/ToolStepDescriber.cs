@@ -15,6 +15,7 @@ public static class ToolStepDescriber
         catch (JsonException) { /* arguments illisibles : le détail reste vide */ }
         string Str(string name) => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         static string Short(string text, int max = 70) => text.Length <= max ? text : text[..max] + "…";
+        string Number(string name) => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? $"[{v}]" : "";
 
         switch (tool)
         {
@@ -34,6 +35,13 @@ public static class ToolStepDescriber
                 return new(replace ? "Édite le fichier" : "Écrit le fichier", Short(Str("chemin")), "edit");
             }
             case "controle_pc": return new("Contrôle le PC", Short(SummarizeActions(root), 120), "control");
+            case "web_chercher": return new("Cherche sur le web", Short(Str("requete")), "web");
+            case "web_ouvrir": return new("Ouvre la page", Short(Uri.TryCreate(Str("url"), UriKind.Absolute, out var u) ? u.Host + u.AbsolutePath : Str("url")), "web");
+            case "web_lire": return new("Lit la page", "", "web");
+            case "web_retour": return new("Revient à la page précédente", "", "web");
+            case "web_cliquer": return new("Clique dans la page", Number("element"), "control");
+            case "web_saisir": return new("Écrit dans la page", Number("element") + " « " + Short(Str("texte"), 40) + " »", "control");
+            case "web_defiler": return new("Fait défiler la page", Str("sens"), "control");
         }
         if (tool.StartsWith("read_", StringComparison.Ordinal) || tool.StartsWith("list_", StringComparison.Ordinal)) return new("Lit tes cours Nemo", tool, "read");
         if (tool.StartsWith("search_", StringComparison.Ordinal)) return new("Cherche dans tes manuels", tool, "read");

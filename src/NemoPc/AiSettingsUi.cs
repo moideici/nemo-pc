@@ -314,7 +314,8 @@ internal static class AiSettingsUi
         var intro = new StackPanel();
         var text = Charte.Body14("Un raccourci clavier, et un petit panneau s'ouvre sur le côté de l'écran, par-dessus ce que tu fais. Pose ta question : Phiby regarde ton écran, ton dossier de cours ou ce que tu as copié " +
                                  "(seulement ce que tu autorises) et te répond avec la posture du prof de la matière. Par défaut il ne fait que lire. Tu peux l'autoriser à modifier un fichier de ton dossier " +
-                                 "(tu acceptes chaque modification) ou à piloter la souris et le clavier (Échap ou un coup de souris l'arrête).", muted: false);
+                                 "(tu acceptes chaque modification) ou à piloter la souris et le clavier (Échap ou un coup de souris l'arrête). Avec « Internet », il cherche et lit des pages " +
+                                 "dans une visionneuse à côté du panneau, sous tes yeux, et peut y cliquer si tu coches « Piloter des pages » (jamais pendant une séance verrouillée).", muted: false);
         text.Foreground = Charte.FixedInkBrush;
         intro.Children.Add(text);
         var open = Charte.MakeButton("Ouvrir Phiby maintenant", ButtonKind.Primary);
@@ -397,10 +398,13 @@ internal static class AiSettingsUi
         permissionsBox.Children.Add(Permission("Lire mon presse-papiers", prefs.Permissions.Clipboard, (p, v) => p with { Clipboard = v }));
         permissionsBox.Children.Add(Permission("Lire le fichier ouvert (Word, Excel, PowerPoint, PDF) dans la fenêtre que j'utilise", prefs.Permissions.OpenFile, (p, v) => p with { OpenFile = v }));
         permissionsBox.Children.Add(Permission("Consulter mes cours, notes, devoirs et agenda Nemo", prefs.Permissions.Courses, (p, v) => p with { Courses = v }));
+        // Internet : décoché par défaut ; tout s'affiche dans la visionneuse, à côté du panneau, et jamais pendant une séance verrouillée.
+        permissionsBox.Children.Add(Permission("Internet : chercher et lire des pages web dans la visionneuse de Phiby (tu vois tout ce qu'il ouvre ; jamais pendant une séance verrouillée)", prefs.Permissions.Web, (p, v) => p with { Web = v, WebControl = v && p.WebControl }));
         // Les deux droits d'agir (décochés par défaut), mêmes libellés que dans le panneau : un parent voit ici TOUT ce que Phiby peut faire.
         permissionsBox.Children.Add(Ui.Hint("Laisser Phiby agir (désactivé par défaut) :", 0));
         permissionsBox.Children.Add(Permission("Modifier mes fichiers (fichiers texte du dossier ; tu autorises chaque modification, une sauvegarde est gardée)", prefs.Permissions.Edit, (p, v) => p with { Edit = v }));
         permissionsBox.Children.Add(Permission("Contrôler mon PC (souris et clavier ; Échap ou un coup de souris l'arrête)", prefs.Permissions.Control, (p, v) => p with { Control = v, Screen = v || p.Screen }));
+        permissionsBox.Children.Add(Permission("Piloter des pages (cliquer, écrire, faire défiler dans la visionneuse ; jamais de mot de passe, d'achat ni de téléchargement ; Échap l'arrête)", prefs.Permissions.WebControl, (p, v) => p with { WebControl = v, Web = v || p.Web }));
 
         var folder = new TextBox { Text = prefs.CoursesFolder, IsReadOnly = true, MinWidth = 300, Margin = new Thickness(0, 4, 8, 0) };
         Charte.StyleField(folder);
@@ -426,7 +430,27 @@ internal static class AiSettingsUi
         folderLabel.Margin = new Thickness(0, 16, 0, 0);
         permissionsBox.Children.Add(folderLabel);
         permissionsBox.Children.Add(folderRow);
-        permissionsBox.Children.Add(Ui.Hint("Texte (.txt, .md, .html, .csv, .json…), images (.png, .jpg) et PDF. Les cours mal rangés ne posent pas de problème : Phiby cherche dans les noms ET dans le contenu des fichiers texte."));
+        permissionsBox.Children.Add(Ui.Hint("Texte (.txt, .md, .csv, .json…), Word, Excel, PowerPoint, LibreOffice (.odt, .ods, .odp), livres .epub, pages web enregistrées (.html, .mhtml), .rtf, carnets .ipynb, images et PDF (même scannés). Les cours mal rangés ne posent pas de problème : Phiby cherche dans les noms ET dans le contenu des fichiers texte."));
+
+        // Le moteur de la recherche web : aucune clé, la page de résultats s'ouvre dans la visionneuse.
+        var searchLabel = Charte.Caption("Moteur de recherche (droit « Internet »)");
+        searchLabel.Margin = new Thickness(0, 16, 0, 0);
+        permissionsBox.Children.Add(searchLabel);
+        var search = new TextBox { Text = prefs.SearchUrl, MinWidth = 300, Margin = new Thickness(0, 4, 0, 0) };
+        Charte.StyleField(search);
+        System.Windows.Automation.AutomationProperties.SetName(search, "Adresse du moteur de recherche");
+        var searchHint = Ui.Hint("");
+        void ShowSearch() => searchHint.Text = string.IsNullOrWhiteSpace(search.Text)
+            ? "Vide = DuckDuckGo, filtre strict des contenus. Tu peux mettre l'adresse https du moteur de ton lycée, avec {q} à la place des mots cherchés."
+            : WebSearch.Template(search.Text) == WebSearch.DefaultTemplate ? "Adresse refusée (https, avec {q}, hors réseau local) : DuckDuckGo est utilisé." : "Phiby cherchera avec ce moteur.";
+        search.LostKeyboardFocus += (_, _) =>
+        {
+            AiRuntime.Update(p => p with { Phiby = p.Phiby with { SearchUrl = search.Text.Trim() } });
+            ShowSearch();
+        };
+        ShowSearch();
+        permissionsBox.Children.Add(search);
+        permissionsBox.Children.Add(searchHint);
         page.Children.Add(Ui.Panel("Ce que Phiby a le droit de faire", null, permissionsBox));
 
         // Connexions : résumé, la gestion est dans Réglages

@@ -60,7 +60,17 @@ public sealed class PhibyWebTools : IToolSource
 
     private const string NoArgs = """{"type":"object","properties":{}}""";
 
-    public IReadOnlyList<LlmTool> Tools { get; } =
+    /// <summary>Les outils montrés au modèle : rien sans « Internet », la lecture avec, le pilotage en plus avec « Piloter des pages » (relu à chaque tour).</summary>
+    public IReadOnlyList<LlmTool> Tools
+    {
+        get
+        {
+            var p = _permissions();
+            return !p.Web ? [] : p.WebControl ? AllTools : AllTools.Where(t => t.Name is not ("web_cliquer" or "web_saisir" or "web_defiler")).ToList();
+        }
+    }
+
+    public static IReadOnlyList<LlmTool> AllTools { get; } =
     [
         new("web_chercher", "Cherche sur le web (moteur réglé par l'élève, filtre strict) : la page de résultats s'ouvre dans la visionneuse de Phiby, sous les yeux de l'élève, et tu reçois titres, adresses et extraits. Nécessite l'autorisation « Internet ».",
             """{"type":"object","properties":{"requete":{"type":"string","description":"Les mots à chercher, ex. « théorème de Thalès démonstration »"}},"required":["requete"]}"""),
@@ -77,7 +87,7 @@ public sealed class PhibyWebTools : IToolSource
             """{"type":"object","properties":{"sens":{"type":"string","enum":["bas","haut"]}},"required":["sens"]}""")
     ];
 
-    public bool Owns(string toolName) => Tools.Any(t => t.Name == toolName);
+    public bool Owns(string toolName) => AllTools.Any(t => t.Name == toolName);
 
     private static ToolOutcome Refused(string box) =>
         new($"L'élève n'a pas autorisé ça. Dis-lui de cocher « {box} » dans le menu « + » du panneau Phiby si tu en as besoin, puis continue sans.", IsError: true);

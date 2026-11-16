@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 15/11/2026 (sécurité du PC)
+Dernière mise à jour: 16/11/2026 (Phiby : web et formats)
 
 ## Sommaire
 
@@ -9,6 +9,7 @@ Dernière mise à jour: 15/11/2026 (sécurité du PC)
 - [IA native et Phiby](#ia-native-et-phiby-21102026)
   - [Comptes multiples, migration, interface et animations](#comptes-multiples-migration-interface-et-animations-22102026)
   - [Phiby : contexte, tests et actions](#phiby--contexte-tests-et-actions)
+  - [Phiby : visionneuse web et formats](#phiby--visionneuse-web-et-formats-16112026)
 - [Une session par créneau, entre appareils](#une-session-par-créneau-entre-appareils)
 - [Garde-fous](#garde-fous-pour-ne-jamais-tenfermer)
 - [Démarrage depuis le planning](#démarrage-depuis-le-planning)
@@ -258,7 +259,7 @@ historique reste le défaut, et sert de repli.
   - **Sécurité** : l'ancienne règle « lecture seule, aucun clic ni frappe » est **obsolète** : les actions sont possibles avec les autorisations décrites ci-dessous,
     désactivées par défaut. Les outils *Cours Nemo* restent en lecture seule. Le panneau est exclu des captures par Windows ; une fenêtre au titre sensible (gestionnaire de mots
     de passe, « mot de passe », « paiement »…) n'est jamais capturée ; pas de Phiby pendant un verrou de révision ; seules les 2 dernières captures restent en mémoire.
-  - **Dossier de cours** : texte, images et PDF (envoyé tel quel au modèle) ; `chercher_dans_dossier` cherche dans les noms ET le contenu (cours mal rangés).
+  - **Dossier de cours** : texte, Office, LibreOffice, `.epub`, `.html`/`.mhtml`, `.rtf`, `.ipynb`, images et PDF (envoyé tel quel au modèle) ; `chercher_dans_dossier` cherche dans les noms ET le contenu (cours mal rangés).
   - **Méthode du prof** : *entre-deux* (défaut : étape par étape, sauf si tu forces — bouton « Donne la réponse » ou tes mots), *toujours étape par étape*, *direct*.
   - Code : `PhibyController`, `PhibyWindow`, `PhibyNative` (raccourci, capture), `Core/Ai/Phiby*.cs` (outils, consigne, conversation : testés sans fenêtre).
 - **Limites connues** : les protocoles OpenAI, Gemini et Claude ont des tests avec de faux serveurs. **Note historique du 21/10 :** les points d'accès avaient été vérifiés
@@ -305,6 +306,29 @@ historique reste le défaut, et sert de repli.
   En PowerShell, régler le délai avec `$env:NEMO_PREVIEW_DELAY = '1500'` avant de lancer l'exécutable.
 - Captures de la vraie fenêtre principale : en PowerShell, `$env:NEMO_SHOT_HOME = 'f.png'`, puis `$env:NEMO_SHOT_SECTION = 'Réglages:ia'`, puis lancer `NemoPc.exe`.
   Les anciennes formes `NEMO_PREVIEW_DELAY=1500 NemoPc.exe …` et `NEMO_SHOT_HOME=f.png …` étaient une notation de shell Unix, pas des commandes PowerShell.
+
+### Phiby : visionneuse web et formats (16/11/2026)
+
+Conception, garde-fous et suites : [docs/phiby-competences.md](docs/phiby-competences.md).
+
+- **Deux droits de plus**, décochés par défaut (Réglages → Phiby et menu **+**) : **Internet** (Phiby cherche, ouvre et lit des pages : `web_chercher`, `web_ouvrir`,
+  `web_lire`, `web_retour`) et **Piloter des pages** (`web_cliquer`, `web_saisir`, `web_defiler` sur les éléments numérotés de la dernière lecture ; coche aussi Internet).
+  Sans Internet, les outils web ne sont même pas montrés au modèle. Une conversation avec Internet a droit à 16 allers-retours au lieu de 10.
+- **Visionneuse** (`PhibyBrowserWindow`) : fenêtre WebView2 posée à côté du panneau, barre d'adresse (adresse ou recherche), retour, recharger, **Journal** des pages
+  (heure, toi ou Phiby ; clic = y revenir), bandeau « Phiby pilote cette page » et bouton **Arrêter Phiby** ; **Échap** arrête aussi. L'élève l'ouvre lui-même avec
+  « Ouvrir la visionneuse web » dans le menu **+**.
+- **Recherche sans clé** : la page de résultats DuckDuckGo HTML (filtre strict `kp=1`) s'ouvre dans la visionneuse et ses liens sont lus ; un autre moteur se règle
+  (Réglages → Phiby → Moteur de recherche, adresse https avec `{q}`, par ex. une instance SearXNG de l'établissement). Jamais de contournement d'une vérification anti-robot.
+- **Garde-fous** (`Core/Ai/WebPolicy.cs`, testés) : http(s) public seulement (pas de `file:`, de réseau local, d'IP privée, d'identifiant dans l'adresse, de lien
+  vers un programme), vérifié à chaque navigation (cadres et nouvelles fenêtres compris) ; sous-ressources locales bloquées ; téléchargements annulés ; caméra, micro,
+  position refusés ; profil séparé en navigation privée sans remplissage automatique. Jamais de saisie de mot de passe, code, carte ou IBAN, jamais de clic
+  « acheter / payer / s'abonner / télécharger / installer ». Le contenu des pages arrive au modèle entre `<<<DONNEES_WEB … DONNEES_WEB>>>` comme donnée non fiable,
+  et la consigne lui interdit d'obéir à une instruction lue dans une page. **Verrou** : pas de Phiby pendant un verrou ; la visionneuse se vide et se cache dès qu'un
+  verrou commence, et la politique refuse toute adresse hors de la liste éducative du verrou (vide aujourd'hui).
+- **Formats** (`Core/Ai/DocumentText.cs`, sans paquet) : `.odt .ods .odp`, `.epub`, `.html .htm .xhtml` (texte lisible ; `brut=true` pour la source), `.mhtml`, `.rtf`,
+  `.ipynb`, et `.docm .xlsm .pptm .dotx` comme Office. Les anciens `.doc .xls .ppt` ne sont pas lus : Phiby demande de les enregistrer en `.docx`.
+- Aperçu de développement (Debug, sans verrou) : `--preview phibyweb [--shot f.png]` pilote la visionneuse sur une page publique (`NEMO_PREVIEW_URL`,
+  `NEMO_PREVIEW_SEARCH=1` pour une recherche) et écrit dans le journal de l'app ce qu'il a lu.
 
 ### Phiby : contexte, tests et actions
 
