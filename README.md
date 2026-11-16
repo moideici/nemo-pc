@@ -866,7 +866,7 @@ Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
 Revue du tour 2, C1 : l'élève bloqué par « Mise à jour nécessaire » n'a plus besoin de GitHub CLI.
 1. **CI** (`pc-build.yml`, job `publish`, `main` seulement) : le dossier construit (avec `manifest.json`) est compressé en `nemo-pc-win-x64.zip` et envoyé dans le
    bucket R2 `nemo-releases` du serveur, avec `pc/<version>/release.json` (`version`, `sha256`, `size`) puis `pc/latest.json`. Le jeton Cloudflare
-   (secret `CLOUDFLARE_API_TOKEN`, conseillé : jeton R2 « Object Read & Write » limité à ce bucket) n'est donné qu'à l'étape d'envoi ; sans lui, rien n'est publié.
+   (secret `CLOUDFLARE_API_TOKEN`, conseillé : jeton R2 « Object Read & Write » limité à ce bucket, avec le secret `CLOUDFLARE_ACCOUNT_ID`) n'est donné qu'à l'étape d'envoi ; sans lui, rien n'est publié.
 2. **Bouton « Installer »** (`SelfUpdater.cs`, logique testée dans `NemoPc.Core/Api/ServerUpdate.cs`) : `GET /api/app/pc/latest` avec le jeton du PC ;
    refuse une version qui n'est pas plus récente ; demande confirmation ; télécharge `GET /api/app/pc/download/<version>` dans
    `%TEMP%\nemo-pc-update\<version>` en vérifiant **taille et SHA-256** (fichier effacé au moindre écart) ; extrait le zip (chemins hors du dossier refusés) ;
