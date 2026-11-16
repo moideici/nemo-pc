@@ -9,7 +9,7 @@ namespace NemoPc;
 /// Le fond en caractères de l'interface unique (comme sur le site, voir public/static/interface/chars.js) : une grille de chiffres, de lettres et de symboles qui bouge
 /// lentement derrière le contenu. Sobre : jamais plus d'un millier de glyphes, 4 images par seconde au repos (7 pendant une vague de réponse), arrêté quand la
 /// fenêtre est cachée, figé avec « Réduire les animations » et sur batterie (voir <see cref="NemoPc.Core.CharFieldCadence"/>).
-/// Réagit aux réponses (<see cref="Pulse"/> : une vague verte ou rouge, discrète).
+/// Réagit aux bonnes réponses seulement (<see cref="Pulse"/> : une vague discrète à la couleur d'accent) ; jamais de rouge (rapport de style, C1).
 /// </summary>
 internal sealed class CharField : FrameworkElement
 {
@@ -19,7 +19,6 @@ internal sealed class CharField : FrameworkElement
     private readonly DateTime _start = DateTime.UtcNow;
     private FormattedText[][]? _cache; // [niveau][glyphe]
     private DateTime _pulseAt = DateTime.MinValue;
-    private bool _pulseOk;
     private bool _lastDark;
 
     public CharField()
@@ -59,11 +58,11 @@ internal sealed class CharField : FrameworkElement
         if (redraw) InvalidateVisual();
     }
 
-    /// <summary>Une réponse juste ou fausse : la grille prend brièvement la couleur du résultat.</summary>
-    public void Pulse(bool correct)
+    /// <summary>Une bonne réponse : la grille prend brièvement la couleur d'accent. Rien avec « Réduire les animations ».</summary>
+    public void Pulse()
     {
+        if (!Motion.Enabled) return;
         _pulseAt = DateTime.UtcNow;
-        _pulseOk = correct;
         UpdateTimer(); // la vague s'anime même sur batterie, puis le fond se fige de nouveau
     }
 
@@ -95,7 +94,7 @@ internal sealed class CharField : FrameworkElement
         FormattedText[]? tinted = null;
         if (pulsing)
         {
-            var c = _pulseOk ? (dark ? Color.FromRgb(0x6F, 0xDC, 0xA6) : Color.FromRgb(0x1E, 0x7B, 0x52)) : (dark ? Color.FromRgb(0xF5, 0x9A, 0x80) : Color.FromRgb(0xB2, 0x3A, 0x22));
+            var c = Charte.Action;
             var brush = new SolidColorBrush(Color.FromArgb((byte)(0.30 * 255 * (1 - pulse / 1.6)), c.R, c.G, c.B));
             brush.Freeze();
             var typeface = new Typeface(Charte.Mono, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);

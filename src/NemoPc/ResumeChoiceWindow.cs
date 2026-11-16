@@ -21,7 +21,7 @@ internal sealed class ResumeChoiceWindow : Window
     /// session programmée vs. nouvelle session libre).</param>
     public ResumeChoiceWindow(string description, string freshLabel = "Recommencer à zéro")
     {
-        Title = "Nemo — session de révision interrompue";
+        Title = "Nemo — séance de révision interrompue";
         Width = 480;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
@@ -32,7 +32,7 @@ internal sealed class ResumeChoiceWindow : Window
 
         var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(Charte.Logo(36));
-        var title = Charte.Title("Session interrompue", 22);
+        var title = Charte.Title("Séance interrompue", 22);
         title.Margin = new Thickness(0, 14, 0, 12);
         panel.Children.Add(title);
 

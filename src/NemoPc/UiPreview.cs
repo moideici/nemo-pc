@@ -43,7 +43,7 @@ internal static class UiPreview
         Window window = name switch
         {
             "settings" => new SettingsWindow(new NemoPc.Core.Storage.AppConfig("https://nemo.moidei.ci", "nm_demo_token")),
-            "resume" => new ResumeChoiceWindow("Ta session de révision (17:25)"),
+            "resume" => new ResumeChoiceWindow("Ta séance de révision (17:25)"),
             "cover" => new CoverWindow(Forms.Screen.PrimaryScreen!),
             "lockbar" => BuildLockBar(),
             "home" => BuildHome(),
@@ -110,7 +110,7 @@ internal static class UiPreview
             ],
             5, new NemoPc.Core.Api.NextSession(DateTimeOffset.Now.AddMinutes(95), DateTimeOffset.Now.AddMinutes(120), "17:00", "17:25", 25, "Maths", false),
             new NemoPc.Core.Api.NextExam("SVT", "2026-10-22", 7, "dans 7 jours", true), []);
-        var dashboard = new HomeDashboard(demo, new HomeActions((_, _, _) => { }, () => { }, () => { }, () => { }, () => { }, _ => { }, () => { }, _ => { }, _ => { }), new HomeState(), () => "Prochaine session", () => false,
+        var dashboard = new HomeDashboard(demo, new HomeActions((_, _, _) => { }, () => { }, () => { }, () => { }, () => { }, _ => { }, () => { }, _ => { }, _ => { }), new HomeState(), () => "Prochaine séance", () => false,
             [new NemoPc.Core.Api.TaughtItem("Maths", DateTime.Today.ToString("yyyy-MM-dd"), true, "Le discriminant : exercices 12 à 15 p.84"), new NemoPc.Core.Api.TaughtItem("SVT", DateTime.Today.ToString("yyyy-MM-dd"), true, "Les enzymes digestives")]);
         var w = new Window { Title = "Aperçu — accueil", Width = 1000, Height = 1500, WindowStartupLocation = WindowStartupLocation.CenterScreen };
         Charte.StyleWindow(w);
@@ -307,10 +307,10 @@ internal static class UiPreview
         var disabled = Charte.MakeButton("Hors ligne");
         disabled.IsEnabled = false;
         row.Children.Add(disabled);
-        row.Children.Add(Charte.MakeButton("Session complète", ButtonKind.Reward));
+        row.Children.Add(Charte.MakeButton("Séance complète", ButtonKind.Reward));
         s.Children.Add(row);
         var status = new Border { Margin = new Thickness(0, 14, 3, 0) };
-        Charte.SetStatus(status, StatusKind.Error, "Jeton refusé (401).");
+        Charte.SetStatus(status, StatusKind.Error, "Ce jeton n'est pas (ou plus) valable. Relie plutôt ce PC avec le code du site.");
         s.Children.Add(status);
         w.Content = s;
         return w;
@@ -318,14 +318,14 @@ internal static class UiPreview
 
     private static Window BuildLockBar()
     {
-        var w = new LockWindow(locked: false, "Session de révision", previewBar: true)
+        var w = new LockWindow(locked: false, "Séance de révision", previewBar: true)
         {
             Width = 1400,
             Height = 200,
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         w.SetCountdown(TimeSpan.FromSeconds(1342), DateTimeOffset.Now.AddSeconds(1342));
-        w.ShowNotice("Claude prépare ta session…", "Relancer", true);
+        w.ShowNotice("Claude prépare ta séance…", BuildProgressNotice.RetryLabel, true);
         w.OnStage("Maths", "Second degré", announce: false, gameBar: false);
         foreach (var ok in new[] { true, false, true, true, true }) w.OnAnswer(ok, ok ? 0 : 0);
         w.OnAnswer(true, 4);
@@ -340,7 +340,7 @@ internal static class UiPreview
         menu.Items.Add(new Forms.ToolStripMenuItem("Ouvrir Nemo") { Font = new System.Drawing.Font(TrayTheme.MenuFont(), System.Drawing.FontStyle.Bold) });
         menu.Items.Add(new Forms.ToolStripMenuItem("Ouvrir Phiby   (Ctrl+Alt+P)"));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(new Forms.ToolStripMenuItem("Prochaine session : Maths à 17:30") { Enabled = false });
+        menu.Items.Add(new Forms.ToolStripMenuItem("Prochaine séance : Maths à 17:30") { Enabled = false });
         menu.Items.Add(new Forms.ToolStripMenuItem("Connecté au serveur") { Enabled = false });
         menu.Items.Add(new Forms.ToolStripSeparator());
         var free = new Forms.ToolStripMenuItem("Réviser");

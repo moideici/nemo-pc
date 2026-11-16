@@ -25,7 +25,7 @@ public sealed record LeaseResult(LeaseOutcome Outcome, string? HolderDevice = nu
     public bool ShouldLock => Outcome != LeaseOutcome.Denied;
 
     /// <summary>« Le verrou est déjà actif sur le PC / le téléphone » (message à l'élève quand le bail est refusé), ou « déjà faite ».</summary>
-    public string DeniedMessage => Done ? "Ta session de ce créneau est déjà faite : pas de verrou"
+    public string DeniedMessage => Done ? "Ta séance de ce créneau est déjà faite : pas de verrou"
         : HolderDevice == "phone" ? "Le verrou est déjà actif sur le téléphone"
         : HolderDevice == "pc" ? "Le verrou est déjà actif sur le PC" : "Le verrou est déjà actif sur un autre appareil";
 }

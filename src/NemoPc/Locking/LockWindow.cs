@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -34,7 +36,8 @@ internal sealed class LockWindow : Window
     private readonly LogoMark _logo;
     private readonly Border _barFrame;
     private readonly DockPanel _barPanel;
-    private readonly Button _pause = Charte.MakeButton("Pause");
+    // « Sortie d'urgence » (libère le PC, consomme une sortie du jour) : jamais « Pause », réservé à la pause du lecteur web qui ne libère rien.
+    private readonly Button _pause = Charte.MakeButton("Sortie d'urgence");
     // Double écran hors verrou : « 2 écrans » / « 1 écran », seulement quand un autre écran existe et qu'un exercice est affiché.
     private readonly Button _dualToggle = Charte.MakeButton("2 écrans");
     private bool _pageShowsLock, _pauseWired;
@@ -46,7 +49,8 @@ internal sealed class LockWindow : Window
     private readonly Border _streakPill;
     private readonly TextBlock _scoreText = new();
     private readonly Border _scorePill;
-    private int _correct, _wrong;
+    // Seules les bonnes réponses sont comptées dans le bandeau natif : une erreur ne s'affiche que dans la carte de la page (rapport de style, C1).
+    private int _correct;
     private Forms.Screen? _screen;
     private string _allowedHost = "";
     private int _loadFailures;
@@ -96,7 +100,7 @@ internal sealed class LockWindow : Window
         _logo.Margin = new Thickness(4, 0, 22, 0);
         DockPanel.SetDock(_logo, Dock.Left);
 
-        // Pastilles du bandeau, toutes à texte encre fixe sur fluo : matière en cours (ciel), série (corail), score.
+        // Pastilles du bandeau, texte à l'encre sur fond neutre : matière en cours, combo (bonnes réponses d'affilée), bonnes réponses.
         _stagePill = MakePill(_stageText, Charte.Ciel, mono: false);
         _stagePill.Margin = new Thickness(0, 0, 14, 0);
         DockPanel.SetDock(_stagePill, Dock.Left);
@@ -124,6 +128,8 @@ internal sealed class LockWindow : Window
         _countdown.FontFamily = Charte.Mono;
         _countdown.FontSize = 15;
         _countdown.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetName(_countdown, "Temps restant du verrou");
+        AutomationProperties.SetLiveSetting(_countdown, AutomationLiveSetting.Off); // change chaque seconde : jamais annoncé tout seul
         _countdownPill = new Border
         {
             Background = Charte.CardBrush, BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(Charte.Stroke),
@@ -148,8 +154,12 @@ internal sealed class LockWindow : Window
         _finish = finish;
         DockPanel.SetDock(_finish, Dock.Right);
 
-        // Pause d'urgence (la même qu'Android : sortie d'urgence du profil) : visible seulement pendant un verrou, voir EnablePause.
+        // Sortie d'urgence (la même qu'Android : sortie d'urgence du profil) : visible seulement pendant un verrou, voir EnablePause.
+        // Au moins 32 px de haut, même en barre compacte (cible clavier et souris).
         _pause.Padding = new Thickness(14, 4, 14, 5);
+        _pause.MinHeight = 32;
+        _pause.ToolTip = "Libère le PC 5 minutes (2 sorties par jour, tous appareils confondus). Deux clics pour confirmer. F6 : passer de la page aux boutons.";
+        AutomationProperties.SetHelpText(_pause, "Libère le PC 5 minutes et utilise une des 2 sorties d'urgence du jour. Deux clics pour confirmer.");
         _pause.Margin = new Thickness(8, 0, 0, 0);
         _pause.Visibility = Visibility.Collapsed;
         _pause.Click += (_, _) => PauseRequested?.Invoke();
@@ -167,6 +177,8 @@ internal sealed class LockWindow : Window
         _notice.FontFamily = Charte.Body;
         _notice.FontSize = 14;
         _notice.FontWeight = FontWeights.Bold;
+        AutomationProperties.SetName(_notice, "Avis");
+        AutomationProperties.SetLiveSetting(_notice, AutomationLiveSetting.Polite);
         _notice.TextWrapping = TextWrapping.Wrap; // un avis long passe sur deux lignes au lieu d'être coupé (le texte complet est aussi en infobulle)
         _noticeHost.Background = Charte.B(Charte.Jaune);
         _noticeHost.BorderBrush = Charte.LineBrush;
@@ -179,6 +191,7 @@ internal sealed class LockWindow : Window
         _noticeHost.Visibility = Visibility.Collapsed;
         _noticeHost.Child = _notice;
 
+        _home.MinHeight = 32;
         bar.Children.Add(_home);
         bar.Children.Add(_logo);
         bar.Children.Add(_title);
@@ -203,6 +216,13 @@ internal sealed class LockWindow : Window
 
         Grid.SetRow(_barFrame, 0);
         Grid.SetRow(_web, 1);
+        AutomationProperties.SetName(_barFrame, "Barre du verrou");
+        AutomationProperties.SetName(_web, "Page de révision");
+        // Clavier : Tab passe de la fin de la page aux boutons de la barre (WebView2 relaie MoveFocusRequested à WPF, la fenêtre boucle) ;
+        // F6 saute directement de la page à la barre et retour, comme entre les volets d'un navigateur.
+        KeyboardNavigation.SetTabNavigation(root, KeyboardNavigationMode.Cycle);
+        KeyboardNavigation.SetTabNavigation(_barPanel, KeyboardNavigationMode.Continue);
+        PreviewKeyDown += OnPaneKey;
         root.Children.Add(_barFrame);
         root.Children.Add(_web);
         _waiting.Child = null;
@@ -294,7 +314,7 @@ internal sealed class LockWindow : Window
 
     private static void Bump(Border pill)
     {
-        if (!SystemParameters.ClientAreaAnimation || pill.RenderTransform is not ScaleTransform s) return;
+        if (!Motion.Enabled || pill.RenderTransform is not ScaleTransform s) return;
         var a = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(360) };
         a.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromPercent(0)));
         a.KeyFrames.Add(new EasingDoubleKeyFrame(1.18, KeyTime.FromPercent(0.4), new QuadraticEase()));
@@ -303,11 +323,12 @@ internal sealed class LockWindow : Window
         s.BeginAnimation(ScaleTransform.ScaleYProperty, a);
     }
 
-    /// <summary>Bandeau : flash de couleur derrière le contenu (vert = juste, rose = faux, jaune = fin).</summary>
+    /// <summary>Bandeau : bref voile neutre derrière le contenu (bonne réponse, fin). Jamais pour une erreur, et rien du tout avec « Réduire les animations ».</summary>
     private void Flash(Color color)
     {
+        if (!Motion.Enabled) return;
         _flash.Background = Charte.B(color);
-        var a = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(SystemParameters.ClientAreaAnimation ? 750 : 400) };
+        var a = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(750) };
         a.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.55, KeyTime.FromPercent(0)));
         a.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromPercent(1), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
         _flash.BeginAnimation(OpacityProperty, a);
@@ -317,14 +338,19 @@ internal sealed class LockWindow : Window
     public void OnAnswer(bool correct, int streak)
     {
         if (_pageGameBar) return; // la page a son propre bandeau de jeu (série, score, effets) : pas de doublon natif
-        if (correct) _correct++;
-        else _wrong++;
-        _logo.React(correct ? LogoReaction.Correct : LogoReaction.Wrong);
-        _logo.SetStreak(streak);
-        Flash(correct ? Charte.Vert : Charte.Rose);
-        _scoreText.Text = $"✓ {_correct}   ✕ {_wrong}";
-        _scorePill.Visibility = Visibility.Visible;
-        _streakText.Text = $"Série ×{streak}";
+        // Une erreur ne se signale que dans la carte de la page : ni voile rouge, ni logo qui secoue, ni compteur d'erreurs ici.
+        if (correct)
+        {
+            _correct++;
+            _logo.React(LogoReaction.Correct);
+            Flash(Charte.Vert);
+        }
+        // Le logo reste intact : le combo est dans sa pastille « Combo ×n » (revue du tour 2).
+        _scoreText.Text = $"✓ {_correct} juste{(_correct > 1 ? "s" : "")}";
+        AutomationProperties.SetName(_scorePill, _scoreText.Text);
+        _scorePill.Visibility = _correct > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // « Série » = le jeu de questions ; les bonnes réponses d'affilée s'appellent « combo », comme dans le bandeau du lecteur web.
+        _streakText.Text = $"Combo ×{streak}";
         _streakPill.Visibility = streak >= 3 ? Visibility.Visible : Visibility.Collapsed;
         _lastStreak = streak;
         if (streak >= 3) Bump(_streakPill);
@@ -525,7 +551,7 @@ internal sealed class LockWindow : Window
 
     public void SetCountdown(TimeSpan remaining, DateTimeOffset endsAt)
     {
-        _countdown.Text = $"jusqu'à {endsAt.ToLocalTime():HH:mm}  ·  reste {(int)remaining.TotalMinutes:00}:{remaining.Seconds:00}";
+        _countdown.Text = LockBarPolicy.CountdownText(remaining, endsAt);
     }
 
     /// <param name="restartLabel">Texte du bouton restart, ou null pour le cacher (« Nouvelle série » pendant la
@@ -539,6 +565,8 @@ internal sealed class LockWindow : Window
         _notice.Text = text;
         _noticeHost.ToolTip = string.IsNullOrWhiteSpace(text) ? null : text;
         _noticeHost.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
+        // Lecteur d'écran : l'avis (série finie, PC libéré…) est annoncé quand il change (région « live » polie).
+        if (!string.IsNullOrWhiteSpace(text)) UIElementAutomationPeer.CreatePeerForElement(_notice)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         _restart.Content = restartLabel ?? "Nouvelle série";
         _restart.Visibility = restartLabel is null ? Visibility.Collapsed : Visibility.Visible;
         _finish.Content = finishLabel ?? "Terminer la révision";
@@ -562,8 +590,8 @@ internal sealed class LockWindow : Window
         _barFrame.Visibility = mode == LockBarMode.Hidden ? Visibility.Collapsed : Visibility.Visible;
         var compact = mode == LockBarMode.Compact;
         _barPanel.Margin = compact ? new Thickness(8, 2, 8, 2) : _pageShowsLock ? new Thickness(12, 4, 12, 4) : new Thickness(12, 8, 12, 8);
-        _pause.Padding = compact ? new Thickness(10, 1, 10, 2) : new Thickness(14, 4, 14, 5);
-        _pause.FontSize = compact ? 12 : 14;
+        _pause.Padding = compact ? new Thickness(12, 4, 12, 5) : new Thickness(14, 4, 14, 5);
+        _pause.FontSize = compact ? 13 : 14; // compacte : texte plus petit, mais le bouton garde ses 32 px de haut (MinHeight)
         RefreshDecor();
     }
 
@@ -575,7 +603,7 @@ internal sealed class LockWindow : Window
         var stage = shown && !string.IsNullOrWhiteSpace(_stageText.Text);
         _stagePill.Visibility = stage ? Visibility.Visible : Visibility.Collapsed;
         _title.Visibility = shown && !stage ? Visibility.Visible : Visibility.Collapsed;
-        _scorePill.Visibility = shown && _correct + _wrong > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _scorePill.Visibility = shown && _correct > 0 ? Visibility.Visible : Visibility.Collapsed;
         _streakPill.Visibility = shown && _lastStreak >= 3 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -646,6 +674,7 @@ internal sealed class LockWindow : Window
     public void SetPauseLabel(string label, bool enabled = true)
     {
         _pause.Content = label;
+        AutomationProperties.SetName(_pause, label);
         _pause.IsEnabled = enabled;
     }
 
@@ -664,7 +693,7 @@ internal sealed class LockWindow : Window
     public void PrepareExercise(string url)
     {
         HideGenerationWaiting();
-        _correct = _wrong = 0;
+        _correct = 0;
         _scoreText.Text = _streakText.Text = _stageText.Text = "";
         _stagePill.Visibility = _scorePill.Visibility = _streakPill.Visibility = Visibility.Collapsed;
         _logo.SetStreak(0);
@@ -904,6 +933,22 @@ internal sealed class LockWindow : Window
             if (!_closed && _web.CoreWebView2 is not null) _web.Reload();
         };
         retry.Start();
+    }
+
+    /// <summary>F6 : de la page aux boutons de la barre (le premier visible et actif), et retour à la page. Les autres touches vont à la page.</summary>
+    private void OnPaneKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.F6 || Keyboard.Modifiers != ModifierKeys.None || _barFrame.Visibility != Visibility.Visible) return;
+        if (_barFrame.IsKeyboardFocusWithin)
+        {
+            _web.Focus();
+            e.Handled = true;
+            return;
+        }
+        var first = _barPanel.Children.OfType<Button>().FirstOrDefault(b => b.IsVisible && b.IsEnabled);
+        if (first is null) return;
+        first.Focus();
+        e.Handled = true;
     }
 
     /// <summary>Esc trois fois de suite : porte de sortie RÉSERVÉE au mode développement (--dev), jamais dans l'app livrée.</summary>

@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using NemoPc.Core.Locking;
@@ -6,7 +7,7 @@ using NemoPc.Core.Locking;
 namespace NemoPc.Locking;
 
 /// <summary>
-/// Petite fenêtre qui reste à l'écran pendant une pause d'urgence du verrou (les fenêtres du verrou sont alors masquées, le PC
+/// Petite fenêtre qui reste à l'écran pendant une sortie d'urgence du verrou (les fenêtres du verrou sont alors masquées, le PC
 /// est libre) : le temps de pause restant, l'heure à laquelle le verrou reprend (celle du créneau ne bouge pas) et « Reprendre
 /// maintenant ». Coin bas-droit de la zone de travail de l'écran principal ; au premier plan mais sans voler le focus.
 /// </summary>
@@ -27,14 +28,18 @@ internal sealed class PauseWindow : Window
         SizeToContent = SizeToContent.WidthAndHeight;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Charte.StyleWindow(this);
+        Title = "Nemo — sortie d'urgence";
+        AutomationProperties.SetName(this, "Sortie d'urgence en cours");
 
         var panel = new StackPanel { Margin = new Thickness(22, 18, 22, 18), MinWidth = 280 };
-        panel.Children.Add(Charte.Caption("PAUSE"));
+        panel.Children.Add(Charte.Caption("Sortie d'urgence"));
         _clock.Margin = new Thickness(0, 4, 0, 4);
+        AutomationProperties.SetName(_clock, "Temps restant de la sortie d'urgence");
         panel.Children.Add(_clock);
-        panel.Children.Add(Charte.Body14($"Le verrou reprend ensuite. Le créneau, lui, finit toujours à {slotEnd.ToLocalTime():HH:mm}.", muted: true));
+        panel.Children.Add(Charte.Body14($"Le PC est libre. Le verrou reprend ensuite ; le créneau, lui, finit toujours à {slotEnd.ToLocalTime():HH:mm}.", muted: true));
         var resume = Charte.MakeButton("Reprendre maintenant", ButtonKind.Primary);
         resume.Margin = new Thickness(0, 14, 0, 0);
+        AutomationProperties.SetHelpText(resume, "Reprend le verrou tout de suite. La sortie d'urgence déjà utilisée ne se rend pas.");
         resume.Click += (_, _) => ResumeRequested?.Invoke();
         panel.Children.Add(resume);
         Content = new Border { BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(Charte.Stroke * 2), Child = panel };

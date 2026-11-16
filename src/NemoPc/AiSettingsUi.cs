@@ -36,7 +36,7 @@ internal static class AiSettingsUi
         return Ui.Panel(
             migrated ? "Nouveau système actif" : "Passe au nouveau système",
             migrated
-                ? "Tes sessions et Phiby passent par OpenAI, sans page à l'écran. Si OpenAI échoue, Nemo retombe tout seul sur ton assistant du site."
+                ? "Tes séances et Phiby passent par OpenAI, sans page à l'écran. Si OpenAI échoue, Nemo retombe tout seul sur ton assistant du site."
                 : "ChatGPT est encore piloté dans une page web. Un seul bouton connecte ton compte, teste vraiment le modèle avec les outils Nemo, puis bascule tout. Rien n'est changé si le test échoue.",
             content, migrated ? Charte.Vert : Charte.Rose);
     }
@@ -58,9 +58,9 @@ internal static class AiSettingsUi
             AiRuntime.Update(p => p with { SessionProvider = id });
         }, Charte.Jaune));
         box.Children.Add(Ui.Hint(readyProviders.Count == 0
-            ? "Connecte un fournisseur ci-dessous pour construire tes sessions sans page web."
-            : "Avec un fournisseur, la session se construit en arrière-plan : tu ne vois plus aucune page. S'il échoue, Nemo retombe tout seul sur l'assistant du site.", 0));
-        return Ui.Panel("Qui construit mes sessions ?", null, box);
+            ? "Connecte un fournisseur ci-dessous pour construire tes séances sans page web."
+            : "Avec un fournisseur, la séance se construit en arrière-plan : tu ne vois plus aucune page. S'il échoue, Nemo retombe tout seul sur l'assistant du site.", 0));
+        return Ui.Panel("Qui construit mes séances ?", null, box);
     }
 
     // ------------------------------------------------------------------ comptes
@@ -290,7 +290,7 @@ internal static class AiSettingsUi
         var remove = Ui.Small("Supprimer");
         remove.Click += (_, _) =>
         {
-            if (!ConfirmDialog.Ask(owner, "Supprimer ce compte ?", $"« {account.Label} » sera déconnecté de Nemo (ses jetons ou sa clé sont effacés de ce PC). Ton compte chez {Short(info.Id)} n'est pas touché.", "Supprimer", "Garder")) return;
+            if (!ConfirmDialog.Ask(owner, "Supprimer ce compte ?", $"« {account.Label} » sera déconnecté de Nemo (ses jetons ou sa clé sont effacés de ce PC). Ton compte chez {Short(info.Id)} n'est pas touché.", "Supprimer", "Garder", destructive: true)) return;
             AiRuntime.Vault.Remove(account.SecretName);
             AiRuntime.Cooldowns.Clear(account.Id);
             AiRuntime.Update(p => p.WithoutAccount(account.Id));
@@ -313,7 +313,8 @@ internal static class AiSettingsUi
 
         var intro = new StackPanel();
         var text = Charte.Body14("Un raccourci clavier, et un petit panneau s'ouvre sur le côté de l'écran, par-dessus ce que tu fais. Pose ta question : Phiby regarde ton écran, ton dossier de cours ou ce que tu as copié " +
-                                 "(seulement ce que tu autorises) et te répond avec la posture du prof de la matière. Il ne fait que lire : il ne clique, ne tape et ne modifie rien.", muted: false);
+                                 "(seulement ce que tu autorises) et te répond avec la posture du prof de la matière. Par défaut il ne fait que lire. Tu peux l'autoriser à modifier un fichier de ton dossier " +
+                                 "(tu acceptes chaque modification) ou à piloter la souris et le clavier (Échap ou un coup de souris l'arrête).", muted: false);
         text.Foreground = Charte.FixedInkBrush;
         intro.Children.Add(text);
         var open = Charte.MakeButton("Ouvrir Phiby maintenant", ButtonKind.Primary);
@@ -396,6 +397,10 @@ internal static class AiSettingsUi
         permissionsBox.Children.Add(Permission("Lire mon presse-papiers", prefs.Permissions.Clipboard, (p, v) => p with { Clipboard = v }));
         permissionsBox.Children.Add(Permission("Lire le fichier ouvert (Word, Excel, PowerPoint, PDF) dans la fenêtre que j'utilise", prefs.Permissions.OpenFile, (p, v) => p with { OpenFile = v }));
         permissionsBox.Children.Add(Permission("Consulter mes cours, notes, devoirs et agenda Nemo", prefs.Permissions.Courses, (p, v) => p with { Courses = v }));
+        // Les deux droits d'agir (décochés par défaut), mêmes libellés que dans le panneau : un parent voit ici TOUT ce que Phiby peut faire.
+        permissionsBox.Children.Add(Ui.Hint("Laisser Phiby agir (désactivé par défaut) :", 0));
+        permissionsBox.Children.Add(Permission("Modifier mes fichiers (fichiers texte du dossier ; tu autorises chaque modification, une sauvegarde est gardée)", prefs.Permissions.Edit, (p, v) => p with { Edit = v }));
+        permissionsBox.Children.Add(Permission("Contrôler mon PC (souris et clavier ; Échap ou un coup de souris l'arrête)", prefs.Permissions.Control, (p, v) => p with { Control = v, Screen = v || p.Screen }));
 
         var folder = new TextBox { Text = prefs.CoursesFolder, IsReadOnly = true, MinWidth = 300, Margin = new Thickness(0, 4, 8, 0) };
         Charte.StyleField(folder);

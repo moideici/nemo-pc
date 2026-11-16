@@ -162,7 +162,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   questions) et l'**activité sur 14 jours** à droite de la session. En dessous : les **matières en liste** (score, tendance, bouton « Réviser »)
   et les tuiles **Phiby** (question envoyée depuis l'accueil) et **aujourd'hui** (prochaine séance avec compte à rebours, prochain contrôle, bilan, notions à revoir, raccourcis).
   L'ancienne disposition « une carte par matière et aujourd'hui à droite de la session » est remplacée. Les chiffres
-  viennent de `GET /api/me/overview` (les mêmes que le site et le téléphone), relus chaque minute. **Une seule série** : la carte Série montre la série
+  viennent de `GET /api/me/overview` (les mêmes que le site et le téléphone), relus chaque minute. **Une seule série** : la carte « Jours d'affilée » montre la série
   du jeu (`streak`, avec « N repos sur 2 cette semaine »), la même que l'accueil du site, la pastille et /jalons ; les notions à revoir (`due`, « Revoir
   aujourd'hui (N) ») sont le `due` de `GET /api/review/today`, qui compte aussi les notions des séances (sources `cards:<matière>`, que
   `POST /api/review/start {listId}` sait lancer) ; sans eux (serveur ancien ou injoignable) la session
@@ -446,7 +446,23 @@ Règles décidées avec l'élève (elles remplacent « double écran des tâches
 
 L'interface native suit celle du site (nemo-https, `public/static/interface/tokens.css`) : **une seule apparence**, claire ou sombre selon Windows, surfaces plates (aucune ombre, aucun halo), cartes à 24 px, boutons en pilule, trait fin, **aucun emoji**. Les thèmes d'écran (Sobre, terminal, Néon…) ne se choisissent plus ; Réglages → Apparence ne propose que la **couleur d'accent** (6, les mêmes que le site et l'app Android, `NativeAppearance`) et le **mode fêtes** (les 21 fêtes gardent leurs couleurs). Les anciens fonds de couleur (jaune, corail, vert, rose, ciel) sont devenus un neutre ; la bulle du logo garde son corail. Police : Segoe UI Variable (Segoe UI sinon).
 
-- **Fond en caractères** (`CharField.cs`) : grille de glyphes qui bouge doucement derrière l'accueil et l'écran de couverture du second écran, vague verte ou rouge sur une bonne ou mauvaise réponse ; **4 images par seconde au repos** (7 pendant la vague), arrêtée quand la fenêtre est cachée, figée avec « Réduire les animations » et **sur batterie** (seule la vague s'anime alors), voir `CharFieldCadence`.
+- **Fond en caractères** (`CharField.cs`) : grille de glyphes qui bouge doucement derrière l'accueil et l'écran de couverture du second écran, brève vague à la couleur d'accent sur une **bonne** réponse seulement ; **4 images par seconde au repos** (7 pendant la vague), arrêtée quand la fenêtre est cachée, figée avec « Réduire les animations » et **sur batterie** (seule la vague s'anime alors), voir `CharFieldCadence`.
+- **Une erreur ne se signale que dans la carte de la question** (revue de style du 15/11, C1) : l'écran de couverture n'affiche que « ✓ n justes · combo ×n », sans compteur d'erreurs, sans éclair rouge ni logo qui secoue ; le bandeau natif non plus (pas de voile rose, pastille « ✓ n justes »).
+- **Mots communs aux trois plateformes** : « série » = le jeu de questions ; « combo ×n » = bonnes réponses d'affilée (bandeau, couverture, test de Phiby) ; « jours d'affilée » = la série de jours du jeu, avec ses repos (tuile de l'accueil) ; « Sortie d'urgence » = le bouton natif qui libère le PC.
+- **Réduire les animations partout** (`Motion.Enabled` : Windows, mode confort du profil, réglage de l'app) : rebond des pastilles et voile du bandeau, annonce de matière et vague de la couverture, réactions du logo.
+- **Accessibilité du verrou** : noms et aides `AutomationProperties` (barre, bouton de sortie d'urgence, temps restant, avis annoncé quand il change, fenêtre de sortie d'urgence, couverture). Au clavier, **Tab** sort de la fin de la page vers les boutons de la barre (WebView2 relaie `MoveFocusRequested`, la fenêtre boucle) et **F6** saute de la page à la barre et retour.
+- **Aide de Phiby en sombre** : les touches affichées quand Phiby pilote le PC (`ControlOverlay`) prennent le fond carte et l'encre du thème (elles étaient blanc sur blanc en sombre).
+- **Revue du tour 2 (15/11)** :
+  - **Phiby dit ce qu'il peut faire** : « par défaut il ne fait que lire », mais on peut l'autoriser à modifier un fichier ou à piloter la souris et le clavier ; ces deux droits (décochés par défaut) sont aussi dans Réglages → Phiby, avec les mêmes libellés que dans le panneau.
+  - **Couleurs d'état** : `Charte.SetStatus` montre erreur (✕ rouge), attention (⚠ ambre, `WarnColor`) et réussite (✓ vert) par un trait de 4 px à gauche et une icône, sans fond criard ; lues « Erreur : … » par le Narrateur. Les pastilles des jours actifs de « Jours d'affilée » sont pleines à l'accent (elles paraissaient toujours vides) ; plus de pastilles de légende muettes.
+  - **Temps restant lisible** : « Fin à 22:13 · encore 22 min » (secondes seulement sous 2 min, heures au-delà d'une heure ; `LockBarPolicy.CountdownText`, testé) au lieu de « jusqu'à 22:13 · reste 22:22 ».
+  - **Erreurs en français** (`NemoPc.Core/Api/UserMessage.cs`, testé) : plus de `ex.Message` ni de « (401) » dans les notifications, l'attente de construction, Phiby ou les Réglages ; une phrase par cas (connexion, PC plus relié, serveur, droits, fichier) et le détail au journal.
+  - **« séance » côté élève** partout (accueil « Commencer ma séance », « Prochaine séance », menu « Ma séance », notifications, verrou) ; « session » reste le mot du code.
+  - **Premier lancement** : fenêtre « Relie ce PC à ton compte Nemo » où le code de liaison est l'action principale (il relie et enregistre d'un coup) ; adresse et jeton repliés sous « Avec un jeton ». Fermer sans relier demande confirmation. La fenêtre s'appelle « Réglages » une fois relié.
+  - **Sous verrou** : « Recommencer plus facile » après une série arrêtée (c'est ce que fait la reconstruction), « Ça bloque ? Relancer la préparation » au lieu de « Relancer », seulement après une minute d'attente ou une erreur.
+  - **Panneau de Phiby** aux couleurs de l'interface unique (plat, trait fin, accent choisi, teintes douces par matière ; plus de rose ni d'ombres décalées) ; fournisseur, modèle et effort rangés sous « Avancé ». Fenêtre « Passer par ton compte ChatGPT » réécrite pour l'élève.
+  - **Mise à jour impossible** : une phrase simple (« demande à ton parent… ») au lieu des consignes `gh` / `winget` / `scripts\install.ps1`, qui restent au journal et dans ce README.
+  - Mineurs : confirmation destructive (« Supprimer », « Fermer ») avec le choix sûr en principal et l'action en rouge ; logo intact (plus de « ×4 » dans la bulle, le combo est dans sa pastille) ; fond uni sous la ligne de résultats de la couverture ; section « Distractions » (« Blocage des distractions ») au lieu de « Protection » ; textes des notifications du mode concentration concrets (« Jeux et réseaux sociaux bloqués… »).
 - **Code** : `Charte.cs` (jetons, pilules, aucun halo), `AppThemes.cs` (le thème de base est toujours l'interface d'origine ; seules les fêtes changent les couleurs), `AppearanceSettingsUi.cs`, `NemoPc.Core/Startup/NativeAppearance.cs` (accents, contraste AA vérifié par test).
 - Les pages affichées pendant une session sont les pages du site : elles ont la même interface.
 
@@ -474,15 +490,16 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   **signe le contrat** en affichant un élément de verrou VISIBLE : la jauge de sortie du lecteur de séance (`#nemo-session .session-lock`,
   `#session-exit`) ou tout élément `[data-nemo-lock]` d'un autre gabarit qui montre le temps restant (revu au chargement, à `nemo:lock`
   et toutes les 5 s ; une jauge masquée faute d'heure de fin ne signe pas). Alors : **barre masquée** s'il n'y a rien d'autre à offrir,
-  **compacte** (pause d'urgence seule, en petit) pendant un vrai verrou. Elle redevient **complète**, avec « jusqu'à HH:mm · reste
+  **compacte** (sortie d'urgence seule, texte plus petit mais bouton de 32 px de haut au moins) pendant un vrai verrou. Elle redevient **complète**, avec « jusqu'à HH:mm · reste
   mm:ss », dès que la page ne montre pas le temps (attente, Claude, problèmes sur documents sans `data-nemo-lock`, page qui ne charge
   pas, hors ligne, erreur — chaque navigation remet la signature à zéro), qu'un avis est à lire (connexion perdue, série pas finie,
   « Nouvelle série »), ou à la libération (page de résultats). Le temps restant est donc toujours visible quelque part (testé). Un
   avis long passe sur deux lignes (texte complet en infobulle). La barre native reste au-dessus de la page, jamais par-dessus.
-- **Pause d'urgence** (`LockPause`, `PauseWindow`, bouton « Pause 5 min (n restantes) » de la barre) : même règle qu'Android, c'est la
-  **sortie d'urgence du profil** (`POST /api/emergency/use`, 2 par jour, 5 min, compteur partagé entre appareils, repli sur le
-  compteur local si le serveur ne répond pas — `EmergencyExits`). Deux appuis (« Confirmer la pause ? », 4 s). Le serveur peut
-  refuser (« Plus de pause aujourd'hui »). Pendant la pause les fenêtres du verrou sont masquées, la surveillance des programmes
+- **Sortie d'urgence** (`LockPause`, `PauseWindow`, bouton « Sortie d'urgence (5 min · n restantes) » de la barre) : même règle et même
+  nom qu'Android, c'est la **sortie d'urgence du profil** (`POST /api/emergency/use`, 2 par jour, 5 min, compteur partagé entre appareils,
+  repli sur le compteur local si le serveur ne répond pas — `EmergencyExits`). Deux appuis (« Confirmer la sortie d'urgence ? », 4 s). Le
+  serveur peut refuser (« Plus de sortie d'urgence aujourd'hui »). **Vocabulaire commun** (web, PC, Android) : « Pause » est la pause du
+  lecteur web, qui ne libère rien ; le bouton natif qui libère le PC ne s'appelle jamais « Pause » (testé, `LockPauseTests`). Pendant la pause les fenêtres du verrou sont masquées, la surveillance des programmes
   lourds et le premier plan forcé sont suspendus, et une petite fenêtre en bas à droite affiche le temps restant avec « Reprendre
   maintenant ». **Le créneau ne s'allonge jamais** : la pause est tronquée à l'heure de fin, qui libère le PC même en pause ; pas de
   pause dans la dernière minute ; une seule à la fois (un double clic ne consomme qu'une sortie, clé `sessionId@minute`).

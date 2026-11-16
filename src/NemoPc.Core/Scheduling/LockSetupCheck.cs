@@ -36,14 +36,14 @@ public static class LockSetupCheck
         if (autostartOff)
             return new("Nemo ne démarre pas avec Windows : après un redémarrage, le PC ne se bloquera plus. Clique ici pour le réactiver.", LockSetupFix.Autostart);
         if (!options.LockEnabled)
-            return new("Le verrouillage est désactivé : le PC ne se bloquera pas pendant tes sessions. Réactive-le sur ta page Planning.", LockSetupFix.Planning);
+            return new("Le verrouillage est désactivé : le PC ne se bloquera pas pendant tes séances. Réactive-le sur ta page Planning.", LockSetupFix.Planning);
         if (options.IsPaused(now)) return null;
         if (PlanReliability.Message(plan) is { } unreliable) return new(unreliable, LockSetupFix.Planning);
         var age = now - planObtainedAt;
         if (age > options.MaxPlanAge)
             return new($"Ton planning n'a pas été mis à jour depuis {age.TotalHours:0} h (serveur injoignable) : pas de blocage tant que ce n'est pas rétabli.", LockSetupFix.Settings);
         if (!plan.AllSessions.Any(s => s.EndsAt > now))
-            return new("Aucune session de révision prévue ces prochains jours : le PC ne se bloquera pas. Règle tes créneaux sur ta page Planning.", LockSetupFix.Planning);
+            return new("Aucune séance de révision prévue ces prochains jours : le PC ne se bloquera pas. Règle tes créneaux sur ta page Planning.", LockSetupFix.Planning);
         return null;
     }
 

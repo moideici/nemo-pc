@@ -80,15 +80,16 @@
     return one && one[1].indexOf("<p>") < 0 ? one[1] : html;
   }
 
-  // ------------------------------------------------------------------ Matières : une couleur SECONDAIRE par matière (le rose reste celui de Phiby)
+  // ------------------------------------------------------------------ Matières : une teinte douce par matière (celles du site et d'Android, plus de fluos)
+  // Teintes claires : le texte posé dessus reste l'encre foncée, en clair comme en sombre.
 
   const SUBJECT_COLORS = [
-    [/math/i, "#BED8FF"], [/physi|chim/i, "#7BE595"], [/svt|vie et la terre|biolog/i, "#6FE3E1"], [/^\s*s\.?i\.?\s*$|ing[ée]nieur/i, "#FFB86B"],
-    [/fran[cç]ais|lettre|litt[ée]r/i, "#FF8A6D"], [/hist|g[ée]o|emc/i, "#F5EA4D"], [/angl/i, "#FF99C1"], [/espagnol|lv2|allemand|italien|langue/i, "#9ED0FF"],
-    [/philo/i, "#C9B8FF"], [/nsi|info/i, "#C8F169"], [/[ée]co|ses/i, "#E8C9A0"]
+    [/math/i, "#E3ECF4"], [/physi|chim/i, "#DDEEF0"], [/svt|vie et la terre|biolog/i, "#E1EFE7"], [/^\s*s\.?i\.?\s*$|ing[ée]nieur/i, "#F4E5DC"],
+    [/fran[cç]ais|lettre|litt[ée]r/i, "#F1E6EE"], [/hist|g[ée]o|emc/i, "#F2EBD9"], [/angl/i, "#E8E6F4"], [/espagnol|lv2|allemand|italien|langue/i, "#E8E6F4"],
+    [/philo/i, "#ECE6F4"], [/nsi|info/i, "#E3EEDF"], [/[ée]co|ses/i, "#F2EBD9"]
   ];
-  const AUTO_COLOR = "#FFAACD";
-  const OTHER_COLOR = "#DDD8C8";
+  const AUTO_COLOR = "color-mix(in srgb, var(--accent) 22%, #FFFFFF)";
+  const OTHER_COLOR = "#E9ECEF";
   function subjectColor(name) {
     if (!name) return AUTO_COLOR;
     const hit = SUBJECT_COLORS.find(([re]) => re.test(name));
@@ -913,7 +914,7 @@
       sure: true, sel: -1, remaining: opts.remaining != null ? opts.remaining : T.spec.minutes * 60, t0: Date.now(), before: opts.elapsed || 0, reported: false, wait: null
     };
     $("t-title").textContent = title;
-    $("t-streak").textContent = "×" + T.run.streak + " série";
+    $("t-streak").textContent = "×" + T.run.streak + " combo";
     stopTimer();
     $("t-timer").hidden = T.spec.minutes <= 0;
     if (T.spec.minutes > 0) {
@@ -1127,7 +1128,7 @@
     run.streak = m.ok ? run.streak + 1 : 0;
     run.best = Math.max(run.best, run.streak);
     const pill = $("t-streak");
-    pill.textContent = "×" + run.streak + " série";
+    pill.textContent = "×" + run.streak + " combo";
     pill.classList.remove("bump"); void pill.offsetWidth; if (m.ok) pill.classList.add("bump");
     if (m.ok) { const mascot = $("mascot"); mascot.classList.remove("hop"); void mascot.offsetWidth; mascot.classList.add("hop"); }
     renderDots();
@@ -1264,7 +1265,7 @@
     scores.className = "tscores";
     scores.innerHTML =
       '<div class="tscore main"><b>' + okCount + " / " + run.questions.length + "</b><span>bonnes réponses</span></div>" +
-      '<div class="tscore' + (newRecord ? " record" : "") + '"><b>×' + run.best + "</b><span>" + (newRecord ? "nouveau record ★" : "meilleure série · record " + record) + "</span></div>" +
+      '<div class="tscore' + (newRecord ? " record" : "") + '"><b>×' + run.best + "</b><span>" + (newRecord ? "nouveau record ★" : "meilleur combo · record " + record) + "</span></div>" +
       '<div class="tscore"><b>' + fmt(Math.max(0, run.points)) + "</b><span>points · " + run.hints + " indice" + (run.hints > 1 ? "s" : "") + "</span></div>";
     box.appendChild(scores);
     if (timeUp === true) {
@@ -1387,6 +1388,9 @@
   function init(m) {
     document.documentElement.classList.toggle("dark", m.theme === "dark");
     document.documentElement.classList.toggle("calm", !!m.calm);
+    // Accent de l'interface unique (envoyé par l'app) : seulement une couleur « #RRGGBB », jamais autre chose dans le style.
+    if (/^#[0-9A-Fa-f]{6}$/.test(m.accent || "")) document.documentElement.style.setProperty("--accent", m.accent);
+    if (/^#[0-9A-Fa-f]{6}$/.test(m.onAccent || "")) document.documentElement.style.setProperty("--on-accent", m.onAccent);
     state.subjects = m.subjects || [];
     state.hotkey = m.hotkey || "";
     $("hint").textContent = "Entrée : envoyer" + (state.hotkey ? " · " + state.hotkey + " : cacher" : "");

@@ -122,12 +122,13 @@ internal sealed class ControlOverlay : Window
         Fx.Ripple(_canvas, point, color, 120, 700);
     }
 
+    // Touche : fond carte et texte encre du MÊME thème (avant : fond blanc fixe + encre du thème = blanc sur blanc en sombre).
     private static Border Cap(string text) => new()
     {
-        Background = Brushes.White, BorderBrush = Charte.FixedInkBrush, BorderThickness = new Thickness(2.5), CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 8, 0),
+        Background = Charte.CardBrush, BorderBrush = Charte.LineBrush, BorderThickness = new Thickness(2.5), CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 8, 0),
         Padding = new Thickness(14, 4, 14, 7), MinWidth = 46,
         Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, Opacity = 0.9, BlurRadius = 0, ShadowDepth = 3, Direction = 300 },
-        Child = new TextBlock { Text = text, FontFamily = Charte.Mono, FontSize = 24, FontWeight = FontWeights.Bold, Foreground = Charte.FixedInkBrush, HorizontalAlignment = HorizontalAlignment.Center }
+        Child = new TextBlock { Text = text, FontFamily = Charte.Mono, FontSize = 24, FontWeight = FontWeights.Bold, Foreground = Charte.InkBrush, HorizontalAlignment = HorizontalAlignment.Center }
     };
 
     private static TextBlock Plain(string text) => new() { Text = text, FontFamily = Charte.Body, FontSize = 22, FontWeight = FontWeights.ExtraBold, Foreground = Charte.FixedInkBrush };
