@@ -279,30 +279,34 @@ public class ClaudeCommandPromptTests
     }
 
     [Fact]
-    public void FillComposerScript_clique_toujours_autoriser_tout_seul_et_jamais_refuser()
+    public void FillComposerScript_autorise_une_fois_tout_seul_jamais_toujours_ni_refuser()
     {
         var script = ClaudeBuildPrompt.FillComposerScript("bonjour");
         Assert.Contains("__nemoAutoAllow", script);
         Assert.Contains("nemoSetAutoMode().then(start, start)", script);
-        Assert.Contains("toujours autoriser", script);
-        Assert.Contains(@"replace(/\s+/g", script);
+        Assert.Contains("autoriser une fois", script);
+        // Revue sécurité tour 3 (M6) : « Toujours autoriser » n'est plus jamais cliqué.
+        Assert.Contains("!never.test(l)", script);
+        Assert.DoesNotContain("always.test(label(b))", script);
         Assert.DoesNotContain("pick = buttons.find(function (b) { return /refuser", script);
     }
 
     [Fact]
-    public void L_auto_autorisation_ne_vaut_que_pour_le_connecteur_Nemo_et_journalise_chaque_decision()
+    public void L_auto_autorisation_identifie_Nemo_par_l_en_tete_de_la_boite_pas_par_tout_le_texte()
     {
-        // Revue du 15/11/2026 (M6) : avant, TOUTE demande d'autorisation était acceptée pendant 30 min, celle d'un autre connecteur comprise.
+        // Revue du 15/11/2026 puis tour 3 (M6) : plus d'expression régulière sur tout le texte (arguments compris) ; un élément EXACT de l'en-tête.
         var script = ClaudeBuildPrompt.AutoAllowScript;
-        Assert.Contains("if (!nemo.test(text))", script);
-        Assert.Contains("nemo([^a-z0-9_]|$)", script);
-        Assert.Contains("publish_session", script);
-        Assert.Contains("function box(b)", script);
+        Assert.Contains("function header(scope)", script);
+        Assert.Contains("if (n.matches(args)) break;", script); // les arguments (pre, code, details…) ne sont jamais lus
+        Assert.Contains("t === 'nemo'", script);
+        Assert.Contains("return named[1] === 'nemo';", script); // le titre nomme le connecteur : lui seul décide
+        Assert.Contains("'publish_session'", script);
+        Assert.DoesNotContain("nemo.test(text)", script);
+        Assert.Contains("if (!isNemo(head))", script);
         Assert.Contains("if (!scope) continue;", script);
         Assert.Contains("__nemoAutoAllowLog", script);
         Assert.Contains("ignoree (pas Nemo)", script);
-        // le clic n'a lieu qu'après le contrôle du connecteur, jamais directement sur un bouton trouvé dans la page
-        var check = script.IndexOf("if (!nemo.test(text))", StringComparison.Ordinal);
+        var check = script.IndexOf("if (!isNemo(head))", StringComparison.Ordinal);
         var click = script.IndexOf("b.click()", StringComparison.Ordinal);
         Assert.True(check > 0 && click > check);
         Assert.DoesNotContain("pick.click()", script);

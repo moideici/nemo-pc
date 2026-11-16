@@ -265,6 +265,10 @@ public sealed class NemoApiClient
         return SendAsync<LeaseResponse>(request, Plan.Json, ct);
     }
 
+    /// <summary>Signe de vie pendant un verrou (voir <see cref="LockHeartbeat"/>) : le serveur note un appareil muet pendant un créneau.</summary>
+    public Task<HeartbeatResponse> LockHeartbeatAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
+        SendAsync<HeartbeatResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/lock/heartbeat") { Content = JsonContent.Create(new { sessionId, deviceId, device = "pc" }) }, Plan.Json, ct);
+
     /// <summary>Créneau partagé (voir <see cref="SlotPolicy"/>) : réclame le créneau pour ce PC — builder, waiter, ready ou done.</summary>
     /// <param name="endsAt">Fin du créneau (facultatif) : le serveur valide d'abord le créneau d'une séance suffisante faite plus tôt le même jour (rôle done).</param>
     public Task<SlotResponse> ClaimSlotAsync(string sessionId, string deviceId, CancellationToken ct = default, DateTimeOffset? endsAt = null) =>

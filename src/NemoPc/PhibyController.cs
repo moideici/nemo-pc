@@ -86,7 +86,8 @@ internal sealed class PhibyController : IDisposable
             onSuggestions: visible => Application.Current.Dispatcher.BeginInvoke(() => _window?.PushSuggestions(visible)),
             onTestOffer: offer => Application.Current.Dispatcher.BeginInvoke(() => _window?.PushTestConfig(offer)));
         _webTools = new PhibyWebTools(() => _permissions, () => Application.Current.Dispatcher.Invoke(EnsureBrowser), WebContextNow,
-            () => AiRuntime.Prefs.Phiby.SearchUrl, activity => Application.Current.Dispatcher.BeginInvoke(() => _window?.SetActivity(activity)));
+            () => AiRuntime.Prefs.Phiby.SearchUrl, activity => Application.Current.Dispatcher.BeginInvoke(() => _window?.SetActivity(activity)),
+            confirmOpen: ConfirmWebOpenAsync);
         _chat = NewChat();
         _hands.ActionStarting += (action, index, total) => Application.Current.Dispatcher.BeginInvoke(() => OnHands(action, index, total));
         _hands.Finished += () => Application.Current.Dispatcher.BeginInvoke(() => { _overlay?.Done(); _overlay = null; });
@@ -255,9 +256,22 @@ internal sealed class PhibyController : IDisposable
         }
     }
 
-    private PhibyChat NewChat() =>
+    private PhibyChat NewChat()
+    {
         // Le MCP est créé à la demande (il faut le jeton) ; GatedToolSource le coupe à chaud quand « Cours Nemo » est décoché.
-        new([_tools, _webTools, new LateToolSource(() => _courses)]);
+        // Revue sécurité tour 3 (M6) : tout ce que lisent les outils locaux et les cours (document, écran, presse-papiers) compte comme non fiable
+        // pour la visionneuse web (une adresse nouvelle demandera alors l'accord de l'élève, voir WebOpenPolicy).
+        _webTools.ResetConversation();
+        return new([new ObservedToolSource(_tools, _ => _webTools.NoteUntrustedContent()), _webTools,
+            new ObservedToolSource(new LateToolSource(() => _courses), _ => _webTools.NoteUntrustedContent())]);
+    }
+
+    /// <summary>« Phiby veut ouvrir … » : accord de l'élève avant une adresse nouvelle après une lecture non fiable (voir WebOpenPolicy).</summary>
+    private Task<bool> ConfirmWebOpenAsync(Uri uri, CancellationToken ct) =>
+        Application.Current.Dispatcher.InvokeAsync(() => ConfirmDialog.Ask(_window, "Ouvrir cette page ?",
+            $"Phiby veut ouvrir {uri.Host}{(uri.Query.Length > 1 ? " avec des paramètres" : "")} :\n{(uri.AbsoluteUri.Length > 300 ? uri.AbsoluteUri[..300] + "…" : uri.AbsoluteUri)}\n\n" +
+            "Cette adresse ne vient pas d'une page que tu as vue. Une page ou un document piégé peut demander à Phiby d'y envoyer tes informations : " +
+            "ouvre-la seulement si tu sais pourquoi.", "Ouvrir", "Ne pas ouvrir")).Task;
 
     /// <summary>Le contexte des navigations : verrou en cours, et la liste éducative du verrou (aucune aujourd'hui : rien ne s'ouvre pendant un verrou).</summary>
     private WebContext WebContextNow() => new(_isLocked(), []);

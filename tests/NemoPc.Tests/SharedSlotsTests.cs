@@ -44,8 +44,20 @@ public class SharedSlotsTests
         var open = SlotPolicy.Decide(State("ready", "https://nemo.test/exercise/0123456789abcdef"));
         Assert.Equal(SlotActionKind.Open, open.Kind);
         Assert.Equal("https://nemo.test/exercise/0123456789abcdef", open.Url);
-        Assert.Equal(SlotActionKind.Skip, SlotPolicy.Decide(State("done", done: true)).Kind);
+        Assert.Equal(SlotActionKind.Skip, SlotPolicy.Decide(State("done", done: true) with { Confirmed = true, SinceConfirmedMs = 1000 }).Kind);
         Assert.Equal(SlotActionKind.Build, SlotPolicy.Decide(null).Kind); // serveur absent : comme avant
+    }
+
+    [Fact]
+    public void Un_creneau_fait_sans_confirmation_ne_dispense_pas_du_verrou()
+    {
+        // Revue sécurité tour 3 (C1) : POST /api/slot/done de l'élève (sans séance confirmée) marquait le créneau « fait » et le PC ne verrouillait plus.
+        Assert.Equal(SlotActionKind.Build, SlotPolicy.Decide(State("done", done: true)).Kind);
+        Assert.Equal(SlotActionKind.Build, SlotPolicy.Decide(State("done", done: true) with { Confirmed = false }).Kind);
+        var withLink = SlotPolicy.Decide(State("done", "https://nemo.test/exercise/0123456789abcdef", done: true));
+        Assert.Equal(SlotActionKind.Open, withLink.Kind);
+        // Confirmé mais sans horodatage serveur : pas une fin confirmée exploitable.
+        Assert.Equal(SlotActionKind.Build, SlotPolicy.Decide(State("done", done: true) with { Confirmed = true }).Kind);
     }
 
     [Fact]
@@ -86,7 +98,7 @@ public class SharedSlotsTests
     [Fact]
     public async Task Bail_refuse_pour_un_creneau_deja_fait_message_dedie_et_manual_transmis()
     {
-        var (api, handler) = Make(_ => Json(HttpStatusCode.OK, """{"granted":false,"done":true,"doneBy":"ph-1","holder":null,"until":null}"""));
+        var (api, handler) = Make(_ => Json(HttpStatusCode.OK, """{"granted":false,"done":true,"confirmed":true,"doneBy":"ph-1","holder":null,"until":null}"""));
         var lease = await LockLease.AcquireAsync(api, "s1", "pc-1", DateTimeOffset.Now.AddMinutes(30));
         Assert.False(lease.ShouldLock);
         Assert.True(lease.Done);
@@ -95,6 +107,22 @@ public class SharedSlotsTests
         await LockLease.AcquireAsync(api, "s1", "pc-1", DateTimeOffset.Now.AddMinutes(30), manual: true);
         Assert.Contains("\"manual\":true", handler.Calls[1].Body);
         Assert.Equal("Le verrou est déjà actif sur le téléphone", new LeaseResult(LeaseOutcome.Denied, "phone").DeniedMessage);
+    }
+
+    [Fact]
+    public async Task Bail_refuse_pour_un_creneau_fait_SANS_confirmation_on_verrouille_quand_meme()
+    {
+        // Revue sécurité tour 3 (C1) : vieux serveur (ou fin annoncée par l'élève) : « done » sans « confirmed » ne dispense plus du verrou.
+        var (api, _) = Make(_ => Json(HttpStatusCode.OK, """{"granted":false,"done":true,"doneBy":"ph-1","holder":null,"until":null}"""));
+        var lease = await LockLease.AcquireAsync(api, "s1", "pc-1", DateTimeOffset.Now.AddMinutes(30));
+        Assert.True(lease.ShouldLock);
+        Assert.Equal(LeaseOutcome.Fallback, lease.Outcome);
+        Assert.False(lease.Done);
+        var (api2, _) = Make(_ => Json(HttpStatusCode.OK, """{"granted":false,"done":true,"confirmed":false,"holder":null,"until":null}"""));
+        Assert.True((await LockLease.AcquireAsync(api2, "s1", "pc-1", DateTimeOffset.Now.AddMinutes(30))).ShouldLock);
+        // Bail tenu par un autre appareil (pas « fait ») : refus inchangé.
+        var (api3, _) = Make(_ => Json(HttpStatusCode.OK, """{"granted":false,"holder":{"device":"phone","deviceId":"ph-1"},"until":null}"""));
+        Assert.False((await LockLease.AcquireAsync(api3, "s1", "pc-1", DateTimeOffset.Now.AddMinutes(30))).ShouldLock);
     }
 
     [Fact]

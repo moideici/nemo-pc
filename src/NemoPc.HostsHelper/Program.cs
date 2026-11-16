@@ -7,7 +7,11 @@ namespace NemoPc.HostsHelper;
 /// NemoPcHostsHelper.exe — deux modes, rien d'autre :
 ///   --serve                                              tâche planifiée SYSTEM : écoute le tube et écrit le fichier hosts.
 ///                                                        Refuse de tourner ailleurs que dans %ProgramFiles%\NemoPc\HostsHelper.
-///   --install --source DIR --ui-exe EXE --user-sid SID   étape élevée (fenêtre UAC) : vérifie, copie, enregistre la tâche.
+///   --install --source DIR --ui-exe EXE --user-sid SID [--expect-digest SHA256]
+///                                                        étape élevée (fenêtre UAC) : vérifie, copie, enregistre la tâche.
+///                                                        --expect-digest : empreinte de l'ensemble des fichiers du surveillant
+///                                                        contrôlée par l'app AVANT l'invite (voir HelperDigest) ; recalculée ici
+///                                                        sur les octets copiés.
 /// Aucune variable d'environnement (NEMO_PC_DATA…) ni aucun fichier d'un dossier de l'élève n'est lu en mode service.
 /// </summary>
 internal static class Program
@@ -26,7 +30,7 @@ internal static class Program
                 Console.Error.WriteLine("Usage : --install --source DIR --ui-exe EXE --user-sid SID");
                 return 2;
             }
-            return Installer.Run(source, uiExe, sid);
+            return Installer.Run(source, uiExe, sid, Value("--expect-digest"));
         }
 
         if (args.Contains("--serve")) return Serve();

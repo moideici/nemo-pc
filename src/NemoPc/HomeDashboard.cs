@@ -514,9 +514,9 @@ internal sealed class HomeDashboard
     {
         var cards = new List<UIElement>();
         if (UpdateState.Status == UpdateStatus.Update)
-            cards.Add(Note("Nouvelle version disponible", "Une version plus récente de Nemo PC existe. Elle se télécharge et s'installe toute seule, tes réglages restent.", Charte.Jaune, UpdateButton()));
+            cards.Add(Note("Une mise à jour est prête", "Une version plus récente de Nemo PC existe. Elle se télécharge, est vérifiée et s'installe toute seule ; tes réglages restent.", Charte.Jaune, UpdateButton()));
         else if (UpdateState.Status == UpdateStatus.Required)
-            cards.Add(Note("Mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle.", Charte.Rose, UpdateButton()));
+            cards.Add(Note("Mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Un clic suffit pour installer la nouvelle.", Charte.Rose, UpdateButton()));
 
         // Prochain contrôle
         var exam = new StackPanel();
@@ -611,7 +611,7 @@ internal sealed class HomeDashboard
 
     private Button UpdateButton()
     {
-        var button = Charte.MakeButton("Mettre à jour", ButtonKind.Primary);
+        var button = Charte.MakeButton("Installer", ButtonKind.Primary);
         button.HorizontalAlignment = HorizontalAlignment.Left;
         button.Margin = new Thickness(0, 10, 0, 0);
         button.Click += (_, _) => _actions.UpdateNow?.Invoke();

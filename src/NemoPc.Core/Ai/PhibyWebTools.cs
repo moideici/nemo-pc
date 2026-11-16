@@ -46,16 +46,44 @@ public sealed class PhibyWebTools : IToolSource
     private readonly Func<WebContext> _context;
     private readonly Func<string?> _searchTemplate;
     private readonly Action<string>? _onActivity;
+    private readonly Func<Uri, CancellationToken, Task<bool>>? _confirmOpen;
     private Dictionary<int, WebElement> _elements = [];
+    // Revue sécurité tour 3 (M6) : ce que la conversation a déjà lu de non fiable (page, document, écran…) et les adresses qu'elle a vues
+    // telles quelles (résultats de recherche, liens des pages lues) — voir WebOpenPolicy.
+    private bool _untrusted;
+    private readonly HashSet<string> _knownUrls = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _knownHosts = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <param name="confirmOpen">Demande à l'élève s'il veut ouvrir une adresse (voir <see cref="WebOpenPolicy"/>) ; absent = une telle adresse est refusée.</param>
     public PhibyWebTools(Func<PhibyPermissions> permissions, Func<IPhibyBrowser?> browser, Func<WebContext>? context = null, Func<string?>? searchTemplate = null,
-        Action<string>? onActivity = null)
+        Action<string>? onActivity = null, Func<Uri, CancellationToken, Task<bool>>? confirmOpen = null)
     {
         _permissions = permissions;
         _browser = browser;
         _context = context ?? (() => WebContext.Free);
         _searchTemplate = searchTemplate ?? (() => null);
         _onActivity = onActivity;
+        _confirmOpen = confirmOpen;
+    }
+
+    /// <summary>La conversation vient de lire un contenu non fiable hors du web (document, presse-papiers, écran, cours) : la prochaine adresse
+    /// nouvelle que Phiby voudra ouvrir demandera l'accord de l'élève.</summary>
+    public void NoteUntrustedContent() => _untrusted = true;
+
+    /// <summary>Nouvelle conversation : plus rien de lu, plus d'adresse connue.</summary>
+    public void ResetConversation()
+    {
+        _untrusted = false;
+        _knownUrls.Clear();
+        _knownHosts.Clear();
+        _elements = [];
+    }
+
+    private void Remember(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return;
+        _knownUrls.Add(uri.AbsoluteUri);
+        _knownHosts.Add(uri.Host);
     }
 
     private const string NoArgs = """{"type":"object","properties":{}}""";
@@ -124,6 +152,8 @@ public sealed class PhibyWebTools : IToolSource
                 var nav = await browser.NavigateAsync(verdict.Uri!, ct).ConfigureAwait(false);
                 if (!nav.Ok) return Error("Recherche impossible : " + nav.Message);
                 var hits = WebSearch.Clean(await browser.ReadSearchResultsAsync(ct).ConfigureAwait(false), nav.Url, context);
+                _untrusted = true; // titres et extraits viennent de pages quelconques
+                foreach (var hit in hits) _knownUrls.Add(Uri.TryCreate(hit.Url, UriKind.Absolute, out var h) ? h.AbsoluteUri : hit.Url);
                 if (hits.Count == 0)
                     return Error("La page de résultats n'a rien donné de lisible (peut-être une vérification anti-robot : ne la contourne jamais). Dis à l'élève de regarder la visionneuse, ou reformule.");
                 return new ToolOutcome($"{hits.Count} résultat(s) pour « {query} » (ouvre le plus pertinent avec web_ouvrir) :\n" + WebData.Wrap(nav.Url, WebSearch.Format(hits)));
@@ -133,6 +163,13 @@ public sealed class PhibyWebTools : IToolSource
             {
                 var verdict = WebUrlPolicy.Check(Str("url"), context);
                 if (!verdict.Ok) return Error("Adresse refusée : " + verdict.Reason);
+                // Revue sécurité tour 3 (M6) : après une lecture non fiable, une adresse nouvelle (autre site, ou avec des paramètres) peut servir à faire
+                // sortir des données privées (notes, contenu de l'écran) — elle n'est ouverte qu'avec l'accord de l'élève.
+                if (WebOpenPolicy.NeedsConfirmation(verdict.Uri!, _untrusted, _knownUrls, _knownHosts))
+                {
+                    if (_confirmOpen is null) return Error(WebOpenPolicy.RefusedMessage);
+                    if (!await _confirmOpen(verdict.Uri!, ct).ConfigureAwait(false)) return Error(WebOpenPolicy.DeclinedMessage);
+                }
                 _onActivity?.Invoke("Phiby ouvre une page web…");
                 var nav = await browser.NavigateAsync(verdict.Uri!, ct).ConfigureAwait(false);
                 if (!nav.Ok) return Error("Page non ouverte : " + nav.Message);
@@ -221,6 +258,9 @@ public sealed class PhibyWebTools : IToolSource
     {
         var page = await browser.ReadAsync(permissions.WebControl, ct).ConfigureAwait(false);
         _elements = page.Elements.GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.First());
+        _untrusted = true;
+        Remember(page.Url);
+        foreach (var e in page.Elements) if (e.Tag == "a") Remember(e.Href);
         return new ToolOutcome(Describe(page, start, max, permissions.WebControl));
     }
 
@@ -266,5 +306,25 @@ public sealed class PhibyWebTools : IToolSource
         var line = $"[{e.Id}] {kind} « {WebData.OneLine(e.Label, 80)} »";
         if (e.Tag == "a" && Uri.TryCreate(e.Href, UriKind.Absolute, out var href) && href.Scheme is "http" or "https") line += " → " + WebData.OneLine(href.Host + href.AbsolutePath, 90);
         return line;
+    }
+}
+
+/// <summary>
+/// Quand Phiby doit demander l'accord de l'élève avant d'ouvrir une adresse (revue sécurité tour 3, M6). Phiby réunit des données privées (cours, notes,
+/// écran, presse-papiers) et des pages non fiables : une consigne cachée dans une page ou un document pourrait lui faire ouvrir
+/// <c>https://pirate.example/?notes=…</c>. Après une lecture non fiable, une adresse que la conversation n'a pas vue telle quelle (résultat de recherche,
+/// lien d'une page lue) et qui va vers un nouveau site OU porte des paramètres demande donc une confirmation.
+/// </summary>
+public static class WebOpenPolicy
+{
+    public const string RefusedMessage = "Adresse non ouverte : après la lecture d'une page ou d'un document, une adresse nouvelle demande l'accord de l'élève, et il n'a pas pu être demandé. Propose-lui de l'ouvrir lui-même.";
+    public const string DeclinedMessage = "L'élève n'a pas voulu ouvrir cette adresse : n'insiste pas, continue sans.";
+
+    public static bool NeedsConfirmation(Uri uri, bool untrustedSeen, IReadOnlySet<string> knownUrls, IReadOnlySet<string> knownHosts)
+    {
+        if (!untrustedSeen) return false;
+        if (knownUrls.Contains(uri.AbsoluteUri)) return false; // vue telle quelle : pas composée par le modèle
+        if (uri.Query.Length > 1) return true;                   // des paramètres composés après une lecture non fiable
+        return !knownHosts.Contains(uri.Host);                   // un nouveau site
     }
 }

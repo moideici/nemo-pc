@@ -23,7 +23,9 @@ internal static class Program
 
         // Chaque lancement laisse une trace, AVANT tout le reste : une instance démarrée par la tâche de connexion qui
         // mourait sans un mot laissait le PC sans surveillance pendant des jours (constaté du 05/10 au 12/10).
-        Log.Info($"Lancement : pid {Environment.ProcessId}, session {System.Diagnostics.Process.GetCurrentProcess().SessionId}, arguments [{string.Join(' ', args)}], dossier {Environment.CurrentDirectory}.");
+        // La garde (--watchdog, toutes les 2 min) ne journalise son lancement que si elle relance vraiment l'app (voir App.OnStartup).
+        if (!args.Contains(Core.Startup.Watchdog.Argument))
+            Log.Info($"Lancement : pid {Environment.ProcessId}, session {System.Diagnostics.Process.GetCurrentProcess().SessionId}, arguments [{string.Join(' ', args)}], dossier {Environment.CurrentDirectory}.");
         if (clearedWebView2.Count > 0) Log.Warn("Variables WebView2 ignorées (build livré) : " + string.Join(", ", clearedWebView2));
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("Plantage (exception non gérée)", e.ExceptionObject as Exception);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Log.Info($"Fin du processus {Environment.ProcessId} (code {Environment.ExitCode}).");

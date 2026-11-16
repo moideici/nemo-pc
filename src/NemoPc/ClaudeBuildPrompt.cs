@@ -176,43 +176,76 @@ internal static class ClaudeBuildPrompt
 
     /// <summary>
     /// Les conversations sont en mode « manuel » : chaque outil du connecteur Nemo demande « Autoriser / Toujours autoriser », et la génération attend
-    /// un clic qui ne vient jamais (surtout en arrière-plan, fenêtre cachée). Ce petit guetteur, lancé avec le prompt, clique tout seul « Toujours
-    /// autoriser » (sinon « Autoriser une fois » ; ChatGPT : « Confirmer ») dès que la demande apparaît. Libellés EXACTS seulement (jamais « Refuser »),
-    /// et uniquement pendant 30 minutes. Best-effort : si la page change, l'élève garde la main.
-    /// SEULEMENT pour le connecteur Nemo (revue du 15/11/2026, M6) : avant, n'importe quelle demande d'autorisation était acceptée, y compris celle
-    /// d'un AUTRE connecteur (messagerie, Drive…) qu'une consigne injectée dans un cours aurait déclenchée, sur un PC verrouillé et souvent caché.
-    /// Le guetteur ne clique que si la boîte de la demande (le plus proche parent qui contient aussi un bouton de refus) nomme le connecteur
-    /// « nemo » ou un outil propre à Nemo ; sinon il ne touche à rien (l'élève ou personne décide). Chaque clic et chaque demande ignorée sont
-    /// journalisés dans la console et dans <c>window.__nemoAutoAllowLog</c>.
+    /// un clic qui ne vient jamais (surtout en arrière-plan, fenêtre cachée). Ce petit guetteur, lancé avec le prompt, clique tout seul « Autoriser une
+    /// fois » (ChatGPT : « Confirmer ») dès que la demande apparaît, uniquement pendant 30 minutes. Best-effort : si la page change, l'élève garde la main.
+    /// <para>
+    /// SEULEMENT pour le connecteur Nemo, identifié par la STRUCTURE de la boîte (revue sécurité tour 3, M6) : avant, une expression régulière cherchait
+    /// « nemo » dans TOUT le texte de la demande, arguments compris — un connecteur « nemo-mail », ou l'appel d'un autre outil dont les arguments citaient
+    /// Nemo, passait. Désormais :
+    /// - seul l'EN-TÊTE de la boîte compte (les 4 premiers éléments de texte, avant tout bloc d'arguments : <c>pre</c>, <c>code</c>, <c>details</c>,
+    ///   <c>table</c>, <c>dl</c>, <c>textarea</c>, <c>input</c>) ;
+    /// - si le titre (1er élément) nomme un connecteur (« … de X ? », « … from X »), X doit valoir exactement « nemo » (« de nemo-mail » ne passe pas) ;
+    ///   sinon l'un des 2 premiers éléments doit valoir EXACTEMENT « nemo », un nom d'outil propre à Nemo ou « nemo: outil » ;
+    /// - « Toujours autoriser » n'est JAMAIS cliqué (une autorisation permanente survivrait à la séance) ; jamais « Refuser ».
+    /// Chaque clic et chaque demande ignorée sont journalisés dans la console et dans <c>window.__nemoAutoAllowLog</c>.
+    /// </para>
     /// </summary>
     internal const string AutoAllowScript = """
         if (!window.__nemoAutoAllow) {
             window.__nemoAutoAllow = true;
             (function () {
                 var started = Date.now();
-                var always = /^(toujours autoriser|always allow|allow always|toujours permettre)$/i;
+                var never = /^(toujours autoriser|always allow|allow always|toujours permettre)$/i;
                 var once = /^(autoriser une fois|autoriser|allow once|allow|confirmer|confirm|continuer|continue)$/i;
                 var deny = /^(refuser|deny|annuler|cancel|decline)$/i;
-                // Le connecteur Nemo, ou un outil qui n'existe que chez Nemo (un autre connecteur peut avoir un read_course, pas un publish_session).
-                var nemo = /(^|[^a-z0-9_])nemo([^a-z0-9_]|$)|publish_session|publish_exercise|prepare_(full_session|review_today|deep_dive|restart|exam_scan)|wait_for_result|get_format_doc|get_exercise_status|declare_exam|finish_exam_scan|update_progression|create_followup_exercise|suggest_variation/i;
+                // Les outils qui n'existent que chez Nemo (un autre connecteur peut avoir un read_course, pas un publish_session).
+                var tools = ['publish_session', 'publish_exercise', 'prepare_full_session', 'prepare_review_today', 'prepare_deep_dive', 'prepare_restart',
+                    'prepare_exam_scan', 'wait_for_result', 'get_format_doc', 'get_exercise_status', 'declare_exam', 'finish_exam_scan', 'update_progression',
+                    'create_followup_exercise', 'suggest_variation'];
+                var args = 'pre, code, details, table, dl, textarea, input, [contenteditable="true"]';
                 var log = window.__nemoAutoAllowLog = window.__nemoAutoAllowLog || [];
                 var ignored = typeof WeakSet === 'function' ? new WeakSet() : null;
-                function label(b) { return (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim(); }
+                function clean(t) { return String(t || '').replace(/\s+/g, ' ').trim(); }
+                function label(b) { return clean(b.innerText || b.textContent); }
                 function visible(b) { return !b.disabled && b.offsetParent !== null; }
                 function note(what, text) {
-                    var entry = { at: new Date().toISOString(), what: what, prompt: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 160) };
+                    var entry = { at: new Date().toISOString(), what: what, prompt: clean(text).slice(0, 160) };
                     if (log.length < 50) log.push(entry);
                     try { console.info('[nemo-auto-allow] ' + what + ' : ' + entry.prompt); } catch (e) {}
                 }
-                // La boîte de la demande : le plus proche parent (6 niveaux au plus) qui contient aussi un bouton de refus.
-                // Le texte d'un bloc HORS de ses boutons (ce que la demande dit : outil, connecteur).
-                function prose(n) {
-                    var copy = n.cloneNode(true);
-                    Array.prototype.forEach.call(copy.querySelectorAll('button, [role="button"]'), function (x) { x.remove(); });
-                    return (copy.innerText || copy.textContent || '').replace(/\s+/g, ' ').trim();
+                // L'identité exacte, lue dans l'en-tête : si le TITRE (1er élément) nomme un connecteur (« … de X », « … from X »), c'est lui qui décide
+                // (X doit valoir « nemo ») ; sinon l'un des 2 premiers éléments vaut exactement « nemo », un outil propre à Nemo ou « nemo: outil ».
+                function norm(text) { return clean(text).toLowerCase().replace(/[?.!:]+$/, '').trim(); }
+                function exact(t) {
+                    if (t === 'nemo' || tools.indexOf(t) >= 0) return true;
+                    var pair = t.match(/^nemo\s*[:\/·>-]\s*([a-z0-9_]+)$/);
+                    return !!pair && tools.indexOf(pair[1]) >= 0;
+                }
+                function isNemo(head) {
+                    if (!head.length) return false;
+                    var named = norm(head[0]).match(/(?:^|\s)(?:de|du connecteur|from|via|on)\s+(\S+)$/);
+                    if (named) return named[1] === 'nemo';
+                    return head.slice(0, 2).some(function (h) { return exact(norm(h)); });
+                }
+                // L'en-tête de la boîte : ses premiers éléments de texte (texte propre, hors boutons), dans l'ordre du document, jusqu'au premier bloc
+                // d'arguments. Rien de ce qui suit (arguments de l'appel, aperçu de contenu) n'est lu.
+                function header(scope) {
+                    var out = [], walker = document.createTreeWalker(scope, NodeFilter.SHOW_ELEMENT), n = walker.currentNode;
+                    while (n && out.length < 4) {
+                        if (n !== scope) {
+                            if (n.matches(args)) break;
+                            if (n.closest('button, [role="button"]')) { n = walker.nextNode(); continue; }
+                        }
+                        var own = '';
+                        for (var c = n.firstChild; c; c = c.nextSibling) if (c.nodeType === 3) own += c.nodeValue;
+                        own = clean(own);
+                        if (own) out.push(own);
+                        n = walker.nextNode();
+                    }
+                    return out;
                 }
                 // La boîte de la demande : la boîte de dialogue qui contient le bouton, sinon le plus proche parent (6 niveaux) qui contient aussi
-                // un bouton de refus, élargi (4 niveaux au plus) jusqu'à ce qu'il porte du texte en plus de ses boutons.
+                // un bouton de refus.
                 function box(b) {
                     var dialog = b.closest && b.closest('[role="dialog"], [role="alertdialog"]');
                     var n = b.parentElement, found = null;
@@ -221,24 +254,22 @@ internal static class ClaudeBuildPrompt
                         if (inside) found = n;
                     }
                     if (!found) return null;
-                    if (dialog && dialog.contains(found)) return dialog;
-                    for (var up = 0; up < 4 && found.parentElement && prose(found).length < 12; up++) found = found.parentElement;
-                    return found;
+                    return dialog && dialog.contains(found) ? dialog : found;
                 }
                 function tick() {
                     if (Date.now() - started > 30 * 60 * 1000) { clearInterval(timer); window.__nemoAutoAllow = false; return; }
                     var buttons = Array.prototype.filter.call(document.querySelectorAll('button, [role="button"]'), visible);
-                    // « Toujours autoriser » d'abord, puis « Autoriser une fois » / « Confirmer » : dans les deux cas, une vraie demande (un refus à côté).
-                    var candidates = buttons.filter(function (b) { return always.test(label(b)); }).concat(buttons.filter(function (b) { return once.test(label(b)); }));
+                    // « Autoriser une fois » / « Confirmer » seulement, et seulement dans une vraie demande (un refus à côté).
+                    var candidates = buttons.filter(function (b) { var l = label(b); return once.test(l) && !never.test(l); });
                     for (var i = 0; i < candidates.length; i++) {
                         var b = candidates[i], scope = box(b);
                         if (!scope) continue;
-                        var text = prose(scope);
-                        if (!nemo.test(text)) {
-                            if (ignored && !ignored.has(scope)) { ignored.add(scope); note('ignoree (pas Nemo)', text); }
+                        var head = header(scope);
+                        if (!isNemo(head)) {
+                            if (ignored && !ignored.has(scope)) { ignored.add(scope); note('ignoree (pas Nemo)', head.join(' | ')); }
                             continue;
                         }
-                        note('autorise (' + label(b) + ')', text);
+                        note('autorise (' + label(b) + ')', head.join(' | '));
                         b.click();
                         return;
                     }

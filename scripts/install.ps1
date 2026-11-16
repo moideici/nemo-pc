@@ -4,7 +4,9 @@
   compilée sur la machine (décision du 12/10/2026, même règle que les APK) : pousse ton code, attends le build, installe.
 
   Usage :  powershell -ExecutionPolicy Bypass -File scripts\install.ps1
-  Options: -Run <id>               un build précis (gh run list -R moideici/nemo-pc) au lieu du dernier réussi
+  Options: -Source <dossier>       installe un paquet DÉJÀ TÉLÉCHARGÉ ET EXTRAIT (sans gh) : c'est ce que lance le bouton « Installer » de l'app,
+                                   après avoir téléchargé le zip depuis le serveur Nemo et vérifié sa taille et son SHA-256 (voir SelfUpdater)
+           -Run <id>               un build précis (gh run list -R moideici/nemo-pc) au lieu du dernier réussi
            -InstallDir <dossier>   (défaut : %LOCALAPPDATA%\Programs\NemoPc)
            -NoStart                ne lance pas l'application après l'installation
            -Silent                 mise à jour sans fenêtre ni question (c'est ce que lance le bouton « Mettre à jour » de l'app) : le résultat est écrit
@@ -14,9 +16,10 @@
   l'installation) ne tourne plus 25 secondes après le lancement (ou si la copie échoue), l'ancienne est remise en place et relancée.
   Surveillant du blocage de sites : le seul programme élevé, installé dans %ProgramFiles%\NemoPc\HostsHelper (dossier des administrateurs)
   et lancé sous le compte SYSTEM. Une fenêtre UAC n'apparaît que s'il doit être installé, mis à jour ou migré depuis l'ancienne tâche.
-  Prérequis : gh (GitHub CLI) connecté (dépôt privé ; jeton en LECTURE SEULE conseillé, voir README), runtime .NET 9 Desktop.
+  Prérequis : runtime .NET 9 Desktop ; sans -Source, gh (GitHub CLI) connecté (dépôt privé ; jeton en LECTURE SEULE conseillé, voir README).
 #>
 param(
+    [string]$Source,
     [string]$Run,
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\NemoPc'),
     [switch]$NoStart,
@@ -99,6 +102,12 @@ function Get-HelperState($manifest, [string]$download) {
 }
 
 # ---- 1. Télécharger et vérifier AVANT de toucher à l'app en place : un échec ne laisse jamais le PC sans surveillance ----
+try {
+if ($Source) {
+    # Paquet fourni par l'app (téléchargé depuis le serveur Nemo, taille et SHA-256 déjà vérifiés) : pas de gh. Chaque fichier est revérifié ci-dessous.
+    $download = (Resolve-Path $Source).Path.TrimEnd([char]92)
+    if (-not (Test-Path (Join-Path $download 'NemoPc.exe'))) { throw "Paquet incomplet dans $download : NemoPc.exe absent. Rien n'est installé." }
+} else {
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "gh (GitHub CLI) introuvable : winget install GitHub.cli, puis 'gh auth login'." }
 & gh auth status 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "gh n'est pas connecté : lance 'gh auth login' (le dépôt nemo-pc est privé)." }
@@ -114,7 +123,13 @@ $download = Join-Path ([IO.Path]::GetTempPath()) "nemo-pc-$Run"
 if (Test-Path $download) { Remove-Item $download -Recurse -Force }
 & gh run download $Run -R $repo -n nemo-pc-win-x64 -D $download
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $download 'NemoPc.exe'))) { throw "Téléchargement du build $Run impossible (artefact expiré ?)." }
+}
 $manifest = Test-Manifest $download
+} catch {
+    # Mode silencieux (bouton de l'app) : l'échec est annoncé au prochain démarrage, rien n'a été touché.
+    if ($Silent) { Write-UpdateResult $false ("Mise à jour annulée, rien n'a été modifié : " + $_.Exception.Message) '' }
+    throw
+}
 Write-Host 'Intégrité vérifiée : chaque fichier correspond au manifeste de la CI.'
 $versionFile = Join-Path $download 'version.txt'
 if (Test-Path $versionFile) { $installedVersion = (Get-Content $versionFile -Raw).Trim(); Write-Host ("Version : " + $installedVersion) }
@@ -128,9 +143,16 @@ $helperState = Get-HelperState $manifest $download
 if ($helperState -in @('legacy', 'outdated')) {
     $installer = Join-Path $download 'hosts-helper\NemoPcHostsHelper.exe'
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    # Empreinte de l'ensemble des fichiers du surveillant, vérifiés plus haut contre le manifeste : l'étape élevée la recalcule sur ce qu'elle
+    # copie (--expect-digest, revue sécurité tour 3 M4 ; même calcul que NemoPc.Core.Security.HelperDigest).
+    $lines = @($manifest.files.PSObject.Properties | Where-Object { $_.Name.StartsWith('hosts-helper/') } | ForEach-Object {
+        $_.Name.Substring('hosts-helper/'.Length).ToLowerInvariant() + ':' + "$($_.Value)".ToLowerInvariant() + "`n" })
+    $sorted = [string[]]$lines; [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $helperDigest = (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($sorted -join ''))) | ForEach-Object { $_.ToString('x2') }) -join '')
     Write-Host ($(if ($helperState -eq 'legacy') { 'Migration du blocage de sites vers le dossier protégé' } else { 'Mise à jour du surveillant du blocage de sites' }) + ' : accepte la fenêtre Windows (UAC)...')
     try {
-        $p = Start-Process -FilePath $installer -ArgumentList "--install --source `"$($download.TrimEnd('\'))`" --ui-exe `"$uiExe`" --user-sid $sid" -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+        $p = Start-Process -FilePath $installer -ArgumentList "--install --source `"$($download.TrimEnd('\'))`" --ui-exe `"$uiExe`" --user-sid $sid --expect-digest $helperDigest" -Verb RunAs -Wait -PassThru -WindowStyle Hidden
         if ($p.ExitCode -eq 0) { Write-Host "Surveillant installé : $helperExe (compte SYSTEM)." }
         else { $msg = "Surveillant du blocage de sites non installé (code $($p.ExitCode), voir $programFiles\NemoPc\logs)."; $notes.Add($msg); Write-Warning $msg }
     } catch {
@@ -143,6 +165,9 @@ if ($helperState -in @('legacy', 'outdated')) {
 # ---- 3. Arrêter l'interface qui tourne depuis le dossier d'installation ----
 $dataDir = Join-Path $env:LOCALAPPDATA 'NemoPc'
 Remove-Item (Join-Path $dataDir 'hosts-watch.stop') -ErrorAction SilentlyContinue # signal de l'ancien mécanisme, plus utilisé
+# La garde du verrou (tâche NemoPcGarde, relance l'app arrêtée pendant un créneau) est suspendue pendant la copie, puis réactivée.
+$guard = [bool](Get-ScheduledTask -TaskName NemoPcGarde -ErrorAction SilentlyContinue)
+if ($guard) { & schtasks.exe /Change /TN NemoPcGarde /DISABLE 2>$null | Out-Null }
 
 # Une instance élevée encore là (ancien surveillant, migration refusée) n'expose pas son chemin à un PowerShell normal
 # ($_.Path vide) et refuse Stop-Process : chemin illisible = on la considère comme la nôtre ; refus d'arrêt = on
@@ -187,6 +212,7 @@ try {
     if (Restore-Previous "copie impossible : $($_.Exception.Message)") { $restored = $true } else { throw }
 }
 Write-Host "Installé : $uiExe"
+if ($guard) { & schtasks.exe /Change /TN NemoPcGarde /ENABLE 2>$null | Out-Null }
 
 $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 $shortcutPath = Join-Path $startMenuDir 'Nemo PC.lnk'

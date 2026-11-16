@@ -24,6 +24,8 @@ if (-not $isAdmin) {
     # La tâche de démarrage de l'élève est à son nom : on la retire ici, avant l'élévation.
     & schtasks.exe /End /TN NemoPc 2>$null | Out-Null
     & schtasks.exe /Delete /TN NemoPc /F 2>$null | Out-Null
+    # La garde du verrou (relance l'app pendant un créneau) d'abord supprimée, sinon elle relancerait l'app arrêtée ici.
+    & schtasks.exe /Delete /TN NemoPcGarde /F 2>$null | Out-Null
     Get-Process -Name NemoPc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir\*" } | ForEach-Object { try { Stop-Process -Id $_.Id -Force } catch { } }
     Write-Host 'Désinstallation : accepte la fenêtre Windows (UAC)...'
     $p = Start-Process powershell.exe -ArgumentList $arguments -Verb RunAs -Wait -PassThru
@@ -31,7 +33,7 @@ if (-not $isAdmin) {
 }
 
 Write-Host 'Arrêt et suppression des tâches...'
-foreach ($task in 'NemoPcHostsHelper', 'NemoPc') {
+foreach ($task in 'NemoPcGarde', 'NemoPcHostsHelper', 'NemoPc') {
     & schtasks.exe /End /TN $task 2>$null | Out-Null
     & schtasks.exe /Delete /TN $task /F 2>$null | Out-Null
 }

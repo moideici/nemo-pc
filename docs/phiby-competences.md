@@ -24,7 +24,7 @@ Barre native aux couleurs de l'app (retour, avancer, recharger, adresse ou reche
 | Outil | Droit | Rôle |
 |---|---|---|
 | `web_chercher` | Internet | ouvre la page de résultats dans la visionneuse et en lit les liens (titre, adresse, extrait) |
-| `web_ouvrir` | Internet | ouvre une adresse (vérifiée) et renvoie le début du texte principal |
+| `web_ouvrir` | Internet | ouvre une adresse (vérifiée ; accord de l'élève pour une adresse nouvelle après une lecture non fiable) et renvoie le début du texte principal |
 | `web_lire` | Internet | texte principal de la page affichée, par pages de 20 000 caractères ; avec « Piloter des pages », la liste numérotée des éléments cliquables |
 | `web_retour` | Internet | page précédente |
 | `web_cliquer` | Piloter des pages | clique l'élément n° *k* de la dernière lecture |
@@ -56,6 +56,11 @@ Réglage : **Réglages → Phiby → Moteur de recherche** (modèle d'adresse av
   lien-local, CGNAT ou multicast (IPv4 et IPv6), pas de lien direct vers un programme ou une archive (`.exe .msi .bat .ps1 .apk .zip…`).
   Vérifié à chaque navigation (Phiby ou élève, cadres compris) ; les requêtes de sous-ressources vers le réseau local sont bloquées aussi.
   Limite connue : un nom public qui pointe vers une adresse privée (DNS rebinding) n'est pas détecté.
+- **Adresse nouvelle après une lecture non fiable** (`WebOpenPolicy`, testé ; revue sécurité du 16/11/2026, M6) : une fois que la conversation a lu
+  une page, des résultats de recherche, un document, l'écran, le presse-papiers ou un cours, `web_ouvrir` vers une adresse que la conversation n'a pas
+  vue telle quelle (résultat de recherche, lien d'une page lue) **et** qui va vers un nouveau site ou porte des paramètres demande l'accord de l'élève
+  (« Ouvrir cette page ? »). Refusé : rien n'est ouvert et Phiby est prié de ne pas insister. Une nouvelle conversation repart de zéro. Une consigne
+  cachée dans une page ne peut donc plus faire envoyer des notes dans une adresse sans que l'élève la voie.
 - **Actions** (`WebElementPolicy`, testé) : jamais de saisie dans un mot de passe, un code à usage unique, un numéro de carte, un cryptogramme, un IBAN
   (type, nom, `autocomplete`, libellé) ; jamais de clic sur « acheter », « payer », « commander », « télécharger », « installer », « s'abonner »… ;
   texte saisi limité à 500 caractères. Le script de la page revérifie le type du champ au moment d'écrire.

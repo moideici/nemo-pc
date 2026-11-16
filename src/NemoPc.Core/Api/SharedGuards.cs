@@ -3,9 +3,11 @@ using NemoPc.Core.Storage;
 namespace NemoPc.Core.Api;
 
 public sealed record LeaseHolder(string Device, string DeviceId);
-/// <summary><c>Done</c> : la session de ce créneau est déjà faite sur un appareil du profil (voir <see cref="SlotPolicy"/>) — pas de verrou.</summary>
-public sealed record LeaseResponse(bool? Granted, LeaseHolder? Holder, DateTimeOffset? Until, bool? Done = null);
+/// <summary><c>Done</c> + <c>Confirmed</c> : la session de ce créneau est déjà faite sur un appareil du profil ET sa fin est vérifiée par le serveur
+/// (voir <see cref="SlotPolicy"/>) — pas de verrou. Un <c>Done</c> sans <c>Confirmed</c> (fin seulement annoncée) ne compte pas : on verrouille.</summary>
+public sealed record LeaseResponse(bool? Granted, LeaseHolder? Holder, DateTimeOffset? Until, bool? Done = null, bool? Confirmed = null);
 public sealed record ReleaseResponse(bool Released);
+public sealed record HeartbeatResponse(bool Ok);
 public sealed record EmergencyStatus(int UsedToday, int Max, int Minutes, int Remaining);
 public sealed record EmergencyUseResponse(bool? Allowed, int UsedToday, int Remaining, DateTimeOffset? Until);
 
@@ -47,9 +49,12 @@ public static class LockLease
             var response = await api.RequestLeaseAsync(sessionId, deviceId, endsAt, cts.Token, manual).ConfigureAwait(false);
             // Seul un « granted:false » EXPLICITE refuse ; une réponse sans le champ (serveur inattendu) = repli.
             if (response.Granted is null) return new LeaseResult(LeaseOutcome.Fallback, Detail: "réponse sans « granted »");
-            return response.Granted == true
-                ? new LeaseResult(LeaseOutcome.Granted)
-                : new LeaseResult(LeaseOutcome.Denied, response.Holder?.Device, Done: response.Done == true);
+            if (response.Granted == true) return new LeaseResult(LeaseOutcome.Granted);
+            // Revue sécurité tour 3 (C1) : « déjà faite » n'empêche le verrou que si la fin est CONFIRMÉE par le serveur. Un créneau annoncé
+            // « fait » sans confirmation (POST /api/slot/done de l'élève, vieux serveur) : on verrouille quand même, sans bail.
+            if (response.Done == true && response.Confirmed != true)
+                return new LeaseResult(LeaseOutcome.Fallback, Detail: "créneau annoncé fait sans confirmation du serveur");
+            return new LeaseResult(LeaseOutcome.Denied, response.Holder?.Device, Done: response.Done == true);
         }
         catch (Exception ex) when (ex is NemoApiException or OperationCanceledException or HttpRequestException)
         {
@@ -129,6 +134,42 @@ public static class EmergencyExits
         catch (Exception ex) when (ex is NemoApiException or OperationCanceledException or HttpRequestException)
         {
             return local.FocusBypassRemaining(now);
+        }
+    }
+}
+
+/// <summary>
+/// Signe de vie de l'appareil pendant un verrou (revue sécurité tour 3, M5) : <c>POST /api/lock/heartbeat {sessionId, deviceId, device:"pc"}</c>
+/// toutes les <see cref="Interval"/> tant que le verrou tient. Le serveur note dans le journal du créneau un silence de plus de 3 min (app tuée,
+/// réseau coupé, binaire remplacé) : c'est le seul contrôle que l'élève ne peut pas supprimer de son PC. Sans effet visible : jamais d'exception,
+/// jamais plus de <see cref="LockLease.Timeout"/> par envoi, erreurs ignorées (vieux serveur sans la route compris).
+/// </summary>
+public static class LockHeartbeat
+{
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
+
+    /// <summary>Un envoi ; vrai si le serveur l'a accepté.</summary>
+    public static async Task<bool> SendAsync(NemoApiClient api, string sessionId, string deviceId)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(LockLease.Timeout);
+            return (await api.LockHeartbeatAsync(sessionId, deviceId, cts.Token).ConfigureAwait(false)).Ok;
+        }
+        catch (Exception ex) when (ex is NemoApiException or OperationCanceledException or HttpRequestException or System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Envoie tout de suite, puis toutes les <paramref name="interval"/> (60 s par défaut) jusqu'à l'annulation de <paramref name="ct"/>.</summary>
+    public static async Task RunAsync(NemoApiClient api, string sessionId, string deviceId, CancellationToken ct, TimeSpan? interval = null)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            await SendAsync(api, sessionId, deviceId).ConfigureAwait(false);
+            try { await Task.Delay(interval ?? Interval, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
         }
     }
 }

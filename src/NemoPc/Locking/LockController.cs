@@ -86,6 +86,7 @@ internal sealed class LockController
         string? subject = null,
         string? exerciseServerUrl = null,
         Action? onGenerated = null,
+        string? exerciseSignInToken = null,
         Action<LockWindow, string>? onExerciseLink = null,
         Action? onHomeRequested = null,
         Func<DateTimeOffset, Task<EmergencyOutcome>>? requestPause = null,
@@ -103,7 +104,7 @@ internal sealed class LockController
         ResultsShown = false;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
-        var main = new LockWindow(locked: true, "Séance de révision") { ExerciseServerUrl = exerciseServerUrl };
+        var main = new LockWindow(locked: true, "Séance de révision") { ExerciseServerUrl = exerciseServerUrl, ExerciseSignInToken = exerciseSignInToken };
         main.SetLockEnd(session.EndsAt); // le lecteur de séance affiche le temps restant réel (PageLockContract)
         main.HomeRequested += () => onHomeRequested?.Invoke();
         if (onExerciseLink is not null) main.ExerciseOpenRequested += url => onExerciseLink(main, url);
@@ -122,9 +123,6 @@ internal sealed class LockController
         string? pageExitLabel = null, shownExitLabel = null;
         var pageExitAt = DateTimeOffset.MinValue;
         var confirming = false;
-        // La session a été finie SUR CETTE PAGE (résultat posté ou enregistré localement) : à la fin, on garde la page de
-        // résultats au lieu de tout fermer. Faux pour une fin venue d'ailleurs (verrou partagé libéré par un autre PC).
-        var finishedHere = false;
         // État affiché par le bandeau et les écrans secondaires (un écran branché en cours de route le reprend).
         string stageSubject = "", stageSpec = "";
         int answersCorrect = 0, answersWrong = 0, answerStreak = 0;
@@ -199,6 +197,12 @@ internal sealed class LockController
             if (session.WaitingRelease || session.AwaitingConfirmation)
             {
                 main.ShowNotice(session.ExitLabel(Now()), null, false);
+                return;
+            }
+            // Fin refusée par le serveur : on redit le refus (avant : « confirmation en attente… », faux, ou « Série pas finie »).
+            if (session.Refused)
+            {
+                main.ShowNotice(ReleaseRule.RefusedLabel(session.EndsAt), "Nouvelle série", offerFinish: false);
                 return;
             }
             Log.Info("« Retour à Claude » pendant le verrou : la session n'est pas finie, le verrou continue.");
@@ -679,9 +683,9 @@ internal sealed class LockController
                 }
                 return;
             }
-            finishedHere = true;
             CompletedExerciseId = shown;
             onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
+            main.SetLockEnd(session.EndsAt); // nouvelle fin annoncée : la page oublie un refus précédent, la vérification repart
             _ = ConfirmWithServerAsync(shown);
         }
         // Demande au serveur si la séance affichée est VRAIMENT finie (GET /api/session/:id/status) : seule une fin confirmée, de la séance
@@ -707,7 +711,10 @@ internal sealed class LockController
                     if (status is not null && (SessionStatusPolicy.Definitive(status) || status.Confirmed == true || ++pending > ConfirmMaxPending))
                     {
                         Log.Warn($"Séance {exerciseId} non confirmée par le serveur ({status.Reason ?? "pas la séance de ce verrou"}) : le PC reste verrouillé jusqu'à l'heure de fin.");
-                        main.ShowNotice($"Séance non validée par le serveur : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", "Nouvelle série", offerFinish: false);
+                        session.OnServerRefused(); // plus d'« en attente » : ni dans la barre, ni par « Retour », ni comme séance faite à la fin
+                        shownExitLabel = null;
+                        main.ShowNotice(ReleaseRule.RefusedLabel(session.EndsAt), "Nouvelle série", offerFinish: false);
+                        main.SetLockEnd(session.EndsAt, null, new PageLockContract.Refusal(status.Reason)); // la page dit le même refus (refused:{reason})
                         return;
                     }
                     await Task.Delay(ConfirmRetryDelay);

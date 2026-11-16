@@ -42,6 +42,12 @@
     <EmbeddedResource Include="Assets\decors.json.gz" LogicalName="decors.json.gz" />
   </ItemGroup>
 
+  <!-- Revue sécurité tour 3 (M4) : empreinte des fichiers du surveillant, calculée par la CI APRÈS sa publication et passée ici
+       (-p:NemoHelperDigest=…, voir pc-build.yml). L'app la compare aux fichiers présents avant toute invite UAC (Focus/HostsBlocker). -->
+  <ItemGroup Condition="'$(NemoHelperDigest)' != ''">
+    <AssemblyMetadata Include="NemoHelperDigest" Value="$(NemoHelperDigest)" />
+  </ItemGroup>
+
   <ItemGroup>
     <Resource Include="Assets\Fonts\*.ttf" />
     <Resource Include="app.ico" />

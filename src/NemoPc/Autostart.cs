@@ -22,9 +22,11 @@ internal static class Autostart
         if (!enabled)
         {
             RunSchtasks($"/Delete /TN \"{TaskName}\" /F");
+            RunSchtasks($"/Delete /TN \"{Watchdog.TaskName}\" /F");
             RemoveLegacyRunKey();
             return;
         }
+        EnsureGuard();
 
         var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Chemin de l'application inconnu.");
         var xmlPath = Path.Combine(Path.GetTempPath(), $"nemopc-task-{Guid.NewGuid():N}.xml");
@@ -45,6 +47,39 @@ internal static class Autostart
         finally
         {
             try { File.Delete(xmlPath); } catch (IOException) { /* fichier temporaire, tant pis */ }
+        }
+    }
+
+    /// <summary>
+    /// La garde du verrou (voir <see cref="Watchdog"/>) : 2e tâche planifiée qui relance l'app tuée pendant un créneau. Créée avec le démarrage
+    /// automatique et vérifiée à chaque lancement ; jamais bloquant (un échec est journalisé, le démarrage avec Windows reste en place).
+    /// </summary>
+    public static void EnsureGuard()
+    {
+        try
+        {
+            if (RunSchtasks($"/Query /TN \"{Watchdog.TaskName}\"").ExitCode == 0)
+            {
+                RunSchtasks($"/Change /TN \"{Watchdog.TaskName}\" /ENABLE"); // suspendue par une installation interrompue : réactivée
+                return;
+            }
+            var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Chemin de l'application inconnu.");
+            var xmlPath = Path.Combine(Path.GetTempPath(), $"nemopc-garde-{Guid.NewGuid():N}.xml");
+            File.WriteAllText(xmlPath, Watchdog.TaskXml(exe, CurrentUser()), System.Text.Encoding.Unicode);
+            try
+            {
+                var result = RunSchtasks($"/Create /TN \"{Watchdog.TaskName}\" /XML \"{xmlPath}\" /F");
+                if (result.ExitCode == 0) Log.Info("Garde du verrou en place (relance de l'app si elle est arrêtée pendant un créneau).");
+                else Log.Warn("Garde du verrou impossible à créer : " + result.Output.Trim());
+            }
+            finally
+            {
+                try { File.Delete(xmlPath); } catch (IOException) { }
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            Log.Warn("Garde du verrou impossible à créer : " + ex.Message);
         }
     }
 

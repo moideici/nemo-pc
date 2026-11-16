@@ -382,3 +382,68 @@ public class ReleaseEnvironmentTests
     public void Le_dossier_de_donnees_ne_se_redirige_pas_en_Release() =>
         Assert.Null(DevFlags.Environment("NEMO_PC_DATA", allowed: false, _ => @"C:\jetable"));
 }
+
+/// <summary>Revue sécurité tour 3 (M4) : l'empreinte des fichiers du surveillant, gravée dans NemoPc.exe par la CI et contrôlée avant l'invite UAC.</summary>
+public class HelperDigestTests
+{
+    [Fact]
+    public void Meme_calcul_que_la_CI_et_install_ps1()
+    {
+        // Vecteur calculé par le code PowerShell d'install.ps1 (et de pc-build.yml) sur ces mêmes empreintes : les trois calculs doivent coïncider.
+        var digest = HelperDigest.FromHashes(new Dictionary<string, string>
+        {
+            ["NemoPcHostsHelper.exe"] = "BB11", ["NemoPcHostsHelper.dll"] = "cc22", ["sub/X.json"] = "dd33"
+        });
+        Assert.Equal("2adbea5694f8480a86cd9175880959e7b68ba4c8c960feaf7d26b26e73aa4343", digest);
+        Assert.Equal(digest, HelperDigest.FromHashes(new Dictionary<string, string>
+        {
+            [@"sub\x.json"] = "DD33", ["nemopchostshelper.dll"] = "CC22", ["NemoPcHostsHelper.exe"] = "bb11"
+        }));
+    }
+
+    [Fact]
+    public void Un_fichier_change_change_l_empreinte()
+    {
+        var files = new Dictionary<string, byte[]> { ["NemoPcHostsHelper.exe"] = [1, 2, 3], ["NemoPcHostsHelper.dll"] = [4] };
+        var before = HelperDigest.Compute(files);
+        files["NemoPcHostsHelper.dll"] = [5];
+        Assert.NotEqual(before, HelperDigest.Compute(files));
+        files["NemoPcHostsHelper.dll"] = [4];
+        files["en-trop.dll"] = [];
+        Assert.NotEqual(before, HelperDigest.Compute(files));
+    }
+
+    [Fact]
+    public void Pas_d_invite_UAC_pour_un_surveillant_different_ou_un_build_livre_sans_empreinte()
+    {
+        Assert.True(HelperDigest.Decide("ABC", "abc", releaseBuild: true).Allowed);
+        Assert.False(HelperDigest.Decide("abc", "abd", releaseBuild: true).Allowed);
+        Assert.False(HelperDigest.Decide(null, "abc", releaseBuild: true).Allowed);
+        Assert.True(HelperDigest.Decide("", "abc", releaseBuild: false).Allowed); // build local de développement
+    }
+
+    [Fact]
+    public void Lecture_en_memoire_du_dossier_du_surveillant()
+    {
+        using var dir = new TempDir();
+        var helper = Path.Combine(dir.Path, "hosts-helper");
+        Directory.CreateDirectory(Path.Combine(helper, "sub"));
+        File.WriteAllBytes(Path.Combine(helper, "NemoPcHostsHelper.exe"), [1]);
+        File.WriteAllBytes(Path.Combine(helper, "sub", "a.json"), [2]);
+        var files = HelperDigest.ReadFolder(helper);
+        Assert.Equal(["NemoPcHostsHelper.exe", "sub/a.json"], files.Keys.OrderBy(k => k, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void La_CI_grave_l_empreinte_apres_avoir_publie_le_surveillant()
+    {
+        var root = TestPaths.RepoRoot();
+        var yml = File.ReadAllText(Path.Combine(root, ".github", "workflows", "pc-build.yml"));
+        var helper = yml.IndexOf("dotnet publish src/NemoPc.HostsHelper", StringComparison.Ordinal);
+        var app = yml.IndexOf("dotnet publish src/NemoPc/NemoPc.csproj", StringComparison.Ordinal);
+        Assert.True(helper > 0 && app > helper, "le surveillant est publié AVANT l'app");
+        Assert.Contains("-p:NemoHelperDigest=$helperDigest", yml);
+        Assert.Contains("--expect-digest $helperDigest", File.ReadAllText(Path.Combine(root, "scripts", "install.ps1")));
+        Assert.Contains("NemoHelperDigest", File.ReadAllText(Path.Combine(root, "src", "NemoPc", "NemoPc.csproj")));
+    }
+}

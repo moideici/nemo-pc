@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 16/11/2026 (Phiby : web et formats)
+Dernière mise à jour: 16/11/2026 (mise à jour en un clic, sans gh)
 
 ## Sommaire
 
@@ -17,6 +17,8 @@ Dernière mise à jour: 16/11/2026 (Phiby : web et formats)
 - [Concentration et blocage des sites](#concentration-et-blocage-des-sites)
 - [Limites](#limites-à-connaître)
 - [Sécurité du PC](#sécurité-du-pc-15112026)
+  - [Verrou inviolable (revue du 16/11/2026)](#verrou-inviolable-revue-sécurité-du-16112026)
+  - [Première fenêtre UAC : seulement après une installation officielle](#première-fenêtre-uac--seulement-après-une-installation-officielle)
 - [Installer et mettre à jour](#installer)
 - [Développement](#développement)
 - [Structure](#structure)
@@ -44,7 +46,7 @@ verrou, démarrage auto) est en C#.
 | Brique | Dépôt | Rôle | Mise à jour |
 |---|---|---|---|
 | Serveur + site (Cloudflare) | moideici/nemo-https | MCP, cours, planning, API | automatique par la CI à chaque fusion sur `master` |
-| App PC Windows | moideici/nemo-pc | surveillance et blocage, sessions sur le PC | `scripts/install.ps1` (dernier build CI) |
+| App PC Windows | moideici/nemo-pc | surveillance et blocage, sessions sur le PC | bouton « Installer » de l'app (build CI publié sur le serveur) ; première installation : `scripts/install.ps1` |
 | App Android | moideici/nemo-app | app téléphone | `scripts/update-app.ps1` (dernier APK construit par la CI) |
 | Charte + architecture | moideici/nemo-docs | identité visuelle, vue d'ensemble (`ARCHITECTURE.md`) | n/a |
 
@@ -78,6 +80,12 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   l'événement `exit`) : « Fini : sortie dans 4:32 », « Fini : confirmation du serveur en attente… » ; la page reçoit l'heure de sortie
   (`NEMO_LOCK.release: 2`, `releaseAt`). Une session faite sur un autre appareil libère seulement si le créneau est **confirmé** par
   le serveur (`Slots.ConfirmedDone`, `sinceConfirmedMs`). Ancien serveur (route absente) : jamais confirmé, verrou jusqu'à l'heure de fin.
+  **Fin refusée** (raison définitive `arretee`, `trop-rapide`, `reponses-manquantes`, `confirmed: true` d'une autre séance, ou 12 réponses
+  « en cours ») : `LockSession.OnServerRefused` — plus d'« en attente » ; avis « Séance non validée par le serveur : le PC reste verrouillé
+  jusqu'à HH:mm. » avec « Nouvelle série », redit par « Retour » ; la fin du créneau compte alors comme `SlotEnded` (ni « bravo », ni
+  « fait partout »). Une nouvelle série finie relance la vérification. La page reçoit le même refus (`NEMO_LOCK.refused: { reason }` / `nemo:lock` `detail.refused`, `PageLockContract`, nemo-https `fix/verrou-refus-page`) :
+  « Séance non validée : sortie à HH:MM » + raison courte, au lieu de « confirmation en attente » ; une nouvelle série finie l'efface. Avant (constat du 16/11/2026) : « Retour » ré-affichait
+  « Fini : confirmation du serveur en attente… » jusqu'à la fin du créneau.
 - **Horloge** : pendant un verrou, le temps est compté par un compteur monotone (`LockClock`, `Environment.TickCount64`) ; changer
   l'heure de Windows ne le raccourcit plus. Le planificateur suit l'heure du serveur (`serverTime` du sync) quand le PC dérive de plus
   de 2 min (`ServerClock`).
@@ -145,7 +153,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   réclame annonce, la pré-construction a lieu dans tous les cas).
 - **Relier sans copier le jeton** : Paramètres → « code de liaison » (affiché sur le site, valable 5 min, à usage unique) remplit l'adresse et le jeton.
 - **Mise à jour** : au lancement, l'app compare sa version (`version.txt`) à `GET /api/version` ; une notification et une carte de l'accueil préviennent
-  (« nouvelle version » ou « mise à jour nécessaire »). La version s'affiche en bas de la fenêtre principale.
+  (« Une mise à jour est prête » ou « Mise à jour nécessaire ») avec un bouton **Installer** qui fait tout, sans outil de développeur (voir
+  [Mise à jour en un clic](#mise-à-jour-en-un-clic-16112026)). La version s'affiche en bas de la fenêtre principale.
 - **« Ce qu'on a vu aujourd'hui » (17/10/2026)** : sur l'accueil, le champ est **pré-rempli avec le cahier de texte** de tes profs (`GET /api/me/taught`, relu toutes les 5 min) ; tu le corriges
   ou le complètes, et il part avec la demande : argument `vu:` de la commande, paramètre `seen` du brief, qui s'en sert pour choisir les passages de ton cours (la FIN du cours, le plus récent, à défaut — les
   cours sont des monolithes, voir nemo-https `docs/pertinence-sessions.md`). Une fois corrigé à la main, il n'est plus réécrit. Valable pour « Lancer ma session », « Revoir aujourd'hui » et « Approfondir ».
@@ -475,6 +484,7 @@ Règles décidées avec l'élève (elles remplacent « double écran des tâches
 - **Écran jamais libre** : la couverture de l'écran n'est retirée qu'une fois la page de la 2e fenêtre **chargée** (3 essais de 20 s au plus, 2 s d'écart ; sinon tout est regroupé sur l'écran principal). Pendant un chargement, le plan n'en relance pas d'autre (`DocsWindow.Busy`) ; un chargement remplacé se termine aussitôt au lieu de laisser attendre 20 s (bug du 15/11 : au redémarrage, le 1er chargement échouait, un 2e le remplaçait et l'ouverture abandonnait). Une fenêtre masquée par la pause n'est jamais réaffichée par un recalage.
 - **Écrans qui bougent en pleine séance** (branchés, débranchés, résolution, écran principal changé) : l'événement Windows arrive sur un autre fil et en rafale ; il est repassé sur le fil des fenêtres et regroupé (400 ms). La question garde son écran tant qu'il existe, sinon elle passe sur l'écran principal restant (`ScreenLayout.ResolveMain`) ; puis le plan et les couvertures sont refaits.
 - **Fenêtres calées au pixel** : chaque fenêtre retrouve son écran par son nom à chaque recalage (`ScreenFit`, jamais des bornes périmées) et se recale après un changement d'échelle (`OnDpiChanged`). Avant, une fenêtre passée sur un écran à 125 % ou 150 % pouvait dépasser de l'écran : bas de page invisible et défilement hors d'atteinte.
+- **Fenêtres ordinaires dans l'écran** (« Réviser maintenant », révision du jour, planning… ; `ScreenLayout.FitInside`, `WindowFitTests`) : une fois posée, une fenêtre centrée est ramenée entière dans la zone utile de son écran (jamais plus grande, jamais au-dessus). Essai réel du 16/11/2026 sur un écran 1920 × 1080 à 150 % (1280 × 688 unités utiles) : la fenêtre de 1100 × 820 centrée commençait à −111 px, barre de titre (fermer, réduire) et bandeau (Accueil, « 2 écrans ») hors de l'écran. Les fenêtres de travail cachées (hors écran, placement manuel) ne bougent pas. Journal : « Fenêtre « … » ramenée dans l'écran : avant -> après ».
 - **Étapes après un problème** : chaque nouveau document repart en « page ordinaire » et redit lui-même s'il est une tâche complexe ; avant, la fenêtre des documents restait ouverte sur les étapes suivantes.
 - **Annonce rattachée au document** (`WorkspaceTracker` ; essai réel du 15/11, 0.1.109 : la 2e fenêtre affichait une copie complète du problème au lieu des documents). L'annonce `workspace` n'est retenue que si elle vient du document affiché (adresse sans l'ancre, `WebMessageReceived.Source`) ; la remise à zéro se fait à la naissance du document (`ContentLoading`, synchrone, toujours avant ses scripts ; avant : `BeginInvoke` depuis `NavigationStarting`, qui pouvait passer après l'annonce) ; l'ancienne page qui dit « single » en se fermant est ignorée ; et **« problem » tient pour tout le document** : sur une page de problème, le gabarit commun de nemo-https (`interface/main.js`) annonce « single » APRÈS le lecteur (`problem.js`), ce qui suffisait à faire passer la 2e fenêtre en « outils ».
 - **Machine à états de la 2e fenêtre** (`SideWindowPlanner`, logique pure, `SideWindowTests`) : fermée / ouverture / chargement / prête ; au plus une fenêtre, sur l'écran du plan, au rôle du plan ; pendant un chargement on attend (la fenêtre est occupée dès le changement de rôle) ; un chargement raté laisse tout dans la page, remet la couverture et réessaie 10 s plus tard ; un chargement qui finit tard refait le plan. **La page principale ne passe en « work » (énoncé ou outils sur l'autre écran) qu'une fois la 2e fenêtre prête au bon rôle** : avant, l'élève lisait « Énoncé et documents sur l'autre écran » devant un écran encore vide. Pendant l'ouverture, la couverture reste DEVANT la fenêtre qui charge.
@@ -617,7 +627,14 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
 
 ## Autorisations automatiques limitées au connecteur Nemo (16/11/2026)
 
-Pour qu'une session se construise sans personne devant l'écran (verrou programmé, préconstruction cachée), le script envoyé avec le prompt (`ClaudeBuildPrompt.AutoAllowScript`) clique « Toujours autoriser » (sinon « Autoriser une fois », « Confirmer ») pendant 30 minutes. Il ne le fait plus que si la demande d'autorisation (la boîte qui contient aussi un bouton de refus) nomme le connecteur **nemo** ou un outil propre à Nemo (`publish_session`, `prepare_full_session`, `wait_for_result`…) : une demande d'un autre connecteur (messagerie, Drive…), qu'une consigne cachée dans un cours pourrait déclencher, n'est jamais acceptée. Chaque clic et chaque demande ignorée sont notés dans la console de la page et dans `window.__nemoAutoAllowLog`. Revue « génération IA » du 15/11/2026, point M6.
+Pour qu'une session se construise sans personne devant l'écran (verrou programmé, préconstruction cachée), le script envoyé avec le prompt (`ClaudeBuildPrompt.AutoAllowScript`) clique « Autoriser une fois » (ChatGPT : « Confirmer ») pendant 30 minutes. **Jamais « Toujours autoriser »** (une autorisation permanente survivrait à la séance), jamais « Refuser ».
+
+Il ne clique que si la demande vient du connecteur **nemo**, reconnu par la **structure** de la boîte, pas par une recherche dans tout son texte (revue sécurité du 16/11/2026, M6 : avant, un connecteur `nemo-mail` ou l'appel d'un autre outil dont les arguments citaient « Nemo » passait) :
+- seul l'**en-tête** de la boîte compte : ses 4 premiers éléments de texte, avant tout bloc d'arguments (`pre`, `code`, `details`, `table`, `dl`, champs). Les arguments de l'appel ne sont jamais lus ;
+- si le titre nomme un connecteur (« … de X ? », « … from X »), X doit valoir exactement `nemo` (« de nemo-mail » ou « de Gmail » : refusé, même si la suite cite Nemo) ;
+- sinon, l'un des 2 premiers éléments doit valoir exactement `nemo`, un outil propre à Nemo (`publish_session`, `prepare_full_session`, `wait_for_result`…) ou `nemo: outil`.
+
+Une demande non reconnue est laissée à l'élève. Chaque clic et chaque demande ignorée sont notés dans la console de la page et dans `window.__nemoAutoAllowLog`. Limite : si claude.ai change sa boîte (titre sans nom de connecteur, outil dans un bloc `code`), l'auto-autorisation s'abstient et la construction attend un clic ; elle ne devient jamais plus permissive.
 
 ## Concentration et blocage des sites
 
@@ -646,7 +663,8 @@ Les limites quotidiennes par site ou application et leur méthode de décompte s
 C'est un **verrou à friction**, pas une prison : il maintient la fenêtre au premier plan sur chaque écran, mais
 Ctrl+Alt+Suppr, le Gestionnaire des tâches et le mode sans échec restent possibles sur un compte administrateur.
 Le vrai rempart serait un compte Windows standard dont quelqu'un d'autre détient le mot de passe administrateur.
-Blocage des touches Win/Alt+Tab et relance automatique si l'app est tuée : phase suivante.
+Blocage des touches Win/Alt+Tab : phase suivante. Relance si l'app est tuée pendant un créneau : la garde `NemoPcGarde` (voir
+[Verrou inviolable](#verrou-inviolable-revue-sécurité-du-16112026)).
 
 ## Sécurité du PC (15/11/2026)
 
@@ -737,8 +755,72 @@ son arbre (un descendant pouvait être un outil ou un processus protégé).
   par un administrateur. Les variables d'environnement de l'utilisateur ne s'appliquent pas à une tâche SYSTEM.
 - Zen et les navigateurs qui ignorent ces stratégies restent couverts seulement par l'extension `zen-extension/`.
 - `hog-exceptions.txt` est modifiable par l'élève (il peut y mettre un jeu).
-- L'app tourne sous le compte de l'élève : il peut la tuer (Gestionnaire des tâches). La relance automatique et la détection côté serveur d'un
-  PC muet pendant un créneau relèvent du lot « verrou ».
+- L'app tourne sous le compte de l'élève : il peut la tuer (Gestionnaire des tâches). Depuis le 16/11/2026, la garde la relance pendant un
+  créneau et le serveur note un PC muet (voir ci-dessous) ; l'élève peut encore supprimer la garde, mais pas le constat côté serveur.
+
+### Verrou inviolable (revue sécurité du 16/11/2026)
+
+Revue « tour 3 », points C1, C3, M4, M5 et M6 côté PC (le serveur, nemo-https, porte la même revue : fin confirmée, durée liée au créneau).
+
+- **Un créneau « fait » sans confirmation ne dispense plus du verrou (C1).** Avant, un `POST /api/slot/done` envoyé avec le jeton de l'élève
+  (ou une fin annoncée par un autre PC) suffisait : le PC ne verrouillait plus. Désormais `SlotPolicy.Decide` ne saute le créneau que si le
+  serveur le dit **confirmé** (`confirmed: true` et `sinceConfirmedMs`) ; un créneau seulement « fait » se traite comme un créneau ordinaire
+  (son lien s'il en a un, sinon une génération ici). Un bail refusé avec `done: true` sans `confirmed: true` (ancien serveur, fin annoncée)
+  donne un verrou quand même (`LeaseOutcome.Fallback`). Une fin annoncée par un autre PC (`activeLock.completedAt`) est revérifiée sur le
+  créneau partagé avant de renoncer au verrou.
+- **Serveur figé (C3).** En Release, l'adresse du serveur doit être en `https://` (réglages, code de liaison, `config.json` relu au démarrage :
+  une adresse `http://` enregistrée fait revenir la fenêtre de réglages) ; `http://` reste permis dans un build Debug (serveur local). Les
+  réglages restent en lecture seule pendant un verrou. Nouveau : un verrou interrompu (app tuée, PC redémarré) puis repris garde le serveur de
+  **son début** (`ResumableSession.ServerUrl`, `AppConfig.PinnedServerForResume`) : tuer l'app, pointer `config.json` vers son propre serveur
+  et la relancer ne fait plus confirmer la fin par ce serveur.
+- **Garde du verrou (M5).** Une 2e tâche planifiée, `NemoPcGarde` (utilisateur courant, sans élévation), lance `NemoPc.exe --watchdog` toutes
+  les **2 min**. L'app tourne déjà : ce lancement se tait et s'arrête. Elle ne tourne pas : elle n'est relancée que **pendant un créneau du
+  planning en cache (ou 10 min avant), ou s'il y a un verrou interrompu à reprendre** (`Watchdog.ShouldRelaunch`) ; en dehors, « Quitter »
+  reste respecté. La tâche est créée avec le démarrage automatique, vérifiée (et réactivée) à chaque lancement, suspendue par `install.ps1`
+  pendant la copie, supprimée avec le démarrage automatique et par `uninstall.ps1`.
+- **Signe de vie (M5).** Pendant tout le verrou, l'app envoie `POST /api/lock/heartbeat {sessionId, deviceId, device:"pc"}` (jeton du PC)
+  dès le début puis toutes les **60 s** (`LockHeartbeat`), sans jamais bloquer ni prévenir l'élève (4 s au plus par envoi, erreurs et ancien
+  serveur ignorés). Le serveur note dans le journal du créneau un appareil muet plus de 3 min : c'est le seul contrôle que l'élève ne peut pas
+  supprimer de son PC.
+- **Séance jouée connectée (C2 côté serveur).** Le serveur ne confirme la fin d'une séance de créneau que si ses résultats ont été postés par
+  l'élève **connecté**. La première page d'exercice que le verrou ouvre porte donc le jeton (`?key=`, `ExerciseSignIn.WithKey`, seulement vers
+  une page `/exercise/` ou `/fiche/` du serveur configuré) : le serveur pose le cookie de session et revient aussitôt à l'adresse sans le jeton.
+  L'adresse est masquée dans le journal (`DiagnosticReport.Redact`).
+- **Auto-autorisation stricte et Phiby (M6).** Voir [Autorisations automatiques](#autorisations-automatiques-limitées-au-connecteur-nemo-16112026).
+  Phiby : après la lecture d'un contenu non fiable (page web, résultat de recherche, document, écran, presse-papiers, cours), `web_ouvrir`
+  vers une adresse **nouvelle** (autre site, ou adresse avec des paramètres, qui n'a pas été vue telle quelle comme résultat de recherche ou
+  lien d'une page lue) demande l'accord de l'élève (« Ouvrir cette page ? ») ; refusé, rien n'est ouvert (`WebOpenPolicy`).
+- **Surveillant contrôlé avant l'invite UAC (M4).** La CI publie le surveillant d'abord, calcule l'empreinte de l'ensemble de ses fichiers et
+  la grave dans `NemoPc.exe` (`-p:NemoHelperDigest=…`, `HelperDigest`). Avant toute fenêtre UAC, l'app relit les fichiers du surveillant en
+  mémoire : empreinte différente, ou build livré sans empreinte (construit hors CI) → **pas d'invite** (journal : « NON lancé avec
+  élévation »). L'empreinte est passée au surveillant élevé (`--expect-digest`, aussi par `install.ps1`), qui la recalcule sur les octets
+  qu'il copie dans `%ProgramFiles%` : un fichier échangé entre le contrôle et la copie est refusé (code 20).
+
+**Ce qui reste (honnêtement).**
+- M4 : `NemoPc.exe` est dans le même dossier modifiable que le surveillant. Qui peut remplacer le surveillant peut aussi remplacer `NemoPc.exe`
+  (avec une empreinte à sa convenance) ; l'invite UAC affiche « éditeur inconnu » dans tous les cas. Le contrôle ferme l'échange du seul
+  surveillant (ou de sa DLL) et la course entre contrôle et copie, pas un remplacement complet. Il reste aussi une petite fenêtre entre le
+  contrôle de l'app et le démarrage de l'exécutable élevé : un exécutable échangé à cet instant tourne en administrateur (il ne fera pas le
+  contrôle). Vraie parade : signature Authenticode vérifiée avant l'élévation, et première installation du surveillant par le parent.
+- M5 : la garde est une tâche au nom de l'élève, qu'il peut supprimer ; `plan-cache.json` et `state.json` restent modifiables par lui (la garde
+  peut donc être trompée). Le constat serveur (« appareil muet ») ne peut pas l'être ; il n'y a pas encore de notification au parent.
+- C3 : `state.json` est sous le contrôle de l'élève (DPAPI au nom de son compte) : effacer l'état du verrou interrompu supprime aussi le serveur
+  épinglé. Le serveur de production n'est pas épinglé en dur côté PC (un autre serveur https reste réglable hors verrou).
+- M6 : la confirmation Phiby ne couvre que `web_ouvrir` ; `web_saisir` dans un formulaire d'une page déjà ouverte reste possible avec le droit
+  « Piloter des pages » (déjà limité : jamais de mot de passe ni de donnée personnelle).
+
+### Première fenêtre UAC : seulement après une installation officielle
+
+La fenêtre UAC « NemoPcHostsHelper.exe, éditeur inconnu » donne les droits **administrateur puis SYSTEM** au programme qu'elle lance. Elle
+vient d'un dossier que l'élève (et tout programme qui tourne sous son compte) peut modifier, et le programme n'est pas signé. Donc :
+
+1. **N'accepter la première fenêtre UAC qu'après une installation fraîche depuis le canal officiel** : `scripts\install.ps1` lancé par le
+   parent (il télécharge le build de la CI de `moideici/nemo-pc` avec `gh` et vérifie chaque fichier contre `manifest.json`), jamais depuis un
+   exécutable reçu autrement (clé USB, pièce jointe, dossier partagé).
+2. Idéalement, l'installer **pendant que le parent est devant le PC**, juste après le téléchargement, puis vérifier dans
+   `%ProgramFiles%\NemoPc\logs\hosts-helper.log` la ligne « Surveillant installé et actif ».
+3. Une invite UAC Nemo **inattendue** (aucune installation ni mise à jour en cours) : la refuser et réinstaller depuis le canal officiel.
+4. Sur un compte élève **standard** (recommandé), c'est le parent qui tape le mot de passe administrateur : il choisit donc à chaque fois.
 
 ### Migration de l'installation existante (avant le 15/11/2026)
 
@@ -774,12 +856,29 @@ Le workflow tourne sur `windows-latest`, sur **push**, **pull request** ou décl
 (SHA-256 de chaque fichier), que le script vérifie avant d'installer. Les artefacts de `main` sont conservés **14 jours** (3 pour les autres
 branches) ; au-delà, le script signale l'échec sans arrêter l'app installée : il faut un nouveau build CI disponible.
 
-**Pour mettre à jour**, deux moyens. Le bouton **Mettre à jour** de la carte « Nouvelle version disponible » de l'accueil (et la notification, un clic dessus) copie
-`scripts\install.ps1` — livré à côté de l'exécutable — dans le dossier temporaire, le lance **sans fenêtre** (PowerShell caché, option `-Silent`, installation dans le dossier de l'app en cours) puis quitte l'app ;
-le script télécharge le dernier artefact CI avec `gh` et relance Nemo. L'élève confirme avant ; refusé pendant un verrou ; sans `gh` (ou non connecté), un message explique quoi faire
-(`winget install GitHub.cli`, `gh auth login`) et rien n'est touché (`SelfUpdater.cs`). Sinon, relance exactement le même script à la main.
-Options vérifiées dans `scripts/install.ps1` : `-Run <id>` (un build précis), `-InstallDir <dossier>` (autre destination), `-NoStart` (ne lance pas l'app à la fin).
+**Pour mettre à jour**, le bouton **Installer** de l'accueil (ou un clic sur la notification) suffit : voir [Mise à jour en un clic](#mise-à-jour-en-un-clic-16112026).
+`scripts\install.ps1` à la main (avec `gh`) reste le chemin de la **première installation** et des développeurs.
+Options vérifiées dans `scripts/install.ps1` : `-Source <dossier>` (paquet déjà téléchargé et extrait, sans `gh` : ce que lance le bouton), `-Run <id>` (un build précis), `-InstallDir <dossier>` (autre destination), `-NoStart` (ne lance pas l'app à la fin), `-Silent` (sans fenêtre, résultat annoncé au démarrage suivant).
 Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
+
+### Mise à jour en un clic (16/11/2026)
+
+Revue du tour 2, C1 : l'élève bloqué par « Mise à jour nécessaire » n'a plus besoin de GitHub CLI.
+1. **CI** (`pc-build.yml`, job `publish`, `main` seulement) : le dossier construit (avec `manifest.json`) est compressé en `nemo-pc-win-x64.zip` et envoyé dans le
+   bucket R2 `nemo-releases` du serveur, avec `pc/<version>/release.json` (`version`, `sha256`, `size`) puis `pc/latest.json`. Le jeton Cloudflare
+   (secret `CLOUDFLARE_API_TOKEN`, conseillé : jeton R2 « Object Read & Write » limité à ce bucket, avec le secret `CLOUDFLARE_ACCOUNT_ID`) n'est donné qu'à l'étape d'envoi ; sans lui, rien n'est publié.
+2. **Bouton « Installer »** (`SelfUpdater.cs`, logique testée dans `NemoPc.Core/Api/ServerUpdate.cs`) : `GET /api/app/pc/latest` avec le jeton du PC ;
+   refuse une version qui n'est pas plus récente ; demande confirmation ; télécharge `GET /api/app/pc/download/<version>` dans
+   `%TEMP%\nemo-pc-update\<version>` en vérifiant **taille et SHA-256** (fichier effacé au moindre écart) ; extrait le zip (chemins hors du dossier refusés) ;
+   lance le `scripts\install.ps1` **du paquet vérifié** avec `-Source` et `-Silent` (PowerShell caché), puis quitte. Refusé si une séance verrouillée commence pendant le téléchargement.
+3. **Le script** revérifie chaque fichier contre `manifest.json`, garde l'ancienne version (`.previous`) et la remet en place si la nouvelle ne démarre pas ;
+   une fenêtre UAC n'apparaît que si le surveillant du blocage de sites change (modèle du 15/11 inchangé). Le résultat est annoncé au démarrage suivant.
+4. **Messages** : ni `gh`, ni `PowerShell`, ni `install.ps1` devant l'élève. Serveur injoignable, PC plus relié, trop de demandes : une phrase claire.
+   Si le serveur ne propose aucune version (404/503) et que `gh` est installé (poste de développeur), l'ancien chemin par `gh` est proposé ; sinon
+   « Demande à ton parent… ».
+
+Limites : le zip n'est pas signé Authenticode ; l'ancre de confiance est le serveur Nemo en HTTPS, joint avec le jeton du PC. Une app installée
+**avant** cette version garde l'ancien bouton (par `gh`) : la première mise à jour vers celle-ci se fait une fois avec `scripts\install.ps1`.
 
 **Mise à jour silencieuse et retour en arrière (06/11/2026, contrôle corrigé le 15/11/2026).** Avant de copier la nouvelle version, le script garde l'ancienne dans `<dossier d'installation>.previous`. Après le lancement, il vérifie que l'interface `NemoPc.exe` **lancée après l'installation** tourne encore 25 secondes plus tard (le surveillant n'est plus compté) ; sinon (ou si la copie échoue), il remet l'ancienne version en place, la relance et sort avec le code 3. Dans tous les cas il écrit `%LOCALAPPDATA%\NemoPc\update-result.json` (`ok`, `message`, `version`) : au démarrage suivant, l'app l'annonce par une notification (« Nemo PC est à jour » ou « Mise à jour annulée ») puis l'efface (`SelfUpdater.AnnounceResult`, logique pure `UpdateResult` dans `SelfUpdate.cs`, testée dans `SilentUpdateTests`). Lancé à la main, `install.ps1 -Silent` fait pareil sans fenêtre.
 

@@ -118,6 +118,9 @@ internal sealed class SettingsWindow : Window
         };
     }
 
+    /// <summary>Build livré : https:// seulement (revue sécurité tour 3, C3).</summary>
+    private const string InvalidServerMessage = "Adresse du serveur invalide (https:// obligatoire).";
+
     private void Fail(string text) => Charte.SetStatus(_status, StatusKind.Error, text);
 
     /// <summary>Échange le code de liaison contre le jeton, remplit les champs ; l'élève n'a plus qu'à enregistrer.</summary>
@@ -128,10 +131,10 @@ internal sealed class SettingsWindow : Window
             Fail("Ce code n'est pas valide (8 caractères, ex. ABCD-EFGH).");
             return;
         }
-        var server = AppConfig.NormalizeServerUrl(_url.Text);
+        var server = AppConfig.NormalizeServerUrl(_url.Text, BuildFlags.DevToolsAllowed);
         if (server is null)
         {
-            Fail("Adresse du serveur invalide.");
+            Fail(InvalidServerMessage);
             return;
         }
         _link.IsEnabled = false;
@@ -159,11 +162,11 @@ internal sealed class SettingsWindow : Window
 
     private AppConfig? Read()
     {
-        var url = AppConfig.NormalizeServerUrl(_url.Text);
+        var url = AppConfig.NormalizeServerUrl(_url.Text, BuildFlags.DevToolsAllowed);
         var token = AppConfig.ExtractToken(_token.Password);
         if (url is null)
         {
-            Fail("Adresse du serveur invalide.");
+            Fail(InvalidServerMessage);
             return null;
         }
         if (token.Length == 0)

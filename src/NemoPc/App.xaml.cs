@@ -38,14 +38,16 @@ namespace NemoPc;
 /// « --apply-hosts » (interne, voir HostsBlocker) est intercepté encore plus tôt, dans Program.cs, avant
 /// toute initialisation WPF — jamais vu ici.
 /// </summary>
-internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null, string? TestLimits = null, int? TestFreeSeconds = null)
+internal sealed record Options(bool Dev, bool Tray, int? TestLockSeconds, string? TestUrl, int? SelfCompleteMs, bool TestPrewarm, string? CacheReserveUrl, string? Preview = null, string? Shot = null, string? Theme = null, string? TestLimits = null, int? TestFreeSeconds = null, bool Watchdog = false)
 {
     public static Options Parse(string[] rawArgs)
     {
         var args = Core.Startup.DevFlags.Filter(rawArgs, BuildFlags.DevToolsAllowed);
         string? Value(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         int? Int(string name) => int.TryParse(Value(name), out var n) ? n : null;
-        return new Options(args.Contains("--dev"), args.Contains("--tray"), Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"), Value("--test-limits"), Int("--test-free"));
+        // --watchdog (tâche « NemoPcGarde », voir Core.Startup.Watchdog) : se lance comme --tray, mais seulement pendant un créneau.
+        var watchdog = args.Contains(Core.Startup.Watchdog.Argument);
+        return new Options(args.Contains("--dev"), args.Contains("--tray") || watchdog, Int("--test-lock"), Value("--test-url"), Int("--self-complete"), args.Contains("--test-prewarm"), Value("--cache-reserve"), Value("--preview"), Value("--shot"), Value("--theme"), Value("--test-limits"), Int("--test-free"), watchdog);
     }
 }
 
@@ -96,9 +98,20 @@ public partial class App : System.Windows.Application
             {
                 using (signal) signal.Set();
             }
-            Log.Info("Déjà lancée : cette instance se ferme.");
+            if (!options.Watchdog) Log.Info("Déjà lancée : cette instance se ferme."); // la garde passe toutes les 2 min : pas de bruit au journal
             Shutdown();
             return;
+        }
+        if (options.Watchdog)
+        {
+            // L'app ne tournait pas : la garde ne la relance que pendant un créneau (ou un verrou interrompu), sinon « Quitter » reste respecté.
+            var cached = new PlanCache(AppPaths.PlanCache).Load();
+            if (!Core.Startup.Watchdog.ShouldRelaunch(cached?.Plan, new StateStore(AppPaths.State).LoadResumable(), DateTimeOffset.Now))
+            {
+                Shutdown();
+                return;
+            }
+            Log.Warn("Garde du verrou : l'app ne tournait pas pendant un créneau — relancée.");
         }
 
         try
@@ -119,8 +132,15 @@ public partial class App : System.Windows.Application
 
     private void RunNormal(Options options)
     {
-        var store = new ConfigStore(AppPaths.Config, new DpapiProtector());
+        var store = new ConfigStore(AppPaths.Config, new DpapiProtector(), allowHttp: BuildFlags.DevToolsAllowed);
         var config = ConfigFromEnvironment() ?? store.Load();
+        // Verrou interrompu (app tuée, PC redémarré) puis repris : il garde le serveur de son début, pas celui écrit depuis dans config.json
+        // (revue sécurité tour 3, C3 — sinon : tuer l'app, pointer config.json vers son propre serveur, relancer, « séance confirmée »).
+        if (config is not null && AppConfig.PinnedServerForResume(config.ServerUrl, new StateStore(AppPaths.State).LoadResumable(), DateTimeOffset.Now) is { } pinned)
+        {
+            Log.Warn($"Serveur changé pendant un verrou en cours ({config.ServerUrl}) : le verrou repris reste sur {pinned}.");
+            config = config with { ServerUrl = pinned };
+        }
         var firstRun = config is null;
         if (config is null)
         {
@@ -236,7 +256,10 @@ public partial class App : System.Windows.Application
         _tray.OnUpdateNow = () =>
         {
             if (_runner.IsLocked) { _tray.Notify("Nemo", "Pas pendant une séance verrouillée : finis ta révision d'abord."); return; }
-            if (SelfUpdater.Start()) _tray.OnQuit?.Invoke();
+            _ = Dispatcher.InvokeAsync(async () =>
+            {
+                if (await SelfUpdater.StartAsync(config, (title, text) => _tray?.Notify(title, text), () => _runner.IsLocked)) _tray?.OnQuit?.Invoke();
+            });
         };
 
         _tray.OnAutostartChanged = enabled =>
@@ -281,6 +304,7 @@ public partial class App : System.Windows.Application
                     Autostart.Set(true);
                     Log.Info("Démarrage automatique réactivé (il n'était pas en place).");
                 }
+                else Autostart.EnsureGuard(); // la garde du verrou (versions d'avant le 16/11/2026 : absente)
             }
             catch (Exception ex)
             {
@@ -321,8 +345,8 @@ public partial class App : System.Windows.Application
         {
             var status = await UpdateState.CheckAsync(config.ServerUrl);
             Log.Info($"Version installée : {UpdateState.Installed ?? "inconnue"} ({status}).");
-            if (status == UpdateStatus.Update) _tray?.NotifyActionable("Nemo : nouvelle version", "Une version plus récente de Nemo PC existe. Clique ici pour la télécharger et l'installer (tes réglages restent).", () => _tray?.OnUpdateNow?.Invoke());
-            else if (status == UpdateStatus.Required) _tray?.NotifyActionable("Nemo : mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Clique ici pour la mettre à jour.", () => _tray?.OnUpdateNow?.Invoke());
+            if (status == UpdateStatus.Update) _tray?.NotifyActionable("Nemo : une mise à jour est prête", "Clique ici pour l'installer (tes réglages restent).", () => _tray?.OnUpdateNow?.Invoke());
+            else if (status == UpdateStatus.Required) _tray?.NotifyActionable("Nemo : mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Clique ici pour installer la nouvelle.", () => _tray?.OnUpdateNow?.Invoke());
         }
         catch (Exception ex)
         {
@@ -540,7 +564,7 @@ public partial class App : System.Windows.Application
     private static AppConfig? ConfigFromEnvironment()
     {
         // Configuration sans fenêtre de réglages : développement seulement (ignorée en Release, voir BuildFlags).
-        var url = AppConfig.NormalizeServerUrl(BuildFlags.DevEnvironment("NEMO_PC_URL"));
+        var url = AppConfig.NormalizeServerUrl(BuildFlags.DevEnvironment("NEMO_PC_URL"), allowHttp: true);
         var token = AppConfig.ExtractToken(BuildFlags.DevEnvironment("NEMO_PC_TOKEN"));
         return url is not null && token.Length > 0 ? new AppConfig(url, token) : null;
     }
