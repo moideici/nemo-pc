@@ -228,6 +228,24 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   (`NativeBuildRun.GiveUp`) et ouvre le site de l'assistant, sous verrou comme en séance libre.
   **UAC en boucle** : si le surveillant vient d'être installé mais reste injoignable, l'app ne relance plus l'installation (une seule tentative par lancement)
   — avant, une fenêtre UAC revenait toutes les 10 s (`HostsBlocker.RequestApply`).
+  **Cause du blocage qui ne marchait pas (18/11/2026)** : depuis un compte normal, Windows refuse d'ouvrir un processus SYSTEM (`OpenProcess` : accès refusé, 40/40
+  testés) ; l'app ne pouvait donc jamais lire le chemin du surveillant, le prenait pour un imposteur (« tube tenu par un autre programme (inconnu) »), coupait la
+  connexion, et le surveillant plantait sur le tube coupé (`AggregateException`, « Pipe is broken ») en boucle. Maintenant : chemin illisible → l'app contrôle le
+  **propriétaire du tube** (SYSTEM, `S-1-5-18`, `HelperLocation.IsTrustedPipeServer`, testé ; lisible depuis un compte normal, vérifié sur le vrai tube) ; chemin lisible →
+  il doit toujours être celui du dossier protégé. Un élève sans droits d'administrateur ne peut pas créer un tube dont SYSTEM est propriétaire. Le surveillant ne
+  s'arrête plus sur un tube coupé ou une demande trop lente (`PipeServer.Run`).
+  **Génération solide (18/11/2026)** :
+  - **Repli en chaîne** : le fournisseur choisi d'abord, puis les autres déjà connectés — OpenAI, Claude (clé), et **Gemini en tout dernier recours** (`NativeBuildRun.BuildChain`) ;
+    chaque fournisseur passe d'abord tous ses comptes (`FailoverClient`). Le site de l'assistant ne sert qu'après l'échec de tous, et c'est **toujours le site de Claude**
+    (le connecteur Nemo y marche ; sur ChatGPT gratuit il est « indisponible » et rien ne peut être publié).
+  - **Modèle relancé** s'il s'arrête sans publier (jusqu'à 2 relances : `SessionBuildAgent.PublishNudge`) ; en arrière-plan le plus petit modèle tourne à l'effort **moyen**, plus bas.
+  - **Jeton OpenAI « expired »** : un 401 déclenche un renouvellement forcé puis un nouvel essai (la date lue dans le jeton paraissait valide, `OpenAiCodexClient.IsExpiredToken`).
+  - **Lecteur de génération** (`GenerationFeed` + `GenerationView`) : à gauche tout ce que fait l'assistant, ligne par ligne et en couleur — fournisseur, modèle, effort, chaque outil
+    et son résultat (✓ / ✗ avec le message du serveur), bascules de compte ou de fournisseur (⇄), texte écrit en direct ; « Copier le journal » pour le partager.
+  - **« Connecter un autre compte »** : accueil (page « Ma séance »), réglages (IA et comptes) et écran d'attente hors verrou (`AiSettingsUi.ConnectAnotherAccount`).
+  - Le bouton « Passer par Claude à la place » abandonne la génération native et ouvre le site de Claude.
+  **Contrainte de temps retirée** (côté serveur nemo-https, 18/11/2026) : plus de « trop-rapide », plus de durée minimale du créneau, plus de refus « séance trop courte » ; la fin n'est
+  confirmée que sur de vraies réponses — le minuteur de sortie « Fini : sortie dans 4:32 » apparaît donc dès que la séance est rendue.
 - **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du

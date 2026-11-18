@@ -18,8 +18,11 @@ internal sealed class GenerationView : Grid
     private static readonly Random Rng = new();
     private static int _bubbleRecord;
 
-    private readonly TextBlock _preview = new() { FontFamily = Charte.Mono, FontSize = 15, TextWrapping = TextWrapping.Wrap, Foreground = Charte.InkBrush, Opacity = 0.42, Margin = new Thickness(40, 24, 40, 24) };
-    private readonly ScrollViewer _previewScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, IsHitTestVisible = false };
+    // Le lecteur : tout ce que fait l'assistant (outils, résultats, bascules, texte en direct), lisible et coloré — avant, un texte estompé derrière la carte.
+    private readonly TextBlock _preview = new() { FontFamily = Charte.Mono, FontSize = 13.5, TextWrapping = TextWrapping.Wrap, Foreground = Charte.InkBrush, Margin = new Thickness(2, 4, 8, 4) };
+    private readonly ScrollViewer _previewScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private string _feedText = "";
+    private bool _stickToEnd = true;
     private readonly TextBlock _status = Charte.Body14("", muted: true);
     private readonly Grid _arena = new() { Height = 270, Width = 500, ClipToBounds = true };
     private readonly TextBlock _score = Charte.Body14("");
@@ -35,14 +38,39 @@ internal sealed class GenerationView : Grid
     private bool _locked;
     private int _matched, _moves;
 
+    /// <summary>« Passer par le site de l'assistant à la place » : abandonner la construction native.</summary>
     public event Action? RevealRequested;
 
-    public GenerationView(string label, string revealText)
+    /// <summary>« Connecter un autre compte » (ajouter un compte ChatGPT quand les autres sont épuisés ou à reconnecter).</summary>
+    public event Action? ConnectAccountRequested;
+
+    public GenerationView(string label, string revealText, bool canConnectAccount = true)
     {
         _label = label;
         Background = Charte.BgBrush;
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 280 });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _previewScroll.Content = _preview;
-        Children.Add(_previewScroll);
+        _previewScroll.ScrollChanged += (_, e) =>
+        {
+            // Suit la fin du journal, sauf si l'élève a remonté pour relire.
+            if (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0) _stickToEnd = _previewScroll.VerticalOffset >= _previewScroll.ScrollableHeight - 8;
+        };
+        var feedHead = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var copy = Charte.MakeButton("Copier le journal");
+        copy.Click += (_, _) => { try { Clipboard.SetText(_feedText); } catch (System.Runtime.InteropServices.ExternalException) { } };
+        DockPanel.SetDock(copy, Dock.Right);
+        feedHead.Children.Add(copy);
+        feedHead.Children.Add(Charte.Title("Ce que fait l'assistant", 20));
+        var feedBody = new Grid();
+        feedBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        feedBody.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        feedBody.Children.Add(feedHead);
+        Grid.SetRow(_previewScroll, 1);
+        feedBody.Children.Add(_previewScroll);
+        var feedCard = Charte.Card3(feedBody, padding: 18);
+        feedCard.Margin = new Thickness(24, 24, 12, 24);
+        Children.Add(feedCard);
 
         var card = new StackPanel { Width = 540 };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
@@ -57,13 +85,22 @@ internal sealed class GenerationView : Grid
         card.Children.Add(Charte.Card3(_arena, padding: 0));
         card.Children.Add(_score);
         var reveal = Charte.MakeButton(revealText);
-        reveal.Margin = new Thickness(0, 14, 0, 0);
-        reveal.HorizontalAlignment = HorizontalAlignment.Left;
         reveal.Click += (_, _) => RevealRequested?.Invoke();
-        card.Children.Add(reveal);
+        var buttons = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+        reveal.Margin = new Thickness(0, 0, 8, 0);
+        buttons.Children.Add(reveal);
+        if (canConnectAccount)
+        {
+            var connect = Charte.MakeButton("Connecter un autre compte");
+            connect.Click += (_, _) => ConnectAccountRequested?.Invoke();
+            buttons.Children.Add(connect);
+        }
+        card.Children.Add(buttons);
         var holder = Charte.Card3(card, padding: 22, fill: null);
         holder.HorizontalAlignment = HorizontalAlignment.Center;
         holder.VerticalAlignment = VerticalAlignment.Center;
+        holder.Margin = new Thickness(12, 24, 24, 24);
+        Grid.SetColumn(holder, 1);
         Children.Add(holder);
 
         _tick.Tick += (_, _) => Step();
@@ -78,8 +115,25 @@ internal sealed class GenerationView : Grid
     /// <summary>Le texte lisible de ce que le modèle écrit (voir <see cref="NemoPc.Core.Ai.StreamPreview"/>).</summary>
     public void SetPreview(string text)
     {
-        _preview.Text = text;
-        _previewScroll.ScrollToEnd();
+        _feedText = text;
+        _preview.Inlines.Clear();
+        var lines = text.Split('\n');
+        for (var i = Math.Max(0, lines.Length - 500); i < lines.Length; i++)
+        {
+            var line = lines[i];
+            // « 14:04:10 ✓ Publie la séance : fait » : le symbole (→ ✓ ✗ ⇄ ·) donne la couleur de la ligne.
+            var symbol = line.Length > 10 && line[2] == ':' && line[5] == ':' ? line[9] : '\0';
+            var brush = symbol switch
+            {
+                '✓' => new SolidColorBrush(Color.FromRgb(0x2E, 0x9E, 0x5B)),
+                '✗' => new SolidColorBrush(Color.FromRgb(0xD6, 0x45, 0x45)),
+                '⇄' => new SolidColorBrush(Color.FromRgb(0xC7, 0x77, 0x00)),
+                '·' => Charte.MutedBrush,
+                _ => Charte.InkBrush
+            };
+            _preview.Inlines.Add(new System.Windows.Documents.Run(line + (i < lines.Length - 1 ? "\n" : "")) { Foreground = brush, FontWeight = symbol == '✗' ? FontWeights.SemiBold : FontWeights.Normal });
+        }
+        if (_stickToEnd) _previewScroll.ScrollToEnd();
     }
 
     private void UpdateStatus()

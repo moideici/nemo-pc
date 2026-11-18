@@ -345,12 +345,30 @@ public class LlmClientTests
     }
 
     [Fact]
-    public async Task OpenAi_erreur_401_est_un_probleme_de_connexion()
+    public async Task OpenAi_erreur_401_apres_renouvellement_reste_un_probleme_de_connexion()
     {
-        var handler = new FakeHandler().Reply(HttpStatusCode.Unauthorized, """{"error":{"message":"Token expired"}}""");
+        // 401 -> renouvellement forcé du jeton -> nouvel essai -> toujours 401 : compte à reconnecter.
+        var handler = new FakeHandler()
+            .Reply(HttpStatusCode.Unauthorized, """{"error":{"message":"Token expired"}}""")
+            .Reply(HttpStatusCode.OK, """{"access_token":"fresh.tok.x","refresh_token":"r2"}""")
+            .Reply(HttpStatusCode.Unauthorized, """{"error":{"message":"Token expired"}}""");
         var ex = await Assert.ThrowsAsync<LlmException>(() => Collect(OpenAi(handler, out _), Request(LlmMessage.User("x"))));
         Assert.True(ex.AuthProblem);
         Assert.Contains("Token expired", ex.Message);
+    }
+
+    [Fact]
+    public async Task OpenAi_jeton_expire_malgre_une_date_valide_est_renouvele_de_force_puis_reessaye()
+    {
+        // Constaté le 18/11/2026 : « Your authentication token has expired » alors que l'expiration lue dans le jeton paraissait lointaine.
+        var handler = new FakeHandler()
+            .Reply(HttpStatusCode.Unauthorized, """{"error":{"message":"Your authentication token has expired. Please try refreshing it."}}""")
+            .Reply(HttpStatusCode.OK, """{"access_token":"fresh.tok.x","refresh_token":"r2"}""")
+            .Sse("data: {\"type\":\"response.completed\",\"response\":{}}\n\n");
+        var client = OpenAi(handler, out var vault, new OpenAiTokens("old", "r1", null, "acc-9", DateTimeOffset.Now.AddHours(5)));
+        await Collect(client, Request(LlmMessage.User("x")));
+        Assert.Equal("Bearer fresh.tok.x", handler.Seen[2].Request.Headers.Authorization!.ToString());
+        Assert.Equal("r2", OpenAiTokens.Parse(vault.Get(SecretVault.OpenAiTokens))!.RefreshToken);
     }
 
     // ---- Gemini ----

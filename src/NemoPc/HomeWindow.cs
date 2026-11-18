@@ -340,6 +340,8 @@ internal sealed class HomeWindow : Window
             Action("Ouvrir mes contrôles", () => _tray.OnOpenSite?.Invoke("controles")), Charte.Jaune));
         grid.Children.Add(Tile("Ma semaine", "Ce qui a avancé, ce qu'il reste à consolider. Individuel : jamais de comparaison avec les autres.",
             Action("Voir mon bilan", () => _tray.OnOpenSite?.Invoke("bilan")), Charte.Ciel));
+        grid.Children.Add(Tile("Un autre compte pour construire tes séances", "Un compte ChatGPT à court de crédit ou à reconnecter ? Ajoute-en un autre : Nemo passe tout seul au suivant, sans rien interrompre.",
+            Action("Connecter un autre compte", () => AiSettingsUi.ConnectAnotherAccount(this, () => { _ = Dispatcher.BeginInvoke(() => { }); })), Charte.Rose));
         _page.Children.Add(grid);
     }
 
@@ -446,6 +448,7 @@ internal sealed class HomeWindow : Window
     {
         if (AiSettingsUi.MigrationCard(this, () => BuildSettingsBody()) is { } migration) _settingsBody.Children.Add(migration);
         _settingsBody.Children.Add(AiSettingsUi.SessionProviderCard());
+        _settingsBody.Children.Add(Action("Connecter un autre compte", () => AiSettingsUi.ConnectAnotherAccount(this, () => BuildSettingsBody())));
         _settingsBody.Children.Add(AiSettingsUi.ProvidersSection(this, () => BuildSettingsBody()));
     }
 

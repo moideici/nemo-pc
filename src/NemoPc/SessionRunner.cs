@@ -1675,6 +1675,8 @@ internal sealed class SessionRunner
                 native.PreviewChanged += text => window.Dispatcher.BeginInvoke(() => window.SetGenerationPreview(text));
                 Action giveUp = native.GiveUp;
                 window.AssistantInsteadRequested += giveUp;
+                Action connectAccount = () => AiSettingsUi.ConnectAnotherAccount(window);
+                window.ConnectAccountRequested += connectAccount;
                 using var nativeProgress = new BuildProgressNotice((text, retry) => window.ShowNotice(text, retry, false), label: native.ProviderLabel);
                 using var linked = native.LinkTo(buildCts.Token);
                 try
@@ -1688,6 +1690,7 @@ internal sealed class SessionRunner
                 finally
                 {
                     window.AssistantInsteadRequested -= giveUp;
+                    window.ConnectAccountRequested -= connectAccount;
                     if (ReferenceEquals(currentBuild, buildCts) && nativeUrl is not null) currentBuild = null;
                 }
                 if (buildCts.IsCancellationRequested) return;
@@ -1695,6 +1698,8 @@ internal sealed class SessionRunner
                 {
                     Log.Warn("Construction native sans résultat : repli sur le site de l'assistant.");
                     window.HideGenerationWaiting();
+                    // Repli par le site : toujours Claude (le connecteur Nemo y marche, y compris en offre gratuite).
+                    if (assistant.Id != AssistantSite.Claude.Id) { assistant = AssistantSite.Claude; window.UseAssistant(assistant); }
                 }
                 else
                 {

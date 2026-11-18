@@ -533,6 +533,8 @@ internal sealed class LockController
                 if (url is null)
                 {
                     main.HideGenerationWaiting(); // l'aperçu d'une pré-construction native échouée ne doit pas recouvrir le site
+                    // Repli par le site : toujours Claude (le connecteur Nemo y marche, y compris en offre gratuite ; sur ChatGPT gratuit il est indisponible).
+                    if ((native is not null || forceSite) && main.Assistant.Id != AssistantSite.Claude.Id) main.UseAssistant(AssistantSite.Claude);
                     main.SetAllowedHost(main.Assistant.Host);
                     main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta séance…", null, false);
                     since = DateTimeOffset.Now;

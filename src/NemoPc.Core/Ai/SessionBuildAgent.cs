@@ -25,20 +25,32 @@ public static class SessionBuildAgent
 
     public sealed record Result(bool Published, string? Error);
 
+    /// <summary>Le modèle s'arrête parfois en « attendant une confirmation » sans avoir publié (constaté : « s'est arrêté sans terminer sa tâche ») : on le relance.</summary>
+    public const string PublishNudge = "Tu n'as rien publié. Ne pose pas de question : termine maintenant. Si besoin, appelle publish_session avec dryRun:true pour vérifier, puis fais UN SEUL appel de publication avec la séance complète. N'écris pas la séance dans ta réponse.";
+    public const string ScanNudge = "Tu n'as pas terminé la tâche. Termine maintenant en appelant finish_exam_scan avec ce que tu as trouvé.";
+
+    /// <summary>Combien de relances au plus quand le modèle s'arrête sans avoir fini.</summary>
+    public const int MaxNudges = 2;
+
     /// <summary>Lance la construction. Ne lève jamais (sauf annulation) : l'échec est dans le résultat, pour que l'appelant retombe sur le site de l'assistant.</summary>
     public static async Task<Result> RunAsync(ILlmClient client, IToolSource nemoTools, ModelEffort choice, string prompt, Action<AgentEvent>? report, CancellationToken ct,
-        string? system = null, Func<string, bool>? isDoneTool = null)
+        string? system = null, Func<string, bool>? isDoneTool = null, string? nudge = null)
     {
         var published = false;
         isDoneTool ??= IsPublishTool;
         var history = new List<LlmMessage> { LlmMessage.User(prompt) };
         try
         {
-            await new AgentLoop(client, [nemoTools]).RunAsync(choice.Model, choice.Effort, system ?? SystemPrompt, history, e =>
+            var loop = new AgentLoop(client, [nemoTools]);
+            for (var round = 0; round <= MaxNudges && !published; round++)
             {
-                if (e is AgentToolFinished { Ok: true } finished && isDoneTool(finished.Name)) published = true;
-                report?.Invoke(e);
-            }, ct, maxTokens: 32000).ConfigureAwait(false);
+                if (round > 0) history.Add(LlmMessage.User(nudge ?? PublishNudge));
+                await loop.RunAsync(choice.Model, choice.Effort, system ?? SystemPrompt, history, e =>
+                {
+                    if (e is AgentToolFinished { Ok: true } finished && isDoneTool(finished.Name)) published = true;
+                    report?.Invoke(e);
+                }, ct, maxTokens: 32000).ConfigureAwait(false);
+            }
         }
         catch (LlmException ex)
         {
