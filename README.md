@@ -219,6 +219,10 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   construit à l'écran (texte en direct) au lieu de passer par une WebView2 cachée hors de l'écran. Le site de l'assistant reste utilisé
   en arrière-plan seulement quand aucun fournisseur natif n'est choisi.
   Quand la pré-construction n'aboutit pas, une notification le dit (« ta séance se construira à l'écran à l'heure du créneau »).
+  **Cause réelle de l'échec en arrière-plan (constatée par `--test-prewarm`, 18/11/2026)** : le « plus petit modèle » retombait sur `gpt-5-mini`,
+  refusé par un compte ChatGPT (Codex) — la construction échouait à chaque fois. Le catalogue du compte ne contient pas de « mini » mais des
+  « Luna » : `ModelChoiceResolver.Smallest` les connaît maintenant, et sans correspondance OpenAI garde le modèle habituel (plus de nom inventé).
+  `--test-prewarm` charge aussi le fournisseur et le modèle choisis (avant, il ignorait le natif et passait par le site).
 - **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du

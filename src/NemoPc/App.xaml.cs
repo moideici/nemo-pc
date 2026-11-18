@@ -413,6 +413,9 @@ public partial class App : System.Windows.Application
         var store = new ConfigStore(AppPaths.Config, new DpapiProtector());
         var config = store.Load() ?? throw new InvalidOperationException("Pas de configuration enregistrée.");
         AiRuntime.Config = config; // sans ça, le fournisseur natif choisi n'était jamais utilisé par cet outil (repli direct sur le site)
+        var prefsState = new StateStore(AppPaths.State); // lecture seule : le fournisseur et le modèle choisis vivent dans l'état, comme dans SessionRunner
+        ModelSettings.Load(prefsState.ModelPrefs);
+        AiRuntime.Load(prefsState.AiPrefs);
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         var api = new NemoApiClient(http, config);
         var pollInterval = TimeSpan.FromSeconds(5);

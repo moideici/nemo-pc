@@ -235,7 +235,7 @@ internal sealed class NativeBuildRun : IDisposable
         // Le plus petit modèle que le fournisseur propose MAINTENANT ; sans liste, le nom habituel.
         var cheapest = ModelChoiceResolver.Smallest(AiRuntime.Catalog.Get(info.Id))?.Id ?? info.Id switch
         {
-            AiProviders.OpenAi => "gpt-5-mini",
+            AiProviders.OpenAi => current.Model, // jamais « gpt-5-mini » : un compte ChatGPT (Codex) le refuse, la construction échouait à chaque fois
             AiProviders.Gemini => "gemini-2.5-flash-lite",
             AiProviders.ClaudeApi => "claude-haiku-5-5",
             _ => current.Model
