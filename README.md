@@ -218,7 +218,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   **Pré-construction native** : une erreur passagère est retentée une fois (15 s) ; si elle échoue encore, la main revient au verrou, qui
   construit à l'écran (texte en direct) au lieu de passer par une WebView2 cachée hors de l'écran. Le site de l'assistant reste utilisé
   en arrière-plan seulement quand aucun fournisseur natif n'est choisi.
-  Quand la pré-construction n'aboutit pas, une notification le dit (« ta séance se construira à l'écran à l'heure du créneau »).
+  Quand la pré-construction n'aboutit pas, une notification le dit (« ta séance se construira à l'écran à l'heure du créneau ») ; un clic dessus relance la préparation de ce créneau (`RetryBackgroundPreWarm`, ignoré si le verrou a déjà démarré).
   **Cause réelle de l'échec en arrière-plan (constatée par `--test-prewarm`, 18/11/2026)** : le « plus petit modèle » retombait sur `gpt-5-mini`,
   refusé par un compte ChatGPT (Codex) — la construction échouait à chaque fois. Le catalogue du compte ne contient pas de « mini » mais des
   « Luna » : `ModelChoiceResolver.Smallest` les connaît maintenant, et sans correspondance OpenAI garde le modèle habituel (plus de nom inventé).

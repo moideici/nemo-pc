@@ -1346,7 +1346,8 @@ internal sealed class SessionRunner
             beat.Cancel();
             // Échec visible : sans ça, l'élève ne savait pas que la préparation avait échoué avant de voir l'écran d'attente.
             if (url is null && !ct.IsCancellationRequested)
-                _tray.Notify("Nemo", "La préparation en arrière-plan n'a pas abouti : ta séance se construira à l'écran à l'heure du créneau.");
+                _tray.NotifyActionable("Nemo", "La préparation en arrière-plan n'a pas abouti : ta séance se construira à l'écran à l'heure du créneau. Clique ici pour réessayer maintenant.",
+                    () => RetryBackgroundPreWarm(session));
             if (builder)
             {
                 if (url is not null) await Slots.PublishAsync(_api, session.Id, _state.DeviceId, url);
@@ -1355,6 +1356,20 @@ internal sealed class SessionRunner
             return url;
         }
         return null;
+    }
+
+    /// <summary>Clic sur « réessayer » après un échec de pré-construction : relance la préparation en arrière-plan de CE créneau, sauf si le verrou a déjà démarré.</summary>
+    private void RetryBackgroundPreWarm(PlanSession session)
+    {
+        if (_lock.IsLocked || _starting) { Log.Info($"Session {session.Id} : réessai ignoré, le verrou est déjà actif ou en préparation."); return; }
+        if (_pendingBuildSession?.Id == session.Id)
+        {
+            _pendingBuildCts?.Cancel();
+            _pendingBuildSession = null;
+            _pendingBuild = null;
+        }
+        Log.Info($"Session {session.Id} : nouvelle pré-construction demandée par l'élève.");
+        StartBackgroundPreWarm(session);
     }
 
     /// <summary>Le signe de vie du builder : re-réclame le créneau toutes les 45 s (le serveur donne la main à un autre après 150 s de silence).</summary>
