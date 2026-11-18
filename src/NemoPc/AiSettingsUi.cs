@@ -287,7 +287,28 @@ internal static class AiSettingsUi
                 test.IsEnabled = true;
             }
         };
-        var buttons = new List<Button> { test };
+        // « Vérifier le forfait » : le forfait et la consommation lus chez le fournisseur (OpenAI), ou la validité de la clé (Claude, Gemini).
+        var plan = Ui.Small("Vérifier le forfait");
+        plan.Click += async (_, _) =>
+        {
+            plan.IsEnabled = false;
+            result.Children.Clear();
+            result.Children.Add(Ui.Hint("Lecture du forfait…", 0));
+            var line = new Border { HorizontalAlignment = HorizontalAlignment.Left };
+            try
+            {
+                var summary = await AiRuntime.CheckAccountAsync(account);
+                Charte.SetStatus(line, summary.Contains("limite atteinte", StringComparison.OrdinalIgnoreCase) ? StatusKind.Error : StatusKind.Ok, summary);
+            }
+            catch (Exception ex)
+            {
+                Charte.SetStatus(line, StatusKind.Error, ex.Message);
+            }
+            result.Children.Clear();
+            result.Children.Add(line);
+            plan.IsEnabled = true;
+        };
+        var buttons = new List<Button> { test, plan };
         if (several && !isDefault)
         {
             var first = Ui.Small("Répondre en premier");

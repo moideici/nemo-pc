@@ -154,6 +154,23 @@ internal static class AiRuntime
         });
     }
 
+    /// <summary>
+    /// « Vérifier le forfait » : ce que le fournisseur dit de CE compte. OpenAI : le forfait et la consommation de chaque fenêtre de limite (5 h, 7 j) ; Claude et Gemini : la clé
+    /// est-elle valide (ces fournisseurs ne donnent pas le quota restant). Lève une <see cref="LlmException"/> lisible si la connexion est refusée.
+    /// </summary>
+    public static async Task<string> CheckAccountAsync(AiAccount account, CancellationToken ct = default)
+    {
+        var client = CreateAccountClient(account);
+        var text = client switch
+        {
+            OpenAiCodexClient openAi => await openAi.UsageSummaryAsync(ct).ConfigureAwait(false),
+            IModelLister lister => $"Clé valide · {(await lister.ListModelsAsync(ct).ConfigureAwait(false)).Count} modèle(s) accessibles (ce fournisseur ne donne pas le quota restant : un appel refusé le dira dans le lecteur de génération).",
+            _ => "Compte prêt."
+        };
+        if (Cooldowns.CoolingUntil(account.Id) is { } until) text += $" · en pause dans Nemo jusqu'à {until:HH:mm} (limite atteinte)";
+        return text;
+    }
+
     /// <summary>Un client pour UN compte précis (le test d'un compte, la migration) : pas de relais sur un autre.</summary>
     public static ILlmClient CreateSingleClient(AiAccount account) => CreateAccountClient(account);
 
@@ -300,15 +317,24 @@ internal sealed class NativeBuildRun : IDisposable
                 ProviderLabel = attempt.Info.Label;
                 Feed.Note(FeedKind.Info, $"{attempt.Info.Label} · modèle {attempt.Choice.Model} · effort {attempt.Choice.Effort}{(i > 0 ? " (repli)" : "")}");
                 Changed();
-                var result = await SessionBuildAgent.RunAsync(attempt.Client, mcp, attempt.Choice, prompt,
-                    e =>
-                    {
-                        if (e is AgentToolStarted s) Log.Info($"Construction native : outil {s.Name}.");
-                        Feed.Add(e);
-                        Changed();
-                    }, _cts.Token,
-                    scan ? SessionBuildAgent.ScanSystemPrompt : null, scan ? SessionBuildAgent.IsScanDoneTool : null,
-                    scan ? SessionBuildAgent.ScanNudge : null).ConfigureAwait(false);
+                SessionBuildAgent.Result result;
+                // Panne PASSAGÈRE du fournisseur (« forte demande », 503) : jusqu'à 3 essais chez lui, 6 s d'écart, avant de passer au suivant.
+                for (var retry = 0; ; retry++)
+                {
+                    result = await SessionBuildAgent.RunAsync(attempt.Client, mcp, attempt.Choice, prompt,
+                        e =>
+                        {
+                            if (e is AgentToolStarted s) Log.Info($"Construction native : outil {s.Name}.");
+                            Feed.Add(e);
+                            Changed();
+                        }, _cts.Token,
+                        scan ? SessionBuildAgent.ScanSystemPrompt : null, scan ? SessionBuildAgent.IsScanDoneTool : null,
+                        scan ? SessionBuildAgent.ScanNudge : null).ConfigureAwait(false);
+                    if (result.Published || retry >= 2 || !UsageLimit.IsTransient(result.Error)) break;
+                    Feed.Note(FeedKind.Switch, $"{attempt.Info.Label} : panne passagère ({result.Error}) — nouvel essai dans 6 s");
+                    Changed();
+                    await Task.Delay(TimeSpan.FromSeconds(6), _cts.Token).ConfigureAwait(false);
+                }
                 if (result.Published)
                 {
                     Log.Info(scan ? "Tâche native terminée." : $"Construction native : séance publiée ({attempt.Info.Label}).");

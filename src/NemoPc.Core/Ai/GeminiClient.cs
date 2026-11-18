@@ -130,7 +130,13 @@ public sealed class GeminiClient : ILlmClient, IModelLister
         {
             var declarations = new JsonArray();
             foreach (var tool in request.Tools)
-                declarations.Add(new JsonObject { ["name"] = tool.Name, ["description"] = tool.Description, ["parameters"] = JsonNode.Parse(tool.ParametersJson) });
+            {
+                var declaration = new JsonObject { ["name"] = tool.Name, ["description"] = tool.Description };
+                // Gemini refuse « $schema », « additionalProperties »… (voir GeminiSchema) et un objet SANS propriétés : sans paramètre, on n'envoie pas `parameters`.
+                var schema = GeminiSchema.Sanitize(JsonNode.Parse(tool.ParametersJson));
+                if (schema is JsonObject { } s && s["properties"] is JsonObject { Count: > 0 }) declaration["parameters"] = schema;
+                declarations.Add(declaration);
+            }
             body["tools"] = new JsonArray(new JsonObject { ["functionDeclarations"] = declarations });
         }
         return body;

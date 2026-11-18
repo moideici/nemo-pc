@@ -54,6 +54,31 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
         return tokens;
     }
 
+    /// <summary>
+    /// Le forfait de CE compte et sa consommation (voir <see cref="OpenAiUsage"/>) : « Forfait Plus · 5 h : 100 % utilisé, revient dans 1 h 12 ». Renouvelle le jeton
+    /// d'abord s'il le faut ; une erreur de connexion est remontée en <see cref="LlmException"/> lisible.
+    /// </summary>
+    public async Task<string> UsageSummaryAsync(CancellationToken ct = default)
+    {
+        var tokens = await TokensAsync(ct).ConfigureAwait(false);
+        for (var attempt = 0; ; attempt++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, OpenAiUsage.Url);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+            if (tokens.AccountId is { Length: > 0 } account) request.Headers.Add("chatgpt-account-id", account);
+            request.Headers.Add("originator", "nemo-pc");
+            using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode) return OpenAiUsage.Summarize(body, _clock());
+            if ((int)response.StatusCode == 401 && attempt == 0)
+            {
+                tokens = await TokensAsync(ct, force: true).ConfigureAwait(false);
+                continue;
+            }
+            throw new LlmException($"OpenAI : lecture du forfait impossible ({LlmHttp.ErrorText(body, (int)response.StatusCode)}).", (int)response.StatusCode, authProblem: (int)response.StatusCode is 401 or 403);
+        }
+    }
+
     /// <summary>La version du client annoncée au catalogue (le serveur masque les modèles qui exigent un client plus récent) : volontairement élevée.</summary>
     public const string CatalogClientVersion = "0.200.0";
 

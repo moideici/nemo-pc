@@ -50,15 +50,18 @@ public sealed record DoneEvent(bool Truncated = false) : LlmEvent;
 
 public sealed class LlmException : Exception
 {
-    public LlmException(string message, int status = 0, bool authProblem = false) : base(message)
+    public LlmException(string message, int status = 0, bool authProblem = false, TimeSpan? retryAfter = null) : base(message)
     {
         Status = status;
         AuthProblem = authProblem;
+        RetryAfter = retryAfter;
     }
 
     public int Status { get; }
     /// <summary>La clé ou la connexion est refusée : il faut se reconnecter, pas réessayer.</summary>
     public bool AuthProblem { get; }
+    /// <summary>Quota atteint : dans combien de temps il se renouvelle (quand le fournisseur le dit), pour ne pas réessayer ce compte d'ici là.</summary>
+    public TimeSpan? RetryAfter { get; }
 }
 
 public interface ILlmClient
@@ -122,6 +125,8 @@ internal static class LlmHttp
         response.Dispose();
         // Gemini répond 400 (et non 401) pour une clé invalide : on reconnaît aussi son code d'erreur.
         var badKey = status is 401 or 403 || body.Contains("API_KEY_INVALID", StringComparison.Ordinal);
+        var usage = UsageLimit.Parse(body);
+        if (usage is not null) throw new LlmException($"{who} : {usage.Message}", status, authProblem: false, usage.ResetsIn);
         throw new LlmException($"{who} : {ErrorText(body, status)}", status, authProblem: badKey);
     }
 
