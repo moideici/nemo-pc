@@ -160,7 +160,7 @@ public sealed class FailoverClient : ILlmClient
                 catch (LlmException ex) when (!yielded && ShouldFailOver(ex) && i + 1 < order.Count)
                 {
                     last = ex;
-                    _cooldowns.Cool(account.Id, ex.AuthProblem ? TimeSpan.FromHours(1) : CooldownBook.Default);
+                    _cooldowns.Cool(account.Id, ex.AuthProblem ? TimeSpan.FromHours(1) : ex.RetryAfter is { } wait && wait > TimeSpan.Zero ? wait : CooldownBook.Default);
                     _onSwitch?.Invoke(account, ex.Message);
                     break; // compte suivant
                 }

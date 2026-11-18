@@ -250,6 +250,13 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   restaurée « terminée » et n'envoie plus d'événement de fin, donc le PC ne demandait jamais au serveur (« la séance n'est pas finie, le verrou continue »). Maintenant le statut de
   l'exercice affiché est redemandé toutes les 20 s tant que la fin n'est pas confirmée (`PollShownExerciseAsync`), et l'exercice repris compte pour le créneau même s'il a été publié
   avant le redémarrage (`Counts`).
+  **Gemini en repli, forfait lisible (18/11/2026)** :
+  - Gemini refusait TOUS les outils (« Unknown name "$schema" ») : `GeminiSchema.Sanitize` ne garde que le sous-ensemble d'OpenAPI qu'il comprend (plus de `$schema`, `additionalProperties`…, `$ref` remplacés, un outil sans paramètre n'envoie pas `parameters`).
+    Vérifié de bout en bout : OpenAI en limite → Gemini → séance publiée.
+  - **Limite d'usage lisible** (`UsageLimit`) : « Limite d'usage atteinte — forfait Free : revient dans 21 j (vers 16:12) » ; le compte est mis en pause jusqu'au renouvellement annoncé (`LlmException.RetryAfter`).
+  - **« Vérifier le forfait »** (Réglages → IA et comptes, sur chaque compte) : OpenAI → forfait et consommation de chaque fenêtre (`GET /backend-api/wham/usage`, `OpenAiUsage`) ; Claude et Gemini → validité de la clé
+    (ces fournisseurs ne donnent pas le quota restant).
+  - Une panne passagère d'un fournisseur (« forte demande », 503) est réessayée 3 fois (6 s d'écart) avant de passer au suivant.
 - **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du
