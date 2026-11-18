@@ -51,6 +51,7 @@ internal static class UiPreview
             "resume" => new ResumeChoiceWindow("Ta séance de révision (17:25)"),
             "cover" => new CoverWindow(Forms.Screen.PrimaryScreen!),
             "lockbar" => BuildLockBar(),
+            "generation" => BuildGeneration(),
             "home" => BuildHome(),
             "splash" => new SplashWindow(),
             "overlay" => BuildOverlay(),
@@ -375,6 +376,35 @@ internal static class UiPreview
         s.Children.Add(status);
         w.Content = s;
         return w;
+    }
+
+    /// <summary>L'écran d'attente de génération (texte en direct + bouton « Passer par l'assistant ») : le clic simulé doit lever <see cref="LockWindow.AssistantInsteadRequested"/>.</summary>
+    private static Window BuildGeneration()
+    {
+        var w = new LockWindow(locked: false, "Séance de révision") { Width = 1100, Height = 700, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        w.AssistantInsteadRequested += () => Log.Info("GENERATION : bouton « Passer par l'assistant » -> événement reçu");
+        w.Loaded += (_, _) =>
+        {
+            w.ShowGenerationWaiting();
+            w.SetGenerationPreview("Énergie cinétique\nEc vaut ?\n½mv²\nmv\nla définition…");
+            w.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var button = Descendants<System.Windows.Controls.Button>(w).FirstOrDefault(b => b.Content?.ToString()?.StartsWith("Passer par") == true);
+                Log.Info(button is null ? "GENERATION : bouton introuvable" : $"GENERATION : bouton « {button.Content} » visible={button.IsVisible}");
+                button?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        };
+        return w;
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T t) yield return t;
+            foreach (var d in Descendants<T>(child)) yield return d;
+        }
     }
 
     private static Window BuildLockBar()
