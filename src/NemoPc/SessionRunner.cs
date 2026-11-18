@@ -53,6 +53,28 @@ internal sealed class SessionRunner
     private PlanSession? _pendingBuildSession;
     private Task<string?>? _pendingBuild;
     private CancellationTokenSource? _pendingBuildCts;
+
+    // Texte en direct de la pré-construction native : le verrou s'y abonne s'il démarre avant sa fin (voir LockController.AwaitPendingBuildAsync).
+    private string _pendingPreviewText = "";
+    private event Action<string>? PendingPreviewChanged;
+
+    private void OnPendingPreview(string text)
+    {
+        _pendingPreviewText = text;
+        PendingPreviewChanged?.Invoke(text);
+    }
+
+    private IDisposable WatchPendingPreview(Action<string> handler)
+    {
+        PendingPreviewChanged += handler;
+        if (_pendingPreviewText.Length > 0) handler(_pendingPreviewText); // rattrape ce qui a déjà été écrit
+        return new PreviewSubscription(() => PendingPreviewChanged -= handler);
+    }
+
+    private sealed class PreviewSubscription(Action unsubscribe) : IDisposable
+    {
+        public void Dispose() => unsubscribe();
+    }
     /// <summary>Résultat d'une personnalisation (clic sur la notif de pré-construction, précisions ajoutées) :
     /// prioritaire sur la pré-construction silencieuse pour LA session concernée.</summary>
     private readonly Dictionary<string, string> _customizedForSession = new();
@@ -1176,7 +1198,8 @@ internal sealed class SessionRunner
                 requestPause: now => EmergencyExits.UseAsync(_api, _state, _state.DeviceId, $"{session.Id}@{now:yyyyMMddHHmm}", now),
                 pausesRemaining: () => EmergencyExits.RemainingAsync(_api, _state, DateTimeOffset.Now),
                 checkStatus: id => SessionStatuses.GetAsync(_api, id),
-                clock: lockClock);
+                clock: lockClock,
+                watchPendingPreview: WatchPendingPreview);
             lockRan = true;
 
             // Page impossible à afficher (WebView2) : PAS « traitée » — le créneau pourra reverrouiller plus tard, après le délai habituel
@@ -1270,6 +1293,7 @@ internal sealed class SessionRunner
             return;
         }
 
+        _pendingPreviewText = "";
         var cts = new CancellationTokenSource(BackgroundBuildTimeout);
         _pendingBuildCts = cts;
         _pendingBuildSession = session;
@@ -1313,7 +1337,8 @@ internal sealed class SessionRunner
             using var beat = CancellationTokenSource.CreateLinkedTokenSource(ct);
             if (builder) _ = SlotHeartbeatAsync(session.Id, beat.Token);
             var url = await new BackgroundBuilder().BuildAsync(BuildReason.Scheduled, session.Minutes, session.EndsAt,
-                (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token), ct, slot: session.Id);
+                (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token), ct, slot: session.Id,
+                onPreview: OnPendingPreview);
             beat.Cancel();
             if (builder)
             {

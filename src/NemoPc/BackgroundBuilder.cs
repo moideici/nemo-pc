@@ -21,7 +21,8 @@ internal sealed class BackgroundBuilder
         Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> waitForBuiltExerciseAsync,
         CancellationToken ct,
         string? subject = null,
-        string? slot = null)
+        string? slot = null,
+        Action<string>? onPreview = null)
     {
         // Fournisseur natif choisi et prêt : aucune fenêtre, même cachée. En cas d'échec, on retombe sur le site de l'assistant ci-dessous.
         // `slot` : le créneau du planning, passé à la commande (`creneau:`) et au brief (`slot`) pour que les autres appareils ouvrent CETTE session.
@@ -30,6 +31,7 @@ internal sealed class BackgroundBuilder
         {
             if (native is not null)
             {
+                if (onPreview is not null) native.PreviewChanged += onPreview; // le verrou peut montrer le texte en direct si la session arrive avant la fin
                 using var linked = native.LinkTo(ct);
                 try
                 {

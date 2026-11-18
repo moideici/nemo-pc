@@ -92,7 +92,8 @@ internal sealed class LockController
         Func<DateTimeOffset, Task<EmergencyOutcome>>? requestPause = null,
         Func<Task<int>>? pausesRemaining = null,
         Func<string, Task<SessionStatus?>>? checkStatus = null,
-        LockClock? clock = null)
+        LockClock? clock = null,
+        Func<Action<string>, IDisposable>? watchPendingPreview = null)
     {
         // Horloge du verrou : monotone (changer l'heure de Windows ne le raccourcit pas), ancrée sur l'heure du serveur si elle est connue.
         clock ??= new LockClock(DateTimeOffset.Now);
@@ -497,6 +498,8 @@ internal sealed class LockController
                 if (native is not null)
                 {
                     main.ShowGenerationWaiting();
+                    // Le texte que le modèle écrit s'affiche en direct derrière l'écran d'attente (avant, rien n'était branché sous verrou).
+                    native.PreviewChanged += text => main.Dispatcher.BeginInvoke(() => main.SetGenerationPreview(text));
                     using var nativeProgress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), label: native.ProviderLabel);
                     using var linked = native.LinkTo(attempt.Token);
                     try
@@ -518,6 +521,7 @@ internal sealed class LockController
                 BuildProgressNotice? progress = null;
                 if (url is null)
                 {
+                    main.HideGenerationWaiting(); // l'aperçu d'une pré-construction native échouée ne doit pas recouvrir le site
                     main.SetAllowedHost(main.Assistant.Host);
                     main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta séance…", null, false);
                     since = DateTimeOffset.Now;
@@ -589,6 +593,14 @@ internal sealed class LockController
             await NavigateAndWaitLoadedAsync(waitingPageUrl);
             if (done.Task.IsCompleted) return;
 
+            // Pré-construction native en cours : dès que le modèle écrit, l'écran d'attente avec le texte en direct remplace la page d'attente.
+            using var previewWatch = watchPendingPreview?.Invoke(text => main.Dispatcher.BeginInvoke(() =>
+            {
+                if (done.Task.IsCompleted || abandoned) return;
+                main.ShowGenerationWaiting();
+                main.SetGenerationPreview(text);
+            }));
+
             string? url;
             try
             {
@@ -610,6 +622,7 @@ internal sealed class LockController
                 return;
             }
 
+            main.HideGenerationWaiting();
             main.ShowNotice("", null, false);
             OnReady(url);
             main.SetAllowedHost(new Uri(url).Host);

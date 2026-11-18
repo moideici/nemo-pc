@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 16/11/2026 (mise à jour en un clic, sans gh)
+Dernière mise à jour: 18/11/2026 (texte de génération visible sous verrou)
 
 ## Sommaire
 
@@ -208,6 +208,9 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
   `GenerationView` montre le texte de génération en direct derrière deux jeux pour patienter (**Bulles**, **Paires**) ;
   `StreamPreview` rend aussi lisibles les arguments d'outils reçus en flux. La séance s'ouvre dès sa publication.
+  **Sous verrou** (18/11/2026), ce texte est aussi branché : pendant la construction lancée par le verrou, et pendant une pré-construction
+  native encore en cours à l'heure du créneau (`SessionRunner.WatchPendingPreview` → `LockController.AwaitPendingBuildAsync`).
+  Avant, seul le mode libre l'affichait : sous verrou, l'écran d'attente restait vide.
 - **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du
