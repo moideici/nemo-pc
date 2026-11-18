@@ -135,10 +135,12 @@ internal static class HostsBlocker
 
         // Le tube porte le bon nom, mais est-ce bien le surveillant protégé ? (un programme de l'élève pourrait l'avoir créé
         // avant lui pour « avaler » les demandes) : on ne parle qu'au processus lancé depuis le dossier protégé.
+        // Le chemin du serveur est illisible pour un compte normal (le surveillant est SYSTEM) : on contrôle alors le PROPRIÉTAIRE du tube.
         var serverExe = ServerImagePath(pipe.SafePipeHandle);
-        if (!HelperLocation.IsProtectedHelperExe(serverExe, ProgramFiles))
+        var ownerSid = serverExe is null ? PipeOwnerSid(pipe) : null;
+        if (!HelperLocation.IsTrustedPipeServer(serverExe, ownerSid, ProgramFiles))
         {
-            Log.Warn($"Tube du blocage de sites tenu par un autre programme ({serverExe ?? "inconnu"}) : demande non envoyée.");
+            Log.Warn($"Tube du blocage de sites tenu par un autre programme (exe {serverExe ?? "illisible"}, propriétaire {ownerSid ?? "inconnu"}) : demande non envoyée.");
             return SendResult.Impostor;
         }
 
@@ -233,6 +235,20 @@ internal static class HostsBlocker
     [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", SetLastError = true, CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder buffer, ref uint size);
+
+    /// <summary>SID du propriétaire du tube (SYSTEM pour le vrai surveillant), ou null s'il n'est pas lisible.</summary>
+    private static string? PipeOwnerSid(NamedPipeClientStream pipe)
+    {
+        try
+        {
+            return pipe.GetAccessControl().GetOwner(typeof(System.Security.Principal.SecurityIdentifier))?.Value;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or InvalidOperationException or System.Security.SecurityException)
+        {
+            Log.Warn("Propriétaire du tube illisible : " + ex.Message);
+            return null;
+        }
+    }
 
     private static string? ServerImagePath(SafePipeHandle pipe)
     {

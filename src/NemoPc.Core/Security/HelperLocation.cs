@@ -53,6 +53,21 @@ public static class HelperLocation
     public static bool IsProtectedHelperExe(string? exePath, string programFiles) =>
         SamePath(exePath, HelperExe(programFiles));
 
+    /// <summary>SID du compte SYSTEM : le surveillant crée son tube avec ce propriétaire.</summary>
+    public const string LocalSystemSid = "S-1-5-18";
+
+    /// <summary>
+    /// L'app parle-t-elle au vrai surveillant ? Depuis un compte NON administrateur, Windows refuse d'ouvrir un processus SYSTEM
+    /// (OpenProcess : accès refusé, constaté le 18/11/2026) : le chemin de l'exécutable du serveur est donc illisible et l'ancienne règle
+    /// « chemin = surveillant protégé » rejetait toujours le vrai surveillant. Règle : chemin lisible → il doit être celui du dossier protégé ;
+    /// chemin illisible → le tube doit appartenir à SYSTEM (un élève sans droits d'administrateur ne peut pas créer un tube dont SYSTEM est
+    /// propriétaire : un faux tube sera refusé).
+    /// </summary>
+    public static bool IsTrustedPipeServer(string? serverExe, string? pipeOwnerSid, string programFiles) =>
+        serverExe is not null
+            ? IsProtectedHelperExe(serverExe, programFiles)
+            : string.Equals(pipeOwnerSid, LocalSystemSid, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Chemin relatif sûr dans un manifeste : pas absolu, pas de « .. », pas de flux NTFS ni de caractère interdit.</summary>
     public static bool IsSafeRelativePath(string? relative)
     {
