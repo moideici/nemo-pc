@@ -722,6 +722,12 @@ internal sealed class LockController
             main.SetLockEnd(session.EndsAt); // nouvelle fin annoncée : la page oublie un refus précédent, la vérification repart
             _ = ConfirmWithServerAsync(shown);
         }
+        // L'exercice REPRIS après un redémarrage de l'app est celui de CE créneau, même s'il a été publié avant le nouveau « début » du verrou (StartedAt repart à
+        // l'heure du redémarrage) : il compte donc sans la condition de date de publication de SessionStatusPolicy.Releases.
+        var resumedId = SessionStatusPolicy.ExerciseIdOf(resumeExerciseUrl);
+        bool Counts(SessionStatus? status, string exerciseId) =>
+            SessionStatusPolicy.Releases(status, exerciseId, session.Session.Id, session.StartedAt)
+            || (resumedId is not null && exerciseId == resumedId && status is { Confirmed: true, SinceCompletedMs: not null } && status.ExerciseId == exerciseId);
         // Demande au serveur si la séance affichée est VRAIMENT finie (GET /api/session/:id/status) : seule une fin confirmée, de la séance
         // de ce verrou, avance la sortie (règle ReleaseRule). Réseau coupé : on redemande indéfiniment, le verrou tient.
         async Task ConfirmWithServerAsync(string exerciseId)
@@ -735,7 +741,7 @@ internal sealed class LockController
                 {
                     var status = await checkStatus(exerciseId);
                     if (done.Task.IsCompleted || session.Ended != LockEnd.None) return;
-                    if (SessionStatusPolicy.Releases(status, exerciseId, session.Session.Id, session.StartedAt))
+                    if (Counts(status, exerciseId))
                     {
                         session.OnServerConfirmed(SessionStatusPolicy.FinishedAt(Now(), status!.SinceCompletedMs), Now());
                         Log.Info($"Fin de la séance {exerciseId} confirmée par le serveur : sortie à {session.ReleaseAt.ToLocalTime():HH:mm:ss}.");
@@ -758,6 +764,35 @@ internal sealed class LockController
         }
         main.ResultPosted += OnPageResult;
         main.LocalResult += OnPageResult;
+        // Filet (18/11/2026) : si l'app redémarre en plein créneau, elle reprend l'exercice DÉJÀ fini ; sa page est restaurée « terminée » et n'envoie plus aucun
+        // événement de fin — le PC ne demandait donc jamais au serveur, « Retour à ChatGPT » répondait « la séance n'est pas finie » et l'élève tournait en rond.
+        // Tant que la fin n'est pas confirmée, on redemande donc le statut de l'exercice affiché toutes les 20 s (même vérification que ConfirmWithServerAsync).
+        async Task PollShownExerciseAsync()
+        {
+            while (!done.Task.IsCompleted && session.Ended == LockEnd.None && session.FinishedAt is null)
+            {
+                await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+                if (done.Task.IsCompleted || session.Ended != LockEnd.None || session.FinishedAt is not null) return;
+                if (confirming || checkStatus is null) continue;
+                var shown = SessionStatusPolicy.ExerciseIdOf(main.CurrentUrl);
+                if (shown is null) continue;
+                try
+                {
+                    var status = await checkStatus(shown);
+                    if (done.Task.IsCompleted || session.Ended != LockEnd.None || session.FinishedAt is not null) return;
+                    if (!Counts(status, shown)) continue;
+                    CompletedExerciseId = shown;
+                    session.OnServerConfirmed(SessionStatusPolicy.FinishedAt(Now(), status!.SinceCompletedMs), Now());
+                    Log.Info($"Fin de la séance {shown} confirmée par le serveur (vérification périodique) : sortie à {session.ReleaseAt.ToLocalTime():HH:mm:ss}.");
+                    main.SetLockEnd(session.EndsAt, session.ReleaseAt);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log.Warn("Vérification périodique de la fin impossible : " + ex.Message);
+                }
+            }
+        }
+        _ = PollShownExerciseAsync();
         main.ExitLabelReceived += label => { pageExitLabel = label; pageExitAt = Now(); };
         if (requestPause is not null)
         {
