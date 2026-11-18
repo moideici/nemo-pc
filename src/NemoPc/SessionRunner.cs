@@ -1344,6 +1344,9 @@ internal sealed class SessionRunner
                 (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token), ct, slot: session.Id,
                 onPreview: OnPendingPreview);
             beat.Cancel();
+            // Échec visible : sans ça, l'élève ne savait pas que la préparation avait échoué avant de voir l'écran d'attente.
+            if (url is null && !ct.IsCancellationRequested)
+                _tray.Notify("Nemo", "La préparation en arrière-plan n'a pas abouti : ta séance se construira à l'écran à l'heure du créneau.");
             if (builder)
             {
                 if (url is not null) await Slots.PublishAsync(_api, session.Id, _state.DeviceId, url);
