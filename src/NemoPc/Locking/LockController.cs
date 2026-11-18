@@ -92,7 +92,9 @@ internal sealed class LockController
         Func<DateTimeOffset, Task<EmergencyOutcome>>? requestPause = null,
         Func<Task<int>>? pausesRemaining = null,
         Func<string, Task<SessionStatus?>>? checkStatus = null,
-        LockClock? clock = null)
+        LockClock? clock = null,
+        Func<Action<string>, IDisposable>? watchPendingPreview = null,
+        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>>? waitForSlotAsync = null)
     {
         // Horloge du verrou : monotone (changer l'heure de Windows ne le raccourcit pas), ancrée sur l'heure du serveur si elle est connue.
         clock ??= new LockClock(DateTimeOffset.Now);
@@ -478,7 +480,7 @@ internal sealed class LockController
 
         var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
 
-        async Task EnterBuildPhaseAsync(BuildReason reason)
+        async Task EnterBuildPhaseAsync(BuildReason reason, bool forceSite = false)
         {
             if (done.Task.IsCompleted) return;
             activeBuild?.Cancel();
@@ -488,24 +490,36 @@ internal sealed class LockController
             {
                 onRestart = () => _ = EnterBuildPhaseAsync(reason); // "ça n'avance pas, relancer" pendant CETTE construction
                 var since = DateTimeOffset.Now;
-                var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject);
+                // Première construction d'un vrai créneau : rattachée à ce créneau (le serveur ne prend que SON lien, pas la dernière
+                // publication venue d'ailleurs). Pas pour « Recommencer »/« Nouvelle série » : le créneau a déjà un lien, il faut une nouvelle séance.
+                var slotBound = reason == BuildReason.Scheduled && waitForSlotAsync is not null;
+                var waitForBuilt = slotBound ? waitForSlotAsync! : waitForBuiltExerciseAsync;
+                var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject, slot: slotBound ? session.Session.Id : null);
                 string? url = null;
 
                 // Fournisseur natif choisi et prêt : le modèle construit la session sans le site de l'assistant (aucune page claude.ai à l'écran).
                 // S'il échoue, on retombe tout de suite sur le site : le PC ne reste jamais devant un écran d'attente pour rien.
-                using var native = NativeBuildRun.TryStart(prompt, background: false);
+                using var native = forceSite ? null : NativeBuildRun.TryStart(prompt, background: false);
                 if (native is not null)
                 {
                     main.ShowGenerationWaiting();
+                    Action giveUp = native.GiveUp;
+                    main.AssistantInsteadRequested += giveUp;
+                    // Le texte que le modèle écrit s'affiche en direct derrière l'écran d'attente (avant, rien n'était branché sous verrou).
+                    native.PreviewChanged += text => main.Dispatcher.BeginInvoke(() => main.SetGenerationPreview(text));
                     using var nativeProgress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), label: native.ProviderLabel);
                     using var linked = native.LinkTo(attempt.Token);
                     try
                     {
-                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, nativeProgress.ReportStatus, waitForBuiltExerciseAsync, linked.Token);
+                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, nativeProgress.ReportStatus, waitForBuilt, linked.Token);
                     }
                     catch (OperationCanceledException)
                     {
                         if (attempt.IsCancellationRequested) return; // fin de créneau pendant la construction
+                    }
+                    finally
+                    {
+                        main.AssistantInsteadRequested -= giveUp;
                     }
                     if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
                     if (url is null)
@@ -518,6 +532,7 @@ internal sealed class LockController
                 BuildProgressNotice? progress = null;
                 if (url is null)
                 {
+                    main.HideGenerationWaiting(); // l'aperçu d'une pré-construction native échouée ne doit pas recouvrir le site
                     main.SetAllowedHost(main.Assistant.Host);
                     main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta séance…", null, false);
                     since = DateTimeOffset.Now;
@@ -531,7 +546,7 @@ internal sealed class LockController
                     progress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), main.Assistant);
                     try
                     {
-                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, progress.ReportStatus, waitForBuiltExerciseAsync, attempt.Token);
+                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, progress.ReportStatus, waitForBuilt, attempt.Token);
                     }
                     catch (OperationCanceledException)
                     {
@@ -589,6 +604,21 @@ internal sealed class LockController
             await NavigateAndWaitLoadedAsync(waitingPageUrl);
             if (done.Task.IsCompleted) return;
 
+            // Pré-construction native en cours : dès que le modèle écrit, l'écran d'attente avec le texte en direct remplace la page d'attente.
+            Action siteInstead = () =>
+            {
+                if (done.Task.IsCompleted || abandoned) return;
+                abandoned = true;
+                _ = EnterBuildPhaseAsync(BuildReason.Scheduled, forceSite: true);
+            };
+            main.AssistantInsteadRequested += siteInstead;
+            using var previewWatch = watchPendingPreview?.Invoke(text => main.Dispatcher.BeginInvoke(() =>
+            {
+                if (done.Task.IsCompleted || abandoned) return;
+                main.ShowGenerationWaiting();
+                main.SetGenerationPreview(text);
+            }));
+
             string? url;
             try
             {
@@ -603,6 +633,7 @@ internal sealed class LockController
                 Log.Warn("Construction en arrière-plan en échec, repli sur la construction normale : " + ex.Message);
                 url = null;
             }
+            main.AssistantInsteadRequested -= siteInstead;
             if (done.Task.IsCompleted || abandoned) return;
             if (url is null)
             {
@@ -610,6 +641,7 @@ internal sealed class LockController
                 return;
             }
 
+            main.HideGenerationWaiting();
             main.ShowNotice("", null, false);
             OnReady(url);
             main.SetAllowedHost(new Uri(url).Host);

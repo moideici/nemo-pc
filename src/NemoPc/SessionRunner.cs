@@ -53,6 +53,28 @@ internal sealed class SessionRunner
     private PlanSession? _pendingBuildSession;
     private Task<string?>? _pendingBuild;
     private CancellationTokenSource? _pendingBuildCts;
+
+    // Texte en direct de la pré-construction native : le verrou s'y abonne s'il démarre avant sa fin (voir LockController.AwaitPendingBuildAsync).
+    private string _pendingPreviewText = "";
+    private event Action<string>? PendingPreviewChanged;
+
+    private void OnPendingPreview(string text)
+    {
+        _pendingPreviewText = text;
+        PendingPreviewChanged?.Invoke(text);
+    }
+
+    private IDisposable WatchPendingPreview(Action<string> handler)
+    {
+        PendingPreviewChanged += handler;
+        if (_pendingPreviewText.Length > 0) handler(_pendingPreviewText); // rattrape ce qui a déjà été écrit
+        return new PreviewSubscription(() => PendingPreviewChanged -= handler);
+    }
+
+    private sealed class PreviewSubscription(Action unsubscribe) : IDisposable
+    {
+        public void Dispose() => unsubscribe();
+    }
     /// <summary>Résultat d'une personnalisation (clic sur la notif de pré-construction, précisions ajoutées) :
     /// prioritaire sur la pré-construction silencieuse pour LA session concernée.</summary>
     private readonly Dictionary<string, string> _customizedForSession = new();
@@ -1176,7 +1198,12 @@ internal sealed class SessionRunner
                 requestPause: now => EmergencyExits.UseAsync(_api, _state, _state.DeviceId, $"{session.Id}@{now:yyyyMMddHHmm}", now),
                 pausesRemaining: () => EmergencyExits.RemainingAsync(_api, _state, DateTimeOffset.Now),
                 checkStatus: id => SessionStatuses.GetAsync(_api, id),
-                clock: lockClock);
+                clock: lockClock,
+                watchPendingPreview: WatchPendingPreview,
+                // Vrai créneau du planning : la construction est rattachée à CE créneau (prompt `slot`, attente du lien du créneau).
+                waitForSlotAsync: _plan?.AllSessions.Any(s => s.Id == session.Id) == true
+                    ? (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token)
+                    : null);
             lockRan = true;
 
             // Page impossible à afficher (WebView2) : PAS « traitée » — le créneau pourra reverrouiller plus tard, après le délai habituel
@@ -1270,6 +1297,7 @@ internal sealed class SessionRunner
             return;
         }
 
+        _pendingPreviewText = "";
         var cts = new CancellationTokenSource(BackgroundBuildTimeout);
         _pendingBuildCts = cts;
         _pendingBuildSession = session;
@@ -1313,8 +1341,13 @@ internal sealed class SessionRunner
             using var beat = CancellationTokenSource.CreateLinkedTokenSource(ct);
             if (builder) _ = SlotHeartbeatAsync(session.Id, beat.Token);
             var url = await new BackgroundBuilder().BuildAsync(BuildReason.Scheduled, session.Minutes, session.EndsAt,
-                (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token), ct, slot: session.Id);
+                (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token), ct, slot: session.Id,
+                onPreview: OnPendingPreview);
             beat.Cancel();
+            // Échec visible : sans ça, l'élève ne savait pas que la préparation avait échoué avant de voir l'écran d'attente.
+            if (url is null && !ct.IsCancellationRequested)
+                _tray.NotifyActionable("Nemo", "La préparation en arrière-plan n'a pas abouti : ta séance se construira à l'écran à l'heure du créneau. Clique ici pour réessayer maintenant.",
+                    () => RetryBackgroundPreWarm(session));
             if (builder)
             {
                 if (url is not null) await Slots.PublishAsync(_api, session.Id, _state.DeviceId, url);
@@ -1323,6 +1356,20 @@ internal sealed class SessionRunner
             return url;
         }
         return null;
+    }
+
+    /// <summary>Clic sur « réessayer » après un échec de pré-construction : relance la préparation en arrière-plan de CE créneau, sauf si le verrou a déjà démarré.</summary>
+    private void RetryBackgroundPreWarm(PlanSession session)
+    {
+        if (_lock.IsLocked || _starting) { Log.Info($"Session {session.Id} : réessai ignoré, le verrou est déjà actif ou en préparation."); return; }
+        if (_pendingBuildSession?.Id == session.Id)
+        {
+            _pendingBuildCts?.Cancel();
+            _pendingBuildSession = null;
+            _pendingBuild = null;
+        }
+        Log.Info($"Session {session.Id} : nouvelle pré-construction demandée par l'élève.");
+        StartBackgroundPreWarm(session);
     }
 
     /// <summary>Le signe de vie du builder : re-réclame le créneau toutes les 45 s (le serveur donne la main à un autre après 150 s de silence).</summary>
@@ -1438,11 +1485,14 @@ internal sealed class SessionRunner
     {
         RecentExercise? latest = null;
         var quietUntil = DateTimeOffset.MaxValue;
+        // `since` vient de l'horloge de ce PC, mais le serveur date ses publications avec la sienne : sans ce décalage, un PC en avance ne
+        // voyait jamais la session, et un PC en retard prenait une session plus ancienne (celle d'un autre créneau ou appareil).
+        var serverSince = RecentExercisePolicy.ToServerTime(since, _serverOffset);
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                var recent = await _api.GetRecentExercisesAsync(since, ct);
+                var recent = RecentExercisePolicy.PublishedSince(await _api.GetRecentExercisesAsync(serverSince, ct), serverSince);
                 onStatus(null);
                 if (recent.Count > 0 && (latest is null || recent[0].CreatedAt > latest.CreatedAt))
                 {
@@ -1623,6 +1673,8 @@ internal sealed class SessionRunner
                 window.RestrictNavigation = true;
                 window.ShowGenerationWaiting();
                 native.PreviewChanged += text => window.Dispatcher.BeginInvoke(() => window.SetGenerationPreview(text));
+                Action giveUp = native.GiveUp;
+                window.AssistantInsteadRequested += giveUp;
                 using var nativeProgress = new BuildProgressNotice((text, retry) => window.ShowNotice(text, retry, false), label: native.ProviderLabel);
                 using var linked = native.LinkTo(buildCts.Token);
                 try
@@ -1635,6 +1687,7 @@ internal sealed class SessionRunner
                 }
                 finally
                 {
+                    window.AssistantInsteadRequested -= giveUp;
                     if (ReferenceEquals(currentBuild, buildCts) && nativeUrl is not null) currentBuild = null;
                 }
                 if (buildCts.IsCancellationRequested) return;

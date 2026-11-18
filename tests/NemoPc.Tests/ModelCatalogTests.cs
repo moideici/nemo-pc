@@ -163,4 +163,13 @@ public class ModelCatalogStoreAndChoiceTests
         Assert.Contains("/backend-api/codex/models?client_version=", codex.Seen[0].Request.RequestUri!.ToString());
         Assert.Equal("acc-1", codex.Seen[0].Request.Headers.GetValues("chatgpt-account-id").Single());
     }
+
+    [Fact]
+    public void Le_palier_luna_d_openai_est_le_plus_petit_modele_et_jamais_gpt_5_mini_invente()
+    {
+        // Catalogue réel d'un compte ChatGPT (17/11/2026) : aucun « mini », mais des « Luna » (rapides). Avant, Smallest rendait null et l'app
+        // inventait gpt-5-mini, refusé par Codex : la génération en arrière-plan échouait à chaque fois.
+        var catalog = new CatalogModel[] { new("gpt-6.1-sol", "x"), new("gpt-6-astra", "x"), new("gpt-6-luna", "x"), new("gpt-5.6-luna", "x") };
+        Assert.Equal("gpt-6-luna", ModelChoiceResolver.Smallest(catalog)!.Id);
+    }
 }

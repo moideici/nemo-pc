@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 16/11/2026 (mise à jour en un clic, sans gh)
+Dernière mise à jour: 18/11/2026 (texte de génération visible sous verrou)
 
 ## Sommaire
 
@@ -208,6 +208,26 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
   `GenerationView` montre le texte de génération en direct derrière deux jeux pour patienter (**Bulles**, **Paires**) ;
   `StreamPreview` rend aussi lisibles les arguments d'outils reçus en flux. La séance s'ouvre dès sa publication.
+  **Sous verrou** (18/11/2026), ce texte est aussi branché : pendant la construction lancée par le verrou, et pendant une pré-construction
+  native encore en cours à l'heure du créneau (`SessionRunner.WatchPendingPreview` → `LockController.AwaitPendingBuildAsync`).
+  Avant, seul le mode libre l'affichait : sous verrou, l'écran d'attente restait vide.
+  **Bonne session, bon créneau** (18/11/2026) : sous verrou, la première construction d'un vrai créneau du planning est rattachée à CE créneau
+  (`slot` dans le prompt, attente du lien du créneau via `WaitForSlotOrBuiltAsync`) ; « Recommencer » et « Nouvelle série » restent sur la
+  dernière publication. L'attente d'une publication compare l'heure du serveur, plus celle du PC (`RecentExercisePolicy`, testée) : un PC en
+  avance ne manque plus sa session, un PC en retard ne prend plus celle d'un autre créneau.
+  **Pré-construction native** : une erreur passagère est retentée une fois (15 s) ; si elle échoue encore, la main revient au verrou, qui
+  construit à l'écran (texte en direct) au lieu de passer par une WebView2 cachée hors de l'écran. Le site de l'assistant reste utilisé
+  en arrière-plan seulement quand aucun fournisseur natif n'est choisi.
+  Quand la pré-construction n'aboutit pas, une notification le dit (« ta séance se construira à l'écran à l'heure du créneau ») ; un clic dessus relance la préparation de ce créneau (`RetryBackgroundPreWarm`, ignoré si le verrou a déjà démarré).
+  **Cause réelle de l'échec en arrière-plan (constatée par `--test-prewarm`, 18/11/2026)** : le « plus petit modèle » retombait sur `gpt-5-mini`,
+  refusé par un compte ChatGPT (Codex) — la construction échouait à chaque fois. Le catalogue du compte ne contient pas de « mini » mais des
+  « Luna » : `ModelChoiceResolver.Smallest` les connaît maintenant, et sans correspondance OpenAI garde le modèle habituel (plus de nom inventé).
+  `--test-prewarm` charge aussi le fournisseur et le modèle choisis (avant, il ignorait le natif et passait par le site).
+  **Bouton de l'écran d'attente** (18/11/2026) : « Passer par l'assistant à la place » (avant « Voir … et préciser la demande », qui masquait l'écran et montrait
+  l'accueil ou le « Claudy » d'attente : pendant une construction native il n'y a aucune conversation à voir). Il abandonne la construction native
+  (`NativeBuildRun.GiveUp`) et ouvre le site de l'assistant, sous verrou comme en séance libre.
+  **UAC en boucle** : si le surveillant vient d'être installé mais reste injoignable, l'app ne relance plus l'installation (une seule tentative par lancement)
+  — avant, une fenêtre UAC revenait toutes les 10 s (`HostsBlocker.RequestApply`).
 - **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du

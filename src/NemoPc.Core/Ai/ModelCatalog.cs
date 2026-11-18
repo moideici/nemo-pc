@@ -175,7 +175,7 @@ public static class ModelChoiceResolver
     public static CatalogModel? Smallest(IReadOnlyList<CatalogModel> catalog)
     {
         // Du plus petit au moins petit : « lite » avant « flash », « nano » avant « mini ».
-        foreach (var pattern in new[] { "lite", "nano", "mini", "haiku", "flash" })
+        foreach (var pattern in new[] { "lite", "nano", "mini", "haiku", "flash", "luna" }) // « luna » : le palier rapide des modèles OpenAI actuels (GPT-6-Luna)
             if (catalog.FirstOrDefault(m => m.Id.Contains(pattern, StringComparison.OrdinalIgnoreCase)) is { } found) return found;
         return null;
     }
