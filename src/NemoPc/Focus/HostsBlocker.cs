@@ -46,7 +46,17 @@ internal static class HostsBlocker
             // Rien à bloquer et pas de surveillant : rien à faire si le fichier hosts (lisible par tous) n'a pas de bloc Nemo —
             // pas de fenêtre UAC pour rien.
             if (result == SendResult.NotRunning && accepted.Count == 0 && !HostsHasNemoBlock()) return true;
-            if (result == SendResult.NotRunning && EnsureHelperInstalled("premier besoin de blocage")) result = Send(request, out message);
+            if (result == SendResult.NotRunning && EnsureHelperInstalled("premier besoin de blocage"))
+            {
+                result = Send(request, out message);
+                // Installé « avec succès » mais toujours injoignable : sans cette garde, l'app relançait l'installation (et une fenêtre UAC)
+                // à chaque synchro, toutes les 10 s (constaté le 18/11/2026). Une seule tentative par lancement de l'app.
+                if (result != SendResult.Ok && result != SendResult.Refused)
+                {
+                    Log.Warn("Surveillant installé mais injoignable : pas de nouvelle installation avant le prochain lancement de l'app.");
+                    _installAllowed = false;
+                }
+            }
             if (result == SendResult.Refused) Log.Warn("Blocage de sites refusé par le surveillant : " + message);
             return result == SendResult.Ok;
         }

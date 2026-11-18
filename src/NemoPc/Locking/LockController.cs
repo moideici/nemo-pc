@@ -480,7 +480,7 @@ internal sealed class LockController
 
         var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
 
-        async Task EnterBuildPhaseAsync(BuildReason reason)
+        async Task EnterBuildPhaseAsync(BuildReason reason, bool forceSite = false)
         {
             if (done.Task.IsCompleted) return;
             activeBuild?.Cancel();
@@ -499,10 +499,12 @@ internal sealed class LockController
 
                 // Fournisseur natif choisi et prêt : le modèle construit la session sans le site de l'assistant (aucune page claude.ai à l'écran).
                 // S'il échoue, on retombe tout de suite sur le site : le PC ne reste jamais devant un écran d'attente pour rien.
-                using var native = NativeBuildRun.TryStart(prompt, background: false);
+                using var native = forceSite ? null : NativeBuildRun.TryStart(prompt, background: false);
                 if (native is not null)
                 {
                     main.ShowGenerationWaiting();
+                    Action giveUp = native.GiveUp;
+                    main.AssistantInsteadRequested += giveUp;
                     // Le texte que le modèle écrit s'affiche en direct derrière l'écran d'attente (avant, rien n'était branché sous verrou).
                     native.PreviewChanged += text => main.Dispatcher.BeginInvoke(() => main.SetGenerationPreview(text));
                     using var nativeProgress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), label: native.ProviderLabel);
@@ -514,6 +516,10 @@ internal sealed class LockController
                     catch (OperationCanceledException)
                     {
                         if (attempt.IsCancellationRequested) return; // fin de créneau pendant la construction
+                    }
+                    finally
+                    {
+                        main.AssistantInsteadRequested -= giveUp;
                     }
                     if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
                     if (url is null)
@@ -599,6 +605,13 @@ internal sealed class LockController
             if (done.Task.IsCompleted) return;
 
             // Pré-construction native en cours : dès que le modèle écrit, l'écran d'attente avec le texte en direct remplace la page d'attente.
+            Action siteInstead = () =>
+            {
+                if (done.Task.IsCompleted || abandoned) return;
+                abandoned = true;
+                _ = EnterBuildPhaseAsync(BuildReason.Scheduled, forceSite: true);
+            };
+            main.AssistantInsteadRequested += siteInstead;
             using var previewWatch = watchPendingPreview?.Invoke(text => main.Dispatcher.BeginInvoke(() =>
             {
                 if (done.Task.IsCompleted || abandoned) return;
@@ -620,6 +633,7 @@ internal sealed class LockController
                 Log.Warn("Construction en arrière-plan en échec, repli sur la construction normale : " + ex.Message);
                 url = null;
             }
+            main.AssistantInsteadRequested -= siteInstead;
             if (done.Task.IsCompleted || abandoned) return;
             if (url is null)
             {

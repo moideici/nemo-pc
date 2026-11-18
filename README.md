@@ -223,6 +223,11 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   refusé par un compte ChatGPT (Codex) — la construction échouait à chaque fois. Le catalogue du compte ne contient pas de « mini » mais des
   « Luna » : `ModelChoiceResolver.Smallest` les connaît maintenant, et sans correspondance OpenAI garde le modèle habituel (plus de nom inventé).
   `--test-prewarm` charge aussi le fournisseur et le modèle choisis (avant, il ignorait le natif et passait par le site).
+  **Bouton de l'écran d'attente** (18/11/2026) : « Passer par l'assistant à la place » (avant « Voir … et préciser la demande », qui masquait l'écran et montrait
+  l'accueil ou le « Claudy » d'attente : pendant une construction native il n'y a aucune conversation à voir). Il abandonne la construction native
+  (`NativeBuildRun.GiveUp`) et ouvre le site de l'assistant, sous verrou comme en séance libre.
+  **UAC en boucle** : si le surveillant vient d'être installé mais reste injoignable, l'app ne relance plus l'installation (une seule tentative par lancement)
+  — avant, une fenêtre UAC revenait toutes les 10 s (`HostsBlocker.RequestApply`).
 - **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du

@@ -285,6 +285,14 @@ internal sealed class NativeBuildRun : IDisposable
         try { _cts.Cancel(); } catch (ObjectDisposedException) { }
     }
 
+    /// <summary>L'élève préfère passer par le site de l'assistant : la construction native s'arrête et l'appelant retombe sur le site (comme après un échec).</summary>
+    public void GiveUp()
+    {
+        Log.Info("Construction native abandonnée par l'élève : passage par le site de l'assistant.");
+        _failed.TrySetResult("abandonnée par l'élève");
+        Cancel();
+    }
+
     public void Dispose()
     {
         Cancel();
