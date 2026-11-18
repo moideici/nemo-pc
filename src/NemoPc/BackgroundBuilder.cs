@@ -14,6 +14,9 @@ namespace NemoPc;
 /// </summary>
 internal sealed class BackgroundBuilder
 {
+    private const int NativeAttempts = 2;
+    private static readonly TimeSpan NativeRetryDelay = TimeSpan.FromSeconds(15);
+
     public async Task<string?> BuildAsync(
         BuildReason reason,
         int minutes,
@@ -24,30 +27,43 @@ internal sealed class BackgroundBuilder
         string? slot = null,
         Action<string>? onPreview = null)
     {
-        // Fournisseur natif choisi et prêt : aucune fenêtre, même cachée. En cas d'échec, on retombe sur le site de l'assistant ci-dessous.
+        // Fournisseur natif choisi et prêt : aucune fenêtre, même cachée. Une erreur passagère (réseau, « erreur interne » du serveur) est
+        // retentée une fois ; si ça échoue encore, on rend la main (null) : le verrou construit alors normalement, à l'écran, avec le
+        // texte en direct. Avant, on retombait sur une WebView2 posée hors de l'écran, qui échouait sans rien dire (« no-button »).
         // `slot` : le créneau du planning, passé à la commande (`creneau:`) et au brief (`slot`) pour que les autres appareils ouvrent CETTE session.
         var written = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject, slot: slot);
-        using (var native = NativeBuildRun.TryStart(written, background: true))
+        var nativeTried = false;
+        for (var attempt = 1; attempt <= NativeAttempts; attempt++)
         {
-            if (native is not null)
+            using var native = NativeBuildRun.TryStart(written, background: true);
+            if (native is null) break;
+            nativeTried = true;
+            if (onPreview is not null) native.PreviewChanged += onPreview; // le verrou peut montrer le texte en direct si la session arrive avant la fin
+            using var linked = native.LinkTo(ct);
+            try
             {
-                if (onPreview is not null) native.PreviewChanged += onPreview; // le verrou peut montrer le texte en direct si la session arrive avant la fin
-                using var linked = native.LinkTo(ct);
-                try
-                {
-                    var found = await waitForBuiltExerciseAsync(DateTimeOffset.Now, _ => { }, linked.Token);
-                    if (found is not null) return found;
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                }
-                catch (OperationCanceledException)
-                {
-                    return null;
-                }
-                if (ct.IsCancellationRequested) return null;
-                Log.Warn("Construction native en arrière-plan sans résultat : repli sur le site de l'assistant.");
+                var found = await waitForBuiltExerciseAsync(DateTimeOffset.Now, _ => { }, linked.Token);
+                if (found is not null) return found;
             }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+            if (ct.IsCancellationRequested) return null;
+            var why = native.Failed.IsCompletedSuccessfully ? native.Failed.Result : "aucune séance publiée";
+            Log.Warn($"Construction native en arrière-plan sans résultat (essai {attempt}/{NativeAttempts}) : {why}.");
+            if (attempt < NativeAttempts)
+            {
+                try { await Task.Delay(NativeRetryDelay, ct); } catch (OperationCanceledException) { return null; }
+            }
+        }
+        if (nativeTried)
+        {
+            Log.Warn("Construction native en arrière-plan abandonnée : la session sera construite à l'écran à l'heure du créneau.");
+            return null;
         }
 
         var window = new LockWindow(locked: false, "Nemo — préparation")

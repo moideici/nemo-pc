@@ -93,7 +93,8 @@ internal sealed class LockController
         Func<Task<int>>? pausesRemaining = null,
         Func<string, Task<SessionStatus?>>? checkStatus = null,
         LockClock? clock = null,
-        Func<Action<string>, IDisposable>? watchPendingPreview = null)
+        Func<Action<string>, IDisposable>? watchPendingPreview = null,
+        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>>? waitForSlotAsync = null)
     {
         // Horloge du verrou : monotone (changer l'heure de Windows ne le raccourcit pas), ancrée sur l'heure du serveur si elle est connue.
         clock ??= new LockClock(DateTimeOffset.Now);
@@ -489,7 +490,11 @@ internal sealed class LockController
             {
                 onRestart = () => _ = EnterBuildPhaseAsync(reason); // "ça n'avance pas, relancer" pendant CETTE construction
                 var since = DateTimeOffset.Now;
-                var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject);
+                // Première construction d'un vrai créneau : rattachée à ce créneau (le serveur ne prend que SON lien, pas la dernière
+                // publication venue d'ailleurs). Pas pour « Recommencer »/« Nouvelle série » : le créneau a déjà un lien, il faut une nouvelle séance.
+                var slotBound = reason == BuildReason.Scheduled && waitForSlotAsync is not null;
+                var waitForBuilt = slotBound ? waitForSlotAsync! : waitForBuiltExerciseAsync;
+                var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject, slot: slotBound ? session.Session.Id : null);
                 string? url = null;
 
                 // Fournisseur natif choisi et prêt : le modèle construit la session sans le site de l'assistant (aucune page claude.ai à l'écran).
@@ -504,7 +509,7 @@ internal sealed class LockController
                     using var linked = native.LinkTo(attempt.Token);
                     try
                     {
-                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, nativeProgress.ReportStatus, waitForBuiltExerciseAsync, linked.Token);
+                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, nativeProgress.ReportStatus, waitForBuilt, linked.Token);
                     }
                     catch (OperationCanceledException)
                     {
@@ -535,7 +540,7 @@ internal sealed class LockController
                     progress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), main.Assistant);
                     try
                     {
-                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, progress.ReportStatus, waitForBuiltExerciseAsync, attempt.Token);
+                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, progress.ReportStatus, waitForBuilt, attempt.Token);
                     }
                     catch (OperationCanceledException)
                     {

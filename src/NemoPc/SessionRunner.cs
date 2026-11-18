@@ -1199,7 +1199,11 @@ internal sealed class SessionRunner
                 pausesRemaining: () => EmergencyExits.RemainingAsync(_api, _state, DateTimeOffset.Now),
                 checkStatus: id => SessionStatuses.GetAsync(_api, id),
                 clock: lockClock,
-                watchPendingPreview: WatchPendingPreview);
+                watchPendingPreview: WatchPendingPreview,
+                // Vrai créneau du planning : la construction est rattachée à CE créneau (prompt `slot`, attente du lien du créneau).
+                waitForSlotAsync: _plan?.AllSessions.Any(s => s.Id == session.Id) == true
+                    ? (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token)
+                    : null);
             lockRan = true;
 
             // Page impossible à afficher (WebView2) : PAS « traitée » — le créneau pourra reverrouiller plus tard, après le délai habituel
@@ -1463,11 +1467,14 @@ internal sealed class SessionRunner
     {
         RecentExercise? latest = null;
         var quietUntil = DateTimeOffset.MaxValue;
+        // `since` vient de l'horloge de ce PC, mais le serveur date ses publications avec la sienne : sans ce décalage, un PC en avance ne
+        // voyait jamais la session, et un PC en retard prenait une session plus ancienne (celle d'un autre créneau ou appareil).
+        var serverSince = RecentExercisePolicy.ToServerTime(since, _serverOffset);
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                var recent = await _api.GetRecentExercisesAsync(since, ct);
+                var recent = RecentExercisePolicy.PublishedSince(await _api.GetRecentExercisesAsync(serverSince, ct), serverSince);
                 onStatus(null);
                 if (recent.Count > 0 && (latest is null || recent[0].CreatedAt > latest.CreatedAt))
                 {
