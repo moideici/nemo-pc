@@ -228,6 +228,12 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   (`NativeBuildRun.GiveUp`) et ouvre le site de l'assistant, sous verrou comme en séance libre.
   **UAC en boucle** : si le surveillant vient d'être installé mais reste injoignable, l'app ne relance plus l'installation (une seule tentative par lancement)
   — avant, une fenêtre UAC revenait toutes les 10 s (`HostsBlocker.RequestApply`).
+  **Cause du blocage qui ne marchait pas (18/11/2026)** : depuis un compte normal, Windows refuse d'ouvrir un processus SYSTEM (`OpenProcess` : accès refusé, 40/40
+  testés) ; l'app ne pouvait donc jamais lire le chemin du surveillant, le prenait pour un imposteur (« tube tenu par un autre programme (inconnu) »), coupait la
+  connexion, et le surveillant plantait sur le tube coupé (`AggregateException`, « Pipe is broken ») en boucle. Maintenant : chemin illisible → l'app contrôle le
+  **propriétaire du tube** (SYSTEM, `S-1-5-18`, `HelperLocation.IsTrustedPipeServer`, testé ; lisible depuis un compte normal, vérifié sur le vrai tube) ; chemin lisible →
+  il doit toujours être celui du dossier protégé. Un élève sans droits d'administrateur ne peut pas créer un tube dont SYSTEM est propriétaire. Le surveillant ne
+  s'arrête plus sur un tube coupé ou une demande trop lente (`PipeServer.Run`).
 - **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du

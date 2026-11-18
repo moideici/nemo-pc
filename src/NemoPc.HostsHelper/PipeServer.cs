@@ -35,9 +35,12 @@ internal sealed class PipeServer
                 try { Handle(pipe); }
                 finally { if (pipe.IsConnected) pipe.Disconnect(); }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException
+                                          or TimeoutException or AggregateException or System.ComponentModel.Win32Exception)
             {
-                HelperLog.Warn("Tube : " + ex.Message);
+                // Un client qui coupe le tube (ou une demande trop lente) ne doit JAMAIS arrêter le surveillant : avant, l'AggregateException
+                // (« Pipe is broken ») de l'écriture le faisait planter à chaque connexion refusée par l'app (18/11/2026).
+                HelperLog.Warn("Tube : " + (ex is AggregateException agg ? agg.GetBaseException().Message : ex.Message));
                 Thread.Sleep(1000);
             }
         }
@@ -92,7 +95,7 @@ internal sealed class PipeServer
 
         var bytes = Encoding.UTF8.GetBytes(HostsHelperProtocol.Serialize(response) + "\n");
         using var cts = new CancellationTokenSource(RequestTimeout);
-        pipe.WriteAsync(bytes, cts.Token).AsTask().Wait(cts.Token);
+        pipe.WriteAsync(bytes, cts.Token).AsTask().GetAwaiter().GetResult();
         pipe.Flush();
     }
 
