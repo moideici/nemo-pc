@@ -246,6 +246,10 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   - Le bouton « Passer par Claude à la place » abandonne la génération native et ouvre le site de Claude.
   **Contrainte de temps retirée** (côté serveur nemo-https, 18/11/2026) : plus de « trop-rapide », plus de durée minimale du créneau, plus de refus « séance trop courte » ; la fin n'est
   confirmée que sur de vraies réponses — le minuteur de sortie « Fini : sortie dans 4:32 » apparaît donc dès que la séance est rendue.
+  **Boucle « Rendre la copie → Retour à ChatGPT → même page » (18/11/2026)** : après un redémarrage de l'app en plein créneau, elle reprend l'exercice DÉJÀ fini ; sa page est
+  restaurée « terminée » et n'envoie plus d'événement de fin, donc le PC ne demandait jamais au serveur (« la séance n'est pas finie, le verrou continue »). Maintenant le statut de
+  l'exercice affiché est redemandé toutes les 20 s tant que la fin n'est pas confirmée (`PollShownExerciseAsync`), et l'exercice repris compte pour le créneau même s'il a été publié
+  avant le redémarrage (`Counts`).
 - **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du
