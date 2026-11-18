@@ -37,11 +37,11 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
     public bool IsSignedIn => OpenAiTokens.Parse(_vault.Get(_secretName)) is not null;
 
     /// <summary>Les jetons valides (renouvelés si besoin et enregistrés), ou une erreur de connexion lisible.</summary>
-    private async Task<OpenAiTokens> TokensAsync(CancellationToken ct)
+    private async Task<OpenAiTokens> TokensAsync(CancellationToken ct, bool force = false)
     {
         var tokens = OpenAiTokens.Parse(_vault.Get(_secretName))
             ?? throw new LlmException("Pas connecté à OpenAI : connecte ton compte ChatGPT dans les réglages.", authProblem: true);
-        if (!tokens.NeedsRefresh(_clock())) return tokens;
+        if (!force && !tokens.NeedsRefresh(_clock())) return tokens;
         try
         {
             tokens = await _auth.RefreshAsync(tokens, _clock(), ct).ConfigureAwait(false);
@@ -72,20 +72,39 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
         return ModelCatalogParser.OpenAi(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
     }
 
+    /// <summary>Le serveur dit « jeton expiré » alors que la date lue dans le jeton paraît valide (constaté le 18/11/2026) : il faut le renouveler de force.</summary>
+    internal static bool IsExpiredToken(LlmException ex) =>
+        ex.Status == 401 || ex.Message.Contains("expired", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("refresh", StringComparison.OrdinalIgnoreCase);
+
     public async IAsyncEnumerable<LlmEvent> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken ct = default)
     {
-        var tokens = await TokensAsync(ct).ConfigureAwait(false);
-        using var message = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/responses")
+        var body = BuildBody(request).ToJsonString(LlmHttp.Json);
+        HttpRequestMessage MakeMessage(OpenAiTokens t)
         {
-            Content = new StringContent(BuildBody(request).ToJsonString(LlmHttp.Json), Encoding.UTF8, "application/json")
-        };
-        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
-        if (tokens.AccountId is { Length: > 0 } account) message.Headers.Add("chatgpt-account-id", account);
-        message.Headers.Add("originator", "nemo-pc");
-        message.Headers.Add("OpenAI-Beta", "responses=experimental");
-        message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+            var m = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/responses") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            m.Headers.Authorization = new AuthenticationHeaderValue("Bearer", t.AccessToken);
+            if (t.AccountId is { Length: > 0 } account) m.Headers.Add("chatgpt-account-id", account);
+            m.Headers.Add("originator", "nemo-pc");
+            m.Headers.Add("OpenAI-Beta", "responses=experimental");
+            m.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+            return m;
+        }
 
-        using var response = await LlmHttp.SendStreamAsync(_http, message, "OpenAI", ct).ConfigureAwait(false);
+        var tokens = await TokensAsync(ct).ConfigureAwait(false);
+        HttpResponseMessage response;
+        try
+        {
+            using var first = MakeMessage(tokens);
+            response = await LlmHttp.SendStreamAsync(_http, first, "OpenAI", ct).ConfigureAwait(false);
+        }
+        catch (LlmException ex) when (IsExpiredToken(ex))
+        {
+            // Un seul renouvellement forcé, puis un nouvel essai : sans lui, le compte restait « token expired » à chaque appel.
+            tokens = await TokensAsync(ct, force: true).ConfigureAwait(false);
+            using var second = MakeMessage(tokens);
+            response = await LlmHttp.SendStreamAsync(_http, second, "OpenAI", ct).ConfigureAwait(false);
+        }
+        using var _ = response;
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var names = new Dictionary<string, string>();
         await foreach (var evt in Sse.ReadAsync(stream, ct).ConfigureAwait(false))

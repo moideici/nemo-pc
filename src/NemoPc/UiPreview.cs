@@ -386,7 +386,16 @@ internal static class UiPreview
         w.Loaded += (_, _) =>
         {
             w.ShowGenerationWaiting();
-            w.SetGenerationPreview("Énergie cinétique\nEc vaut ?\n½mv²\nmv\nla définition…");
+            var feed = new NemoPc.Core.Ai.GenerationFeed();
+            feed.Note(NemoPc.Core.Ai.FeedKind.Info, "OpenAI · modèle gpt-6-luna · effort medium");
+            feed.Add(new NemoPc.Core.Ai.AgentToolStarted("prepare_full_session", "{}"));
+            feed.Add(new NemoPc.Core.Ai.AgentToolFinished("prepare_full_session", true, ""));
+            feed.Note(NemoPc.Core.Ai.FeedKind.Switch, "Compte « 28 » (openai) indisponible : token expired → compte suivant");
+            feed.Add(new NemoPc.Core.Ai.AgentToolStarted("publish_session", "{}"));
+            feed.Add(new NemoPc.Core.Ai.AgentToolFinished("publish_session", false, "Composition refusée : il manque une étude de document."));
+            feed.Note(NemoPc.Core.Ai.FeedKind.Switch, "Bascule sur Gemini");
+            feed.Add(new NemoPc.Core.Ai.AgentText("Je reprends la séance sur l'énergie cinétique."));
+            w.SetGenerationPreview(feed.Render());
             w.Dispatcher.BeginInvoke(new Action(() =>
             {
                 var button = Descendants<System.Windows.Controls.Button>(w).FirstOrDefault(b => b.Content?.ToString()?.StartsWith("Passer par") == true);

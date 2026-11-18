@@ -71,7 +71,10 @@ internal sealed class LockWindow : Window
     public event Action? HomeRequested;
 
     /// <summary>Le choix au moment de l'ouverture : une bascule du menu ne détourne pas une session déjà ouverte.</summary>
-    public AssistantSite Assistant { get; }
+    public AssistantSite Assistant { get; private set; }
+
+    /// <summary>Change le site de l'assistant de CETTE fenêtre : le repli d'une construction native passe par Claude (le site de ChatGPT sans connecteur Nemo ne peut rien publier).</summary>
+    public void UseAssistant(AssistantSite assistant) => Assistant = assistant;
 
     public LockWindow(bool locked, string title, bool previewBar = false, AssistantSite? assistant = null)
     {
@@ -769,6 +772,9 @@ internal sealed class LockWindow : Window
     /// <summary>L'élève a cliqué « Passer par l'assistant à la place » sur l'écran d'attente de génération.</summary>
     public event Action? AssistantInsteadRequested;
 
+    /// <summary>L'élève a cliqué « Connecter un autre compte » sur l'écran d'attente (hors verrou).</summary>
+    public event Action? ConnectAccountRequested;
+
     /// <summary>Le texte que le modèle écrit en direct, montré derrière l'écran d'attente (construction native seulement).</summary>
     public void SetGenerationPreview(string text) => _generation?.SetPreview(text);
 
@@ -778,8 +784,10 @@ internal sealed class LockWindow : Window
         {
             // Pas de conversation à « voir » pendant une construction native : le bouton propose le site de l'assistant à la place
             // (avant, il masquait l'écran d'attente et montrait la page d'accueil ou le « Claudy » d'attente, sans rien de la demande).
-            _generation = new GenerationView(Assistant.Label, $"Passer par {Assistant.Label} à la place");
+            // Hors verrou seulement : sous verrou, la page d'OpenAI ne peut pas s'ouvrir (le navigateur est bloqué).
+            _generation = new GenerationView(Assistant.Label, $"Passer par {AssistantSite.Claude.Label} à la place", canConnectAccount: !_locked);
             _generation.RevealRequested += () => AssistantInsteadRequested?.Invoke();
+            _generation.ConnectAccountRequested += () => ConnectAccountRequested?.Invoke();
             _waiting.Child = _generation;
         }
         _waiting.Visibility = Visibility.Visible;

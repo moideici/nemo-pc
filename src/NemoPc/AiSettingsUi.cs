@@ -19,6 +19,19 @@ internal static class AiSettingsUi
     // ------------------------------------------------------------------ migration depuis l'ancien système
 
     /// <summary>La carte « Passer au nouveau système » : proposée tant que les sessions passent par ChatGPT dans son site ; une fois faite, elle dit où l'on en est.</summary>
+    /// <summary>
+    /// « Connecter un autre compte » : ouvre la connexion par code d'appareil d'un NOUVEAU compte ChatGPT (quand les autres sont à court de crédit ou à reconnecter),
+    /// puis relit la liste des modèles. Utilisable depuis l'accueil, les réglages et l'écran d'attente de génération.
+    /// </summary>
+    public static void ConnectAnotherAccount(Window? owner, Action? after = null)
+    {
+        var count = AiRuntime.Prefs.Ordered(AiProviders.OpenAi).Count;
+        var dialog = new DeviceCodeWindow(null, $"Compte {count + 1}") { Owner = owner is { IsVisible: true } ? owner : null };
+        dialog.ShowDialog();
+        if (dialog.Account is not null) _ = AiRuntime.RefreshModelsAsync(AiProviders.OpenAi);
+        after?.Invoke();
+    }
+
     public static UIElement? MigrationCard(Window owner, Action refresh)
     {
         var migrated = AiRuntime.Prefs.SessionProvider == AiProviders.OpenAi;
