@@ -85,10 +85,13 @@ internal static class ClaudeBuildPrompt
     /// <summary>L'appareil transmis à chaque commande (`appareil:pc`) et à chaque brief (`device`) : le serveur adapte la forme de la session à un grand écran.</summary>
     internal const string Device = "pc";
 
+    /// <summary>Claude liste les commandes d'un serveur MCP sous « serveur:commande » (/nemo:nemo-prompt-full), pas sous le nom seul : sans ce préfixe la commande n'est pas reconnue (constaté le 22/11/2026).</summary>
+    internal const string ServerPrefix = "nemo:";
+
     /// <summary>La commande d'un scénario, suivie de ses arguments (<c>/nemo-prompt-full minutes:45 matiere:Maths</c>).</summary>
     internal static string Command(string name, params (string Key, string? Value)[] args)
     {
-        var parts = new List<string> { "/" + name };
+        var parts = new List<string> { "/" + ServerPrefix + name };
         foreach (var (key, value) in args)
             if (!string.IsNullOrWhiteSpace(value)) parts.Add($"{key}:{value.Trim().Replace('\n', ' ')}");
         return string.Join(' ', parts);

@@ -257,7 +257,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   - **« Vérifier le forfait »** (Réglages → IA et comptes, sur chaque compte) : OpenAI → forfait et consommation de chaque fenêtre (`GET /backend-api/wham/usage`, `OpenAiUsage`) ; Claude et Gemini → validité de la clé
     (ces fournisseurs ne donnent pas le quota restant).
   - Une panne passagère d'un fournisseur (« forte demande », 503) est réessayée 3 fois (6 s d'écart) avant de passer au suivant.
-- **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
+- **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo:nemo-prompt-…` (Claude liste les commandes MCP sous « serveur:commande ») avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du
   prompt serveur, plus recopiés dans l'app (environ 450 à 550 caractères ; le prompt sans commande, repli du menu, environ 750 au lieu de 2 000 à 3 000).
