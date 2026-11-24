@@ -20,6 +20,8 @@ internal static class AppPaths
     public static string HogExceptions => Path.Combine(DataDir, "hog-exceptions.txt");
     public static string FocusState => Path.Combine(DataDir, "focus-state.json");
     public static string PlanCache => Path.Combine(DataDir, "plan-cache.json");
+    /// <summary>Les générations de séances lancées par l'app (en cours, publiées, échouées) : de quoi reprendre après une fermeture, et ne dire qu'une fois par jour « aucune IA connectée ».</summary>
+    public static string GenerationLedger => Path.Combine(DataDir, "generations.json");
     /// <summary>Clés d'API et jetons de connexion de l'IA, chaque valeur chiffrée avec DPAPI (voir SecretVault).</summary>
     /// <summary>Les modèles que chaque fournisseur propose, gardés d'un lancement à l'autre (voir ModelCatalogStore).</summary>
     /// <summary>Les anciennes versions des fichiers que Phiby a modifiés (avec l'accord de l'élève).</summary>

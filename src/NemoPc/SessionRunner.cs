@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using NemoPc.Core.Ai;
 using NemoPc.Core.Assistants;
 using NemoPc.Core.Focus;
 using NemoPc.Core.Api;
@@ -33,6 +34,8 @@ internal sealed class SessionRunner
     private readonly NemoApiClient _reserveApi;
     private readonly PlanCache _cache = new(AppPaths.PlanCache);
     private readonly StateStore _state = new(AppPaths.State);
+    /// <summary>Les générations lancées par l'app (pré-construction d'un créneau…) : si l'app se ferme en cours, le démarrage suivant les reprend (voir <see cref="ResumeInterruptedGenerations"/>).</summary>
+    private readonly GenerationLedgerStore _ledger = new(AppPaths.GenerationLedger);
     private readonly TrayController _tray;
     private readonly LockController _lock = new();
     private readonly bool _devEscape;
@@ -146,6 +149,7 @@ internal sealed class SessionRunner
 
         _tray.NextSessionText = NextSessionText;
         _tray.StatusText = StatusText;
+        _tray.GenerationStatusText = GenerationStatusText;
         _tray.IsLocked = () => _lock.IsLocked;
         _tray.OnRefresh = () => _ = RefreshPlanAsync();
         _tray.OnStartFree = reason => _ = StartFreeSessionAsync(reason);
@@ -231,7 +235,7 @@ internal sealed class SessionRunner
     {
         _dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
         _schedulerTimer.Tick += (_, _) => _ = Guarded(TickAsync, "Tour du planificateur");
-        _refreshTimer.Tick += (_, _) => { _ = Guarded(RefreshPlanAsync, "Rafraîchissement du planning"); _ = Guarded(MaybeScanExamsAsync, "Détection des contrôles"); };
+        _refreshTimer.Tick += (_, _) => { _ = Guarded(RefreshPlanAsync, "Rafraîchissement du planning"); _ = Guarded(MaybeScanExamsAsync, "Détection des contrôles"); MaybeAdviseAiSetup(); };
         _schedulerTimer.Start();
         _refreshTimer.Start();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -241,6 +245,14 @@ internal sealed class SessionRunner
         _syncTimer.Tick += (_, _) => { _syncTimer.Interval = NextSyncInterval(); _ = Guarded(PcSyncAsync, "Synchronisation"); };
         _syncTimer.Start();
         _ = Guarded(PcSyncAsync, "Synchronisation");
+        GenerationStatusHub.Shared.Changed += OnGenerationStatusChanged;
+        // Un peu après le démarrage (le planning est lu, les notifications de lancement sont passées) : reprendre ce qu'une fermeture a interrompu, et dire si aucune IA n'est connectée.
+        _ = Guarded(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(20));
+            ResumeInterruptedGenerations();
+            MaybeAdviseAiSetup();
+        }, "Reprise des générations");
         Log.Info($"Démarré ({_config.ServerUrl}), planning en cache : {(_plan is null ? "aucun" : $"obtenu {_planObtainedAt.ToLocalTime():dd/MM HH:mm}")}.");
     }
 
@@ -1298,10 +1310,14 @@ internal sealed class SessionRunner
         }
 
         _pendingPreviewText = "";
+        _ledger.Upsert(new LedgerEntry(LedgerId(session), "scheduled", session.Id, session.Minutes, DateTimeOffset.Now, LedgerState.Running), DateTimeOffset.Now);
         var cts = new CancellationTokenSource(BackgroundBuildTimeout);
         _pendingBuildCts = cts;
         _pendingBuildSession = session;
-        _pendingBuild = PreWarmForSlotAsync(session, cts.Token);
+        var build = PreWarmForSlotAsync(session, cts.Token);
+        _pendingBuild = build;
+        // Toute fin (lien repris d'un autre appareil, créneau déjà fait, annulation, panne) referme la ligne du journal : aucune génération « en cours » ne reste d'une génération finie.
+        _ = build.ContinueWith(t => CloseLedgerEntry(session, t.IsCompletedSuccessfully ? t.Result : null), TaskScheduler.Default);
     }
 
     /// <summary>
@@ -1340,14 +1356,26 @@ internal sealed class SessionRunner
             var builder = state?.Role == "builder";
             using var beat = CancellationTokenSource.CreateLinkedTokenSource(ct);
             if (builder) _ = SlotHeartbeatAsync(session.Id, beat.Token);
-            var url = await new BackgroundBuilder().BuildAsync(BuildReason.Scheduled, session.Minutes, session.EndsAt,
+            var background = new BackgroundBuilder();
+            var url = await background.BuildAsync(BuildReason.Scheduled, session.Minutes, session.EndsAt,
                 (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token), ct, slot: session.Id,
-                onPreview: OnPendingPreview);
+                onPreview: OnPendingPreview, title: $"Séance de {session.StartsAt.ToLocalTime():HH:mm}");
             beat.Cancel();
-            // Échec visible : sans ça, l'élève ne savait pas que la préparation avait échoué avant de voir l'écran d'attente.
-            if (url is null && !ct.IsCancellationRequested)
-                _tray.NotifyActionable("Nemo", "La préparation en arrière-plan n'a pas abouti : ta séance se construira à l'écran à l'heure du créneau. Clique ici pour réessayer maintenant.",
-                    () => RetryBackgroundPreWarm(session));
+            if (url is not null)
+            {
+                _ledger.Upsert(new LedgerEntry(LedgerId(session), "scheduled", session.Id, session.Minutes, DateTimeOffset.Now, LedgerState.Published, url), DateTimeOffset.Now);
+                NotifyBackgroundReady(session, url);
+            }
+            else if (!ct.IsCancellationRequested)
+            {
+                // Échec visible : sans ça, l'élève ne savait pas que la préparation avait échoué avant de voir l'écran d'attente. Avec la cause, en français, et ce qu'il peut faire.
+                _ledger.Upsert(new LedgerEntry(LedgerId(session), "scheduled", session.Id, session.Minutes, DateTimeOffset.Now, LedgerState.Failed, Error: background.LastFailure?.Detail), DateTimeOffset.Now);
+                NotifyBackgroundFailed(session, background);
+            }
+            else
+            {
+                _ledger.Upsert(new LedgerEntry(LedgerId(session), "scheduled", session.Id, session.Minutes, DateTimeOffset.Now, LedgerState.Abandoned), DateTimeOffset.Now);
+            }
             if (builder)
             {
                 if (url is not null) await Slots.PublishAsync(_api, session.Id, _state.DeviceId, url);
@@ -1357,6 +1385,106 @@ internal sealed class SessionRunner
         }
         return null;
     }
+
+    private static string LedgerId(PlanSession session) => "pw-" + session.Id;
+
+    private void CloseLedgerEntry(PlanSession session, string? url)
+    {
+        try
+        {
+            if (_ledger.Entries.FirstOrDefault(e => e.Id == LedgerId(session)) is not { State: LedgerState.Running } entry) return;
+            _ledger.Upsert(entry with { State = url is null ? LedgerState.Abandoned : LedgerState.Published, Url = url }, DateTimeOffset.Now);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Journal des générations : " + ex.Message);
+        }
+    }
+
+    /// <summary>« Ta séance est prête » : la pré-construction a abouti avant le créneau. Clic = ouvre Nemo (la séance s'ouvrira toute seule à l'heure).</summary>
+    private void NotifyBackgroundReady(PlanSession session, string url)
+    {
+        var at = session.StartsAt.ToLocalTime();
+        var started = DateTimeOffset.Now >= session.StartsAt;
+        _tray.NotifyActionable("Ta séance Nemo est prête",
+            started ? "Elle t'attend : clique pour ouvrir Nemo."
+            : _schedulerOptions.LockEnabled ? $"Elle s'ouvrira toute seule à {at:HH:mm}, quand le PC se verrouille. Clique pour l'ouvrir déjà maintenant."
+            : $"Elle te sera proposée à {at:HH:mm}. Clique pour l'ouvrir déjà maintenant.",
+            () => OpenReadySession(url));
+    }
+
+    /// <summary>La pré-construction a échoué : la cause en français, et le clic fait ce qui peut y remédier (régler l'IA, se reconnecter, ou réessayer).</summary>
+    private void NotifyBackgroundFailed(PlanSession session, BackgroundBuilder background)
+    {
+        var failure = background.LastFailure;
+        if (failure is null && !background.NativeTried && AiRuntime.Advice() is { Kind: AdviceKind.NoProvider }) failure = new BuildFailure(BuildFailureKind.NoProvider, "");
+        var message = failure is null
+            ? "La préparation en arrière-plan n'a pas abouti."
+            : failure.UserMessage;
+        var tail = failure?.Remedy == "reessayer" ? " Clique pour réessayer maintenant." : "";
+        _tray.NotifyActionable("Ta séance ne s'est pas préparée", Clip(message + " Elle se construira à l'écran à l'heure du créneau." + tail, 250), () =>
+        {
+            switch (failure?.Remedy)
+            {
+                case "ia": _tray.OnOpenSection?.Invoke("Réglages:ia"); break;
+                case "profil": _tray.OnSettings?.Invoke(); break;
+                default: RetryBackgroundPreWarm(session); break;
+            }
+        });
+    }
+
+    private static string Clip(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
+
+    /// <summary>Ouvre une séance déjà préparée (lien lu dans la réponse du serveur) dans une fenêtre ordinaire, sans verrou : le bouton « Ouvrir ma séance » de l'accueil et le clic sur la notification « prête ».</summary>
+    public void OpenReadySession(string url)
+    {
+        if (_lock.IsLocked) { _tray.Notify("Nemo", "Termine la révision en cours avant d'ouvrir une autre séance."); return; }
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !string.Equals(uri.Host, new Uri(_config.ServerUrl).Host, StringComparison.OrdinalIgnoreCase))
+        {
+            Log.Warn("Séance prête ignorée : lien hors du serveur Nemo.");
+            return;
+        }
+        _ = RunFreeWindowAsync(BuildReason.FreeNormal, url);
+    }
+
+    /// <summary>
+    /// Après une fermeture de l'app en pleine pré-construction : relance celle d'un créneau encore à venir (elle réclame d'abord le créneau, le serveur dit si la séance
+    /// a eu le temps d'être publiée : jamais de doublon) ; classe le reste « abandonné » (voir <see cref="GenerationResume"/>).
+    /// </summary>
+    private void ResumeInterruptedGenerations()
+    {
+        if (_plan is null || _lock.IsLocked || _starting) return;
+        var now = DateTimeOffset.Now;
+        var plan = GenerationResume.Decide(_ledger.Entries, _plan.AllSessions, _state.Handled, now);
+        foreach (var entry in plan.Expire) _ledger.Upsert(entry with { State = LedgerState.Abandoned }, now);
+        foreach (var session in plan.Resume)
+        {
+            Log.Info($"Session {session.Id} : pré-construction interrompue par la fermeture de l'app, reprise.");
+            _ledger.Upsert(new LedgerEntry(LedgerId(session), "scheduled", session.Id, session.Minutes, now, LedgerState.Running), now);
+            StartBackgroundPreWarm(session);
+        }
+    }
+
+    /// <summary>Aucune IA connectée (les séances passent par le site, qui peut échouer sans bruit) ou le fournisseur choisi n'est plus connecté : une notification par jour, qui mène aux réglages.</summary>
+    private void MaybeAdviseAiSetup()
+    {
+        if (_lock.IsLocked || _starting || PrefsState.QuietNow()) return;
+        if (AiRuntime.Advice() is not { } advice) return;
+        var now = DateTimeOffset.Now;
+        if (!NativePolicy.ShouldAdviseToday(_ledger.LastAdvice, now)) return;
+        _ledger.SaveAdvice(now.ToString("yyyy-MM-dd"));
+        Log.Warn($"IA : {advice.Title} — {advice.Text}");
+        _tray.NotifyActionable(advice.Title, Clip(advice.Text, 250), () => _tray.OnOpenSection?.Invoke("Réglages:ia"));
+    }
+
+    /// <summary>La ligne d'état de la génération pour l'icône de la barre des tâches (vide = rien à dire).</summary>
+    public string GenerationStatusText()
+    {
+        if (GenerationStatusHub.Shared.Current is not { } run) return "";
+        return run.IsRunning || run.Stage == GenerationStage.Ready ? GenerationStatusHub.Line(run, DateTimeOffset.Now) : "⚠ " + (run.Failure?.Brief is { Length: > 0 } brief ? $"La séance n'a pas pu être préparée : {brief}" : "La séance n'a pas pu être préparée");
+    }
+
+    private void OnGenerationStatusChanged() => _dispatcher?.BeginInvoke(() => _tray.RefreshGenerationTooltip(GenerationStatusText()));
 
     /// <summary>Clic sur « réessayer » après un échec de pré-construction : relance la préparation en arrière-plan de CE créneau, sauf si le verrou a déjà démarré.</summary>
     private void RetryBackgroundPreWarm(PlanSession session)
@@ -1522,6 +1650,7 @@ internal sealed class SessionRunner
     /// une mise en veille/fermeture.</summary>
     private void OnExerciseReady(PlanSession session, string exerciseUrl)
     {
+        GenerationStatusHub.Shared.ClearFailed(); // la séance est là (par un autre chemin que l'échec affiché) : plus de ligne d'échec à l'accueil
         _state.SaveResumable(new ResumableSession(session, exerciseUrl, DateTimeOffset.Now, _config.ServerUrl));
         // Verrou partagé (voir pcLink.js) : que CE PC en soit le leader (construction normale) ou qu'il vienne
         // d'être promu (le précédent a disparu sans publier), les follower éventuels doivent connaître cette URL.
@@ -1623,6 +1752,7 @@ internal sealed class SessionRunner
             currentBuild?.Cancel();
             hasExercise = true;
             if (assistant.ConversationUrl(window.CurrentUrl) is { } conversation) claudeConversationUrl = conversation;
+            GenerationStatusHub.Shared.ClearFailed();
             _state.SaveFreeResumable(new FreeResumable(currentReason, url, DateTimeOffset.Now, Unstarted: true));
             answered = false;
             onRestart = () => _ = EnterBuildAsync(currentReason);
@@ -1722,7 +1852,7 @@ internal sealed class SessionRunner
             {
                 window.RestrictNavigation = true;
                 window.ShowGenerationWaiting();
-                window.ShowNotice($"Ouverture de {assistant.Label} pour préparer ta séance…", null, false);
+                window.ShowNotice($"{(native?.Failure is { } nativeFailure ? $"{native.ProviderLabel} : {nativeFailure.Brief}. " : "")}Ouverture de {assistant.Label} pour préparer ta séance…", null, false);
                 window.Navigate(assistant.NewChatUrl);
             }
             else

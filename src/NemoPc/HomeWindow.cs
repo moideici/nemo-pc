@@ -311,7 +311,9 @@ internal sealed class HomeWindow : Window
             OpenPhiby: () => _tray.OnOpenPhiby?.Invoke(),
             OpenSettings: tab => OpenSection("Réglages:" + tab),
             AskPhiby: question => _tray.OnAskPhiby?.Invoke(question),
-            UpdateNow: () => _tray.OnUpdateNow?.Invoke()),
+            UpdateNow: () => _tray.OnUpdateNow?.Invoke(),
+            OpenGenerated: url => _runner.OpenReadySession(url),
+            RetryGeneration: () => _ = _runner.StartFreeSessionAsync(BuildReason.FreeNormal, _home.Minutes, Subject(), Seen())),
             _home, _tray.NextSessionText, () => _runner.IsLocked, _taught, () => _tray.PhibyHotkeyText());
         _page.Margin = new Thickness(32, 24, 28, 32);
         _page.Children.Add(dashboard.Build());
@@ -616,10 +618,13 @@ internal sealed class HomeWindow : Window
     {
         var provider = AiRuntime.SessionProviderIfNative();
         var accounts = provider is null ? 0 : AiRuntime.Prefs.Ordered(provider.Id).Count(AiRuntime.AccountReady);
+        var noneConnected = provider is null && !AiRuntime.Prefs.SiteOnly;
         _aiLine.Text = provider is null
-            ? $"IA : site {AssistantSite.Current.Label}"
+            ? (noneConnected ? $"IA : aucune connectée (séances par le site {AssistantSite.Current.Label})" : $"IA : site {AssistantSite.Current.Label}")
             : $"IA : {provider.Label.Split(' ')[0]} · {accounts} compte{(accounts > 1 ? "s" : "")}";
-        _aiLine.ToolTip = provider is null ? "Les séances sont construites par l'assistant du site." : $"Repli : site {AssistantSite.Current.Label}";
+        _aiLine.ToolTip = provider is null
+            ? (noneConnected ? "Aucune IA n'est connectée : connecte OpenAI, Claude (clé d'API) ou Gemini dans Réglages → IA et comptes pour que tes séances se préparent toutes seules." : "Les séances sont construites par l'assistant du site (choix « Site seulement »).")
+            : $"Repli : les autres IA connectées, puis le site {AssistantSite.Current.Label}";
     }
 
     private string ConnectionLine() => _tray.StatusText().Replace("\n", " · ") + " · v" + (UpdateState.Installed ?? "locale");

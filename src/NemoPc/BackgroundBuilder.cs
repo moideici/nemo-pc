@@ -1,3 +1,4 @@
+using NemoPc.Core.Ai;
 using NemoPc.Core.Assistants;
 using NemoPc.Core.Models;
 using NemoPc.Locking;
@@ -14,8 +15,15 @@ namespace NemoPc;
 /// </summary>
 internal sealed class BackgroundBuilder
 {
-    private const int NativeAttempts = 2;
-    private static readonly TimeSpan NativeRetryDelay = TimeSpan.FromSeconds(15);
+    /// <summary>Essais complets de la construction native (chacun a déjà ses reprises internes : panne passagère, limite de débit, brief trop gros, bascule de fournisseur).</summary>
+    private const int NativeAttempts = 3;
+    private static readonly TimeSpan[] NativeRetryDelays = [TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(90)];
+
+    /// <summary>La cause du dernier échec de la construction native (null si elle n'a pas échoué, ou n'a pas été tentée) : de quoi dire pourquoi, en français, à l'élève.</summary>
+    public BuildFailure? LastFailure { get; private set; }
+
+    /// <summary>Un fournisseur natif a été essayé (donc le site de l'assistant ne l'a pas été).</summary>
+    public bool NativeTried { get; private set; }
 
     public async Task<string?> BuildAsync(
         BuildReason reason,
@@ -25,24 +33,35 @@ internal sealed class BackgroundBuilder
         CancellationToken ct,
         string? subject = null,
         string? slot = null,
-        Action<string>? onPreview = null)
+        Action<string>? onPreview = null,
+        string? title = null)
     {
-        // Fournisseur natif choisi et prêt : aucune fenêtre, même cachée. Une erreur passagère (réseau, « erreur interne » du serveur) est
-        // retentée une fois ; si ça échoue encore, on rend la main (null) : le verrou construit alors normalement, à l'écran, avec le
-        // texte en direct. Avant, on retombait sur une WebView2 posée hors de l'écran, qui échouait sans rien dire (« no-button »).
-        // `slot` : le créneau du planning, passé à la commande (`creneau:`) et au brief (`slot`) pour que les autres appareils ouvrent CETTE session.
+        // Fournisseur natif prêt (le chemin par défaut) : aucune fenêtre, même cachée. Une erreur passagère (réseau, « erreur interne » du serveur) est
+        // retentée, avec ses propres reprises à l'intérieur (voir BuildOrchestrator) ; si tout échoue, on rend la main (null) : le verrou construit alors
+        // normalement, à l'écran, avec le texte en direct. Avant, on retombait sur une WebView2 posée hors de l'écran, qui échouait sans rien dire (« no-button »).
+        // `slot` : le créneau du planning, passé à la commande (`creneau:`), au brief (`slot`) ET ajouté à la publication si le modèle l'oublie.
         var written = ClaudeBuildPrompt.BuildPromptText(reason, minutes, endsAt, subject, slot: slot);
-        var nativeTried = false;
         for (var attempt = 1; attempt <= NativeAttempts; attempt++)
         {
-            using var native = NativeBuildRun.TryStart(written, background: true);
+            using var native = NativeBuildRun.TryStart(written, background: true, slot: slot, title: title);
             if (native is null) break;
-            nativeTried = true;
+            NativeTried = true;
+            LastFailure = null;
             if (onPreview is not null) native.PreviewChanged += onPreview; // le verrou peut montrer le texte en direct si la session arrive avant la fin
             using var linked = native.LinkTo(ct);
             try
             {
-                var found = await waitForBuiltExerciseAsync(DateTimeOffset.Now, _ => { }, linked.Token);
+                // Deux façons d'apprendre que la séance existe : le lien lu dans la réponse du serveur à la publication (immédiat, et c'est CELLE-LÀ),
+                // ou la détection par le serveur (/api/exercises/recent, créneau) comme avant.
+                var poll = waitForBuiltExerciseAsync(DateTimeOffset.Now, _ => { }, linked.Token);
+                _ = poll.ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // jamais d'exception non observée
+                var finished = await Task.WhenAny(poll, native.Completed);
+                if (finished == native.Completed && native.Completed.IsCompletedSuccessfully && native.Completed.Result is { Published: true, Url: { Length: > 0 } url })
+                {
+                    linked.Cancel();
+                    return url;
+                }
+                var found = await poll;
                 if (found is not null) return found;
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -53,14 +72,14 @@ internal sealed class BackgroundBuilder
                 return null;
             }
             if (ct.IsCancellationRequested) return null;
-            var why = native.Failed.IsCompletedSuccessfully ? native.Failed.Result : "aucune séance publiée";
+            LastFailure = native.Failure;
+            var why = native.Failure?.Detail ?? (native.Failed.IsCompletedSuccessfully ? native.Failed.Result : "aucune séance publiée");
             Log.Warn($"Construction native en arrière-plan sans résultat (essai {attempt}/{NativeAttempts}) : {why}.");
-            if (attempt < NativeAttempts)
-            {
-                try { await Task.Delay(NativeRetryDelay, ct); } catch (OperationCanceledException) { return null; }
-            }
+            // Réessayer ne sert à rien quand il faut d'abord agir (clé refusée, jeton Nemo expiré, aucun fournisseur) : on le dit tout de suite.
+            if (attempt >= NativeAttempts || native.Failure is { Remedy: not "reessayer" }) break;
+            try { await Task.Delay(NativeRetryDelays[Math.Min(attempt - 1, NativeRetryDelays.Length - 1)], ct); } catch (OperationCanceledException) { return null; }
         }
-        if (nativeTried)
+        if (NativeTried)
         {
             Log.Warn("Construction native en arrière-plan abandonnée : la session sera construite à l'écran à l'heure du créneau.");
             return null;

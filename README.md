@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 18/11/2026 (texte de génération visible sous verrou)
+Dernière mise à jour: 24/11/2026 (génération en arrière-plan : IA connectée par défaut, état visible, reprises)
 
 ## Sommaire
 
@@ -11,6 +11,7 @@ Dernière mise à jour: 18/11/2026 (texte de génération visible sous verrou)
   - [Phiby : contexte, tests et actions](#phiby--contexte-tests-et-actions)
   - [Phiby : visionneuse web et formats](#phiby--visionneuse-web-et-formats-16112026)
 - [Une session par créneau, entre appareils](#une-session-par-créneau-entre-appareils)
+- [Génération en arrière-plan (24/11/2026)](#génération-en-arrière-plan-24112026)
 - [Garde-fous](#garde-fous-pour-ne-jamais-tenfermer)
 - [Démarrage depuis le planning](#démarrage-depuis-le-planning)
 - [Autorisations automatiques limitées au connecteur Nemo](#autorisations-automatiques-limitées-au-connecteur-nemo-16112026)
@@ -30,9 +31,9 @@ App Windows de révision espacée : elle lit ton **planning** sur le serveur
 **à l'heure d'une session, elle verrouille le PC** — façon contrôle parental — jusqu'à ce que tu aies fini la
 session (ou que le créneau se termine).
 
-La session elle-même est construite par **l'assistant choisi**, avec les outils MCP Nemo : soit le site de Claude
-ou ChatGPT dans WebView2 (mode par défaut), soit un fournisseur natif OpenAI, Gemini ou Claude configuré dans
-**Réglages → IA et comptes**. Le mode natif revient au site de l'assistant si la construction échoue.
+La session elle-même est construite avec les outils MCP Nemo, **par l'IA connectée à l'app** (OpenAI, Claude par clé d'API ou Gemini, configurés dans
+**Réglages → IA et comptes**) : depuis le 24/11/2026 c'est le chemin **par défaut** pour tout, sans page à l'écran. Le site de Claude ou de ChatGPT, piloté dans WebView2,
+n'est plus que le **dernier repli** (si aucune IA n'est connectée, ou si toutes ont échoué) — voir [Génération en arrière-plan](#génération-en-arrière-plan-24112026).
 La préparation peut commencer avant le créneau ; si un autre appareil l'a déjà préparé, le PC reprend son lien.
 Une fois l'exercice/parcours publié, l'app bascule automatiquement dessus (toujours verrouillée).
 Les exercices sont exactement ceux du téléphone. Le « cœur natif » (planificateur,
@@ -217,7 +218,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   avance ne manque plus sa session, un PC en retard ne prend plus celle d'un autre créneau.
   **Pré-construction native** : une erreur passagère est retentée une fois (15 s) ; si elle échoue encore, la main revient au verrou, qui
   construit à l'écran (texte en direct) au lieu de passer par une WebView2 cachée hors de l'écran. Le site de l'assistant reste utilisé
-  en arrière-plan seulement quand aucun fournisseur natif n'est choisi.
+  en arrière-plan seulement quand aucun fournisseur natif n'est connecté (ou choisi « Site seulement », voir ci-dessous).
   Quand la pré-construction n'aboutit pas, une notification le dit (« ta séance se construira à l'écran à l'heure du créneau ») ; un clic dessus relance la préparation de ce créneau (`RetryBackgroundPreWarm`, ignoré si le verrou a déjà démarré).
   **Cause réelle de l'échec en arrière-plan (constatée par `--test-prewarm`, 18/11/2026)** : le « plus petit modèle » retombait sur `gpt-5-mini`,
   refusé par un compte ChatGPT (Codex) — la construction échouait à chaque fois. Le catalogue du compte ne contient pas de « mini » mais des
@@ -284,8 +285,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 
 ## IA native et Phiby (21/10/2026)
 
-Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgpt.com) piloté dans WebView2. Deux ajouts, qui ne remplacent rien : le mode
-historique reste le défaut, et sert de repli.
+Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgpt.com) piloté dans WebView2. Deux ajouts : les fournisseurs natifs, qui depuis le
+24/11/2026 construisent les séances **en premier** (le site sert de dernier repli), et Phiby.
 
 - **Fournisseurs natifs** (`src/NemoPc.Core/Ai/`) : l'app appelle elle-même le modèle, sans aucune page à l'écran. Réglages → **IA et comptes**, bloc « Fournisseurs et comptes »
   (ancien intitulé « Fournisseurs d'IA »).
@@ -490,6 +491,48 @@ Depuis les changements du 25/10, **un seul appareil prépare la session du crén
 - **« L'élève est devant ce PC »** : chaque sync envoie `active`, vrai si Windows a reçu une action clavier/souris il y a moins de **2 min**
   (`UserPresence.cs`), faux si l'information est illisible. Le serveur peut s'en servir pour **Mes appareils** et pour orienter la notification « Ta session est prête »
   vers l'appareil utilisé. Ce signal de présence ne remplace pas les règles du planning.
+
+## Génération en arrière-plan (24/11/2026)
+
+Une séance se prépare **toute seule, sans fenêtre**, par l'IA connectée à l'app, pendant que tu utilises ton PC. Origine : séances précédentes où la génération passait par le
+site de Claude (« commande absente, j'utilise le repli », brief lu par tranches, `publish_session` refusé par les réglages de permissions de Claude → séance écrite mais jamais
+publiée, corrections IA « l'IA n'a pas répondu »). Le chemin natif n'ouvre aucune page et n'a pas ces refus ; il est maintenant le chemin par défaut.
+
+```
+déclencheur                                   qui construit                       résultat
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+préavis (~5 min avant le créneau)  ─┐
+démarrage du verrou (sans préavis) ─┤         NativePolicy.Chain (IA connectée)   lien lu dans la réponse du serveur
+« Commencer / Revoir aujourd'hui /  ├──►  ──► BuildOrchestrator ──► SessionBuildAgent ──► publish_session (1 fois)
+  Approfondir / Recommencer »      ─┤              │  │                              └─ slot rattaché, sans doublon
+détection des contrôles (22 h)     ─┘              │  └─ reprises (BuildRetryPolicy) : panne passagère, limite de débit,
+                                                   │     brief trop gros, modèle arrêté, serveur Nemo injoignable
+                                                   └─ dernier recours seulement : le site de l'assistant (WebView2)
+```
+
+**Qui construit** (`NativePolicy`, testé) : l'IA que tu as choisie si elle est connectée, puis OpenAI → Claude (clé d'API) → Gemini (dernier recours), chacun avec tous ses comptes
+(`FailoverClient`). Réglages → IA et comptes → « Qui construit mes séances ? » : **Automatique** (défaut, IA connectée d'abord), un fournisseur précis, ou **Site seulement**
+(`AiPrefs.SiteOnly`, le choix de ne jamais utiliser l'IA connectée). Aucune IA connectée : une notification par jour le dit (« Nemo n'a pas d'IA connectée ») et mène aux réglages ;
+l'accueil affiche « IA : aucune connectée ». En tâche de fond le plus petit modèle du fournisseur est essayé d'abord ; s'il s'arrête sans publier ou voit sa séance refusée, le modèle habituel prend la main.
+
+**La boucle** (`BuildOrchestrator` + `SessionBuildAgent`, testés avec de faux modèles et un faux serveur Nemo) :
+1. connexion au serveur Nemo (MCP), reprise 5 s / 15 s / 30 s si le réseau est coupé ; connexion refusée (jeton expiré) → arrêt net, sans gaspiller de modèle ;
+2. `prepare_…` → le modèle rédige → `publish_session` avec `dryRun:true` (le serveur liste **tous** les problèmes d'un coup) → corrections → **UNE** publication ;
+3. **un `dryRun` réussi ne compte plus comme publié** (avant, il arrêtait la construction sur un faux succès : le modèle qui s'arrêtait juste après n'était même pas relancé — c'est la cause probable des séances « écrites mais jamais publiées ») ;
+4. le modèle qui s'arrête est **relancé jusqu'à 3 fois**, avec une consigne adaptée : « la vérification est passée, publie », « corrige TOUS les problèmes listés », « ta réponse a été coupée, fais plus court » ;
+5. **une seule publication** : une seconde est refusée localement (« déjà publiée »), le **créneau du planning est ajouté** à la publication si le modèle l'oublie (le serveur rattache la séance au créneau et refuse un doublon), et une publication dont la réponse est perdue (réseau coupé) n'est jamais rejouée à l'aveugle (le modèle doit d'abord vérifier `list_recent_exercises`) ;
+6. **brief trop volumineux** : un résultat d'outil plus gros que la fenêtre est réduit **sans être cassé** (`JsonShrinker` : le JSON reste valide, seuls les longs textes sont raccourcis, une note dit combien), le cumul des lectures est borné, et un refus « prompt trop long » du fournisseur déclenche UN nouvel essai en version réduite — jamais d'arrêt silencieux ;
+7. reprises (`BuildRetryPolicy`) : panne passagère 6 s puis 15 s ; limite de débit : on attend le délai annoncé (2 min au plus) ; limite d'usage / clé refusée : fournisseur suivant ; au plus 30 min par génération.
+
+**Visible sans fenêtre** (`GenerationStatusHub`) : l'accueil (carte de la séance) et l'icône de la barre des tâches disent « Séance en préparation : lecture de tes cours… / vérification de la séance… / publication… (OpenAI · 1 min 12) » puis
+« Ta séance est prête » avec **Ouvrir ma séance** ; une notification annonce la fin (pré-construction : « elle s'ouvrira à 18:00 », clic = l'ouvrir déjà) ou l'échec **avec la cause en français et l'action**
+(« La limite d'usage de ton IA est atteinte (revient dans 2 h) : ajoute un autre compte… », « Nemo a refusé la connexion de l'app : reconnecte-toi… ») ; le clic mène aux réglages qui y remédient ou relance. Le journal complet (`GenerationFeed`, « Copier le journal ») est conservé.
+
+**Après une fermeture de l'app** (`GenerationLedgerStore` → `generations.json`, `GenerationResume`) : une pré-construction en cours pour un créneau encore à venir est reprise au démarrage suivant. Elle réclame d'abord le créneau au serveur,
+qui dit si la séance avait eu le temps d'être publiée : pas de doublon. Les générations plus anciennes sont classées « abandonnées ».
+
+**Ce qui n'est pas couvert** : un PC éteint ou en veille jusqu'au créneau (la séance se construit alors à l'écran au verrou, comme avant) ; un modèle trop faible qui n'arrive jamais à écrire une séance valide (l'échec est dit, pas contourné) ;
+le site de l'assistant, quand il sert de dernier repli, garde ses fragilités (commande MCP absente, outils refusés par les réglages de permissions de Claude).
 
 ## Décors de fête (05/11/2026)
 
@@ -1022,7 +1065,7 @@ transmises aux WebView2. Le binaire Release les ignore.
 - `src/NemoPc.Core` — logique pure, sans interface : `SessionScheduler` (quand prévenir / verrouiller),
   `LockSession` (comment le verrou se termine), `RemoteStartPolicy` (accepter ou refuser un démarrage depuis le planning),
   `NemoApiClient`, créneaux partagés (`SharedSlots`), bail et sorties d'urgence (`SharedGuards`), concentration/limites,
-  fournisseurs IA et comptes, outils Phiby, stockage (état, configuration chiffrée, cache du planning).
+  fournisseurs IA et comptes, génération en arrière-plan (`NativePolicy`, `BuildOrchestrator`, `SessionBuildAgent`, `BuildToolGuard`, `BuildFailure`, `GenerationStatusHub`, `GenerationLedgerStore`), outils Phiby, stockage (état, configuration chiffrée, cache du planning).
 - `src/NemoPc` — WPF + WebView2 : fenêtres du verrou, icône de la barre des tâches, paramètres, orchestration.
 - `src/NemoPc.HostsHelper` — `NemoPcHostsHelper.exe`, le seul programme élevé : installé dans `%ProgramFiles%\NemoPc\HostsHelper`, tâche SYSTEM,
   tube nommé, écriture du fichier `hosts` et des stratégies DNS. Sa logique pure (validation, réécriture, manifeste, tâche) est dans

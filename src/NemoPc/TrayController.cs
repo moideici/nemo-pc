@@ -12,6 +12,7 @@ internal sealed class TrayController : IDisposable
     private readonly Forms.NotifyIcon _icon;
     private readonly Forms.ToolStripMenuItem _next = new() { Enabled = false };
     private readonly Forms.ToolStripMenuItem _status = new() { Enabled = false };
+    private readonly Forms.ToolStripMenuItem _generation = new() { Visible = false };
     private readonly Forms.ToolStripMenuItem _focusStatus = new() { Enabled = false, Visible = false };
     private readonly Forms.ToolStripMenuItem _limitsStatus = new() { Enabled = false, Visible = false };
     private readonly Forms.ToolStripMenuItem _bypass = new() { Visible = false };
@@ -21,6 +22,8 @@ internal sealed class TrayController : IDisposable
 
     public Func<string> NextSessionText { get; set; } = () => "";
     public Func<string> StatusText { get; set; } = () => "";
+    /// <summary>Où en est la génération de la séance (« Séance en préparation : lecture de tes cours… », « Ta séance est prête. », ou l'échec) ; "" = rien. Cliquer l'ouvre sur l'accueil.</summary>
+    public Func<string> GenerationStatusText { get; set; } = () => "";
     public Func<bool> IsLocked { get; set; } = () => false;
     /// <summary>Texte du mode concentration actif ("" = aucun, masque aussi le bypass — voir FocusRunner).</summary>
     public Func<string> FocusStatusText { get; set; } = () => "";
@@ -121,6 +124,7 @@ internal sealed class TrayController : IDisposable
         _quit.Click += (_, _) => OnQuit?.Invoke();
         _longPrompts.Click += (_, _) => OnLongPrompts?.Invoke(_longPrompts.Checked);
         _bypass.Click += (_, _) => OnBypass?.Invoke();
+        _generation.Click += (_, _) => OnOpenHome?.Invoke();
 
         // Rangé par usage : ouvrir, l'état, puis Réviser / Planning / Assistant, puis les Réglages, puis Quitter.
         assistantMenu.DropDownItems.AddRange(new Forms.ToolStripItem[] { new Forms.ToolStripSeparator(), openAssistant, connectClaude, addToChatGpt });
@@ -129,7 +133,7 @@ internal sealed class TrayController : IDisposable
         {
             home, phiby,
             new Forms.ToolStripSeparator(),
-            _next, _status, _focusStatus, _limitsStatus, _bypass,
+            _next, _status, _generation, _focusStatus, _limitsStatus, _bypass,
             new Forms.ToolStripSeparator(),
             free, planningMenu, assistantMenu,
             new Forms.ToolStripSeparator(),
@@ -145,6 +149,10 @@ internal sealed class TrayController : IDisposable
             connectClaude.Text = $"Se connecter à {AssistantSite.Current.Label}…";
             _next.Text = NextSessionText();
             _status.Text = StatusText();
+            var generationText = GenerationStatusText();
+            _generation.Visible = generationText.Length > 0;
+            _generation.Text = generationText.Length > 80 ? generationText[..79] + "…" : generationText;
+            _generation.ToolTipText = generationText;
             _autostart.Checked = Autostart.IsEnabled();
             _longPrompts.Checked = LongPromptsState();
             _quit.Enabled = !IsLocked(); // pas de sortie pendant un verrou
@@ -174,6 +182,20 @@ internal sealed class TrayController : IDisposable
             _onNextBalloonClicked = null; // one-shot : un clic plus tard sur une notif ordinaire ne redéclenche rien
             handler?.Invoke();
         };
+    }
+
+    /// <summary>L'info-bulle de l'icône pendant qu'une séance se prépare (« Nemo — séance en préparation : lecture de tes cours… ») ; vide = l'info-bulle habituelle.</summary>
+    public void RefreshGenerationTooltip(string generationText)
+    {
+        try
+        {
+            var text = generationText.Length == 0 ? "Nemo — révision espacée" : "Nemo — " + generationText;
+            _icon.Text = text.Length > 63 ? text[..62] + "…" : text; // 63 caractères au plus (limite de Windows)
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Info-bulle de l'icône impossible : " + ex.Message);
+        }
     }
 
     /// <summary>Qui construit les sessions, en quelques mots pour le menu (« OpenAI », « site Claude »).</summary>

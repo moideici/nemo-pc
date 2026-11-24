@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-11-24-generation-en-arriere-plan",
+    "date": "2026-11-24",
+    "title": "Ta séance se prépare toute seule",
+    "highlights": [
+      { "icon": "●", "title": "Ton IA connectée passe d'abord", "text": "Dès qu'OpenAI, Claude (clé d'API) ou Gemini est connecté, il prépare TOUTES tes séances en arrière-plan, sans page à l'écran. Le site de l'assistant ne sert plus qu'en dernier recours (Réglages, IA et comptes : « Automatique » ou « Site seulement »)." },
+      { "icon": "●", "title": "Tu vois où ça en est", "text": "L'accueil et l'icône de la barre des tâches disent « lecture de tes cours… », « vérification… », puis « Ta séance est prête » avec un bouton pour l'ouvrir. En cas d'échec, la cause est écrite en français avec ce qu'il faut faire." },
+      { "icon": "●", "title": "Plus de séance écrite mais jamais publiée", "text": "La séance est vérifiée avant d'être publiée, une seule fois, sans doublon ; si l'app se ferme en route ou si le réseau coupe, la préparation reprend." }
+    ]
+  },
+  {
     "id": "2026-11-16-phiby-web-formats",
     "date": "2026-11-16",
     "title": "Phiby sait chercher sur internet",
