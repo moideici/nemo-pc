@@ -198,6 +198,12 @@ public partial class App : System.Windows.Application
         _tray.OnOpenJacob = _jacob.Open;
         _tray.JacobHotkeyText = () => _jacob.HotkeyText;
         _jacob.Start();
+        // EcoleDirecte lu par ce PC (voir EcoleDirecte/EdRuntime) : rien ne part tant que l'élève ne s'est pas connecté lui-même.
+        EcoleDirecte.EdRuntime.Start(config, _tray, section => Dispatcher.BeginInvoke(() =>
+        {
+            _home ??= new HomeWindow(_tray, _runner);
+            _home.OpenSection(section);
+        }));
         _tray.OnOpenSection = section => Dispatcher.BeginInvoke(() =>
         {
             _home ??= new HomeWindow(_tray, _runner);
@@ -262,6 +268,7 @@ public partial class App : System.Windows.Application
             _focus.Stop();
             _phiby?.Dispose();
             _jacob?.Dispose();
+            EcoleDirecte.EdRuntime.Stop();
             _tray.Dispose();
             _home?.Exit();
             Shutdown();

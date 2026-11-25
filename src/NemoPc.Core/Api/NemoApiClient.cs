@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using NemoPc.Core.EcoleDirecte;
 using NemoPc.Core.Models;
 using NemoPc.Core.Storage;
 
@@ -28,6 +29,28 @@ public sealed class NemoApiClient
 
     public Task<Plan> GetPlanAsync(int days, CancellationToken ct = default) =>
         SendAsync<Plan>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/plan?days={days}"), Plan.Json, ct);
+
+    // ---- EcoleDirecte lu par ce PC (nemo-https, src/ecoledirecte/pcRoutes.js) : réservé au compte administrateur ; les identifiants n'y passent jamais ----
+
+    public Task<EdPushResult> PushEcoleDirecteAsync(string json, CancellationToken ct = default) =>
+        EcoleDirecteAsync(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/ecoledirecte/pc") { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") }, ct);
+
+    /// <summary>Efface du serveur ce que le PC y a envoyé.</summary>
+    public Task<EdPushResult> ForgetEcoleDirecteAsync(CancellationToken ct = default) =>
+        EcoleDirecteAsync(new HttpRequestMessage(HttpMethod.Delete, $"{_config.ServerUrl}/api/ecoledirecte/pc"), ct);
+
+    private async Task<EdPushResult> EcoleDirecteAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        try
+        {
+            await SendAsync<JsonElement>(request, Plan.Json, ct).ConfigureAwait(false);
+            return new EdPushResult(true);
+        }
+        catch (NemoApiException ex)
+        {
+            return new EdPushResult(false, ex.Status == 404 ? "ton serveur Nemo n'a pas encore cette fonction (mise à jour du serveur en attente)." : ex.Message);
+        }
+    }
 
     /// <summary>Les notions à revoir aujourd'hui (révision espacée des listes algorithmiques).</summary>
     public Task<ReviewSummary> GetReviewTodayAsync(CancellationToken ct = default) =>

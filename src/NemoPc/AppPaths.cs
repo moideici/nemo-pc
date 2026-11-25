@@ -42,6 +42,9 @@ internal static class AppPaths
     /// <summary>Profil WebView2 de la page de Jacob, à part de tous les autres (sa page locale n'a aucune raison de partager des cookies).</summary>
     public static string JacobWebViewData => Path.Combine(DataDir, "webview-jacob");
 
+    /// <summary>EcoleDirecte lu par ce PC : le compte (chiffré avec DPAPI) et l'état des lectures, voir EdAccountStore.</summary>
+    public static string EcoleDirecte => Path.Combine(DataDir, "ecoledirecte.json");
+
     public static string ModelCatalog => Path.Combine(DataDir, "models-catalog.json");
     public static string Secrets => Path.Combine(DataDir, "secrets.json");
     public static string LogFile => Path.Combine(DataDir, "nemo-pc.log");

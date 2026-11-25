@@ -1195,3 +1195,13 @@ Les cartes entrent en cascade (420 ms, décalage de 45 ms, glissement de 8 px), 
 ## Documentation
 
 `docs/README.md` indexe les documents de `docs/` avec leur statut (Réalisé, En cours, Obsolète, Idée) ; le test `DocsIndexTests` échoue si un fichier de `docs/` n'y figure pas ou si un statut est inconnu.
+
+## EcoleDirecte lu par ce PC
+
+Depuis fin novembre 2026, EcoleDirecte refuse le serveur Nemo. L'app peut lire le compte depuis le PC et envoyer au serveur l'emploi du temps, les devoirs et les notes (`Core/EcoleDirecte/`, `EcoleDirecte/`). Réglages → Profil et connexion → **EcoleDirecte**. Réservé au compte administrateur de Nemo.
+
+- **Identifiants** : saisis par l'élève, chiffrés avec DPAPI dans `ecoledirecte.json`, gardés seulement après une connexion réussie, envoyés au seul service EcoleDirecte (aucune redirection suivie). « Oublier mes identifiants » supprime le fichier et efface les données du serveur.
+- **Identité** : Nemo se présente sous son nom (`NemoRevision/1.0`), sans faux navigateur ni fausse origine. **S'il est refusé, il s'arrête** (12 h de pause) et ne cherche pas à passer le filtre.
+- **Rythme** : toutes les 6 h, un appel à la fois, jamais de renouvellement de jeton. Mot de passe refusé, compte bloqué ou question de sécurité : arrêt jusqu'à une action de l'élève. La question de sécurité n'est jamais devinée (un seul essai).
+- **Essayé** : avec un faux EcoleDirecte, de bout en bout jusqu'aux outils du serveur local. Contre le vrai service, seule la première requête anonyme est acceptée à ce jour : **la connexion avec un vrai compte reste à essayer**.
+- L'API n'est pas officielle : elle peut changer sans prévenir.

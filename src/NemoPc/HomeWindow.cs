@@ -456,6 +456,8 @@ internal sealed class HomeWindow : Window
         var status = new StackPanel();
         status.Children.Add(Live(_tray.StatusText));
         _settingsBody.Children.Add(Ui.Panel("État de la connexion", null, status));
+        _settingsBody.Children.Add(Ui.GroupTitle("EcoleDirecte", Charte.Ciel));
+        _settingsBody.Children.Add(EcoleDirecte.EdSettingsUi.Panel());
     }
 
     private void SettingsAi()
