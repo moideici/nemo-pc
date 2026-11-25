@@ -539,6 +539,17 @@ WebView2, la notification Windows (sans son : WinForms n'expose pas l'option, à
 
 **Reste à faire** (plan, lots 4 et 5) : pont MCP vers les sites de Claude et de ChatGPT (outils `pc_*`, droits, journal, indicateur), commentaires Word, rappels du soir et résumé du matin, « Internet » pour Jacob.
 
+### Sites de Claude et de ChatGPT (pont MCP)
+
+Dans Jacob, l'assistant « Site de Claude » ou « Site de ChatGPT » dépose la demande dans la fenêtre du site (compte de l'élève, connecteur Nemo). La conversation s'affiche là-bas ; la relecture et le plan reviennent dans Jacob par les outils `devoirs_relecture_publier` et `devoirs_plan_publier`.
+
+- **Pont** (`Homework/Bridge/`) : WebSocket **sortante** vers `/api/pc/bridge`, jeton dans l'en-tête `Authorization`. Ouvert seulement si un site est choisi ; fermé pendant un verrou, après deux heures sans usage, ou au retour sur un fournisseur natif. Rien n'écoute sur le PC.
+- **Droits** : les mêmes cases que Jacob, vérifiées à chaque demande. Aucun outil n'écrit ni ne pilote. Chaque lecture s'affiche dans la conversation, le journal du devoir et, si Jacob est caché, une notification. Les PDF ne sont pas transmis.
+- **Dépôt** : contrairement aux séances, aucun clic automatique sur « Autoriser » et pas de mode « Auto » ; la fenêtre du site est exclue des captures.
+- **Modèles natifs** : ils ne voient jamais les outils `pc_*`.
+- **Prérequis** : le serveur doit avoir le pont (sinon Jacob l'écrit), et le connecteur Nemo du site doit être actualisé.
+- **Essayé** : en local contre `wrangler dev` avec un faux écran et un client MCP. **Pas encore avec les vrais sites** (le serveur n'est pas déployé) : images en réponse d'outil et offres des sites à vérifier.
+
 ## Une session par créneau, entre appareils
 
 Depuis les changements du 25/10, **un seul appareil prépare la session du créneau du planning**, téléphone compris (`SharedSlots.cs`, `SessionRunner.cs`).
