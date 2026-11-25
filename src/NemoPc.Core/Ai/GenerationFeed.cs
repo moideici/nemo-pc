@@ -37,13 +37,17 @@ public sealed class GenerationFeed
             switch (e)
             {
                 case AgentText t: _live.AddText(t.Text); break;
+                case AgentNote n: _entries.Add(new FeedEntry(_now(), FeedKind.Info, Short(n.Text, 300))); break;
                 case AgentToolArgs a: _live.AddToolArgs(a.Name, a.Delta); break;
                 case AgentToolStarted s:
                     _live.ToolStarted(s.Name, s.ArgumentsJson);
                     _entries.Add(new FeedEntry(_now(), FeedKind.Tool, Describe(s.Name, s.ArgumentsJson)));
                     break;
                 case AgentToolFinished f:
-                    _entries.Add(new FeedEntry(_now(), f.Ok ? FeedKind.Ok : FeedKind.Fail, $"{Label(f.Name)} : {(f.Ok ? "fait" : "refusé")}{Detail(f.Summary)}"));
+                    var dry = f.ArgumentsJson is not null && PublishDetector.IsPublishTool(f.Name) && PublishDetector.IsDryRun(f.ArgumentsJson);
+                    var name = dry ? "Vérifie la séance (rien n'est publié)" : Label(f.Name);
+                    var verdict = f.Ok ? "fait" : dry ? "à corriger" : "refusé";
+                    _entries.Add(new FeedEntry(_now(), f.Ok ? FeedKind.Ok : FeedKind.Fail, $"{name} : {verdict}{Detail(f.Summary)}"));
                     break;
             }
         }
@@ -69,6 +73,7 @@ public sealed class GenerationFeed
 
     private static string Describe(string tool, string argumentsJson)
     {
+        if (PublishDetector.IsPublishTool(tool) && PublishDetector.IsDryRun(argumentsJson)) return "Vérifie la séance (rien n'est publié)";
         var label = Label(tool);
         var step = ToolStepDescriber.Describe(tool, argumentsJson);
         var detail = tool == "get_format_doc" || tool.StartsWith("read_", StringComparison.Ordinal) ? Short(argumentsJson.Replace("\"", "").Trim('{', '}'), 70) : "";

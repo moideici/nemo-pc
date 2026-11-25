@@ -186,42 +186,46 @@ internal static class AiRuntime
     public static bool IsReady(string providerId) => NotReadyReason(providerId) is null;
 
     /// <summary>
-    /// L'élève a choisi un fournisseur NATIF pour ses séances mais aucun de ses comptes n'est prêt (clé absente, compte à reconnecter) : un AUTRE fournisseur déjà connecté
-    /// (OpenAI, Claude par clé, puis Gemini en dernier recours) prend la main, plutôt que de passer tout de suite par le site. Null s'il n'en a choisi aucun ou qu'aucun n'est prêt.
+    /// Le fournisseur qui construit les séances : natif et prêt, sinon null (= le site de l'assistant, dernier repli). Depuis le 24/11/2026 c'est le chemin PAR DÉFAUT :
+    /// celui que l'élève a choisi s'il est prêt, sinon le premier fournisseur connecté (OpenAI, Claude par clé, puis Gemini en dernier recours), sauf choix « site seulement »
+    /// (<see cref="AiPrefs.SiteOnly"/>). Voir <see cref="NativePolicy"/>.
     /// </summary>
-    public static ProviderInfo? AnyReadyNativeProvider()
-    {
-        if (Config is null || AiProviders.Find(Prefs.SessionProvider) is not { IsNative: true }) return null;
-        foreach (var id in new[] { AiProviders.OpenAi, AiProviders.ClaudeApi, AiProviders.Gemini })
-            if (AiProviders.Find(id) is { IsNative: true } info && IsReady(id)) return info;
-        return null;
-    }
+    public static ProviderInfo? SessionProviderIfNative() =>
+        Config is not null && NativePolicy.Primary(Prefs, IsReady) is { } id ? AiProviders.Find(id) : null;
 
-    /// <summary>Le fournisseur qui construit les sessions : natif et prêt, sinon null (= le site de l'assistant, comme avant).</summary>
-    public static ProviderInfo? SessionProviderIfNative()
-    {
-        var id = Prefs.SessionProvider;
-        return AiProviders.Find(id) is { IsNative: true } info && Config is not null && IsReady(id) ? info : null;
-    }
+    /// <summary>Les fournisseurs à essayer, dans l'ordre (vide = le site seulement).</summary>
+    public static IReadOnlyList<string> NativeChain() => Config is null ? [] : NativePolicy.Chain(Prefs, IsReady);
+
+    /// <summary>Ce qu'il faut dire à l'élève sur sa configuration (aucune IA connectée, fournisseur choisi déconnecté), ou null.</summary>
+    public static NativeAdvice? Advice() => NativePolicy.Advise(Prefs, IsReady);
 
     /// <summary>Les outils du serveur Nemo par MCP (la même adresse que le connecteur de claude.ai / ChatGPT).</summary>
     public static McpClient CreateNemoMcp(Func<string, bool>? allow = null)
     {
         var config = Config ?? throw new InvalidOperationException("Pas de configuration Nemo.");
-        return new McpClient(Http, Core.Assistants.ChatGptConnector.McpUrl(config), allow);
+        // Les outils du pont (pc_*, publications de Jacob) sont réservés aux SITES de Claude et de ChatGPT : un modèle appelé par l'app a les outils locaux directs.
+        return new McpClient(Http, Core.Assistants.ChatGptConnector.McpUrl(config),
+            name => !Core.Homework.Bridge.PcBridgeProtocol.IsBridgeMcpTool(name) && (allow?.Invoke(name) ?? true));
     }
 }
 
 /// <summary>
-/// Une construction de session par un fournisseur natif, lancée en tâche de fond. L'appelant continue d'attendre la publication comme avant
-/// (GET /api/exercises/recent) ; <see cref="Failed"/> se déclenche seulement quand TOUS les fournisseurs prêts ont échoué (OpenAI, puis Claude par clé,
-/// puis Gemini en dernier recours), pour retomber sur le site de l'assistant plutôt que d'attendre pour rien — jamais de PC verrouillé devant un écran
-/// d'attente éternel. <see cref="Feed"/> raconte tout ce qui se passe (voir <see cref="GenerationFeed"/>) ; <see cref="PreviewChanged"/> en donne le texte.
+/// Une construction de session par un fournisseur natif, lancée en tâche de fond, SANS fenêtre. L'appelant continue d'attendre la publication comme avant
+/// (GET /api/exercises/recent) ; <see cref="Failed"/> se déclenche seulement quand TOUS les fournisseurs prêts ont échoué (la boucle, les reprises et les
+/// bascules sont dans <see cref="BuildOrchestrator"/>, testée), pour retomber sur le site de l'assistant plutôt que d'attendre pour rien — jamais de PC verrouillé
+/// devant un écran d'attente éternel. <see cref="Completed"/> donne le résultat (avec le lien de la séance lu dans la réponse du serveur). <see cref="Feed"/> raconte tout
+/// (voir <see cref="GenerationFeed"/>) et <see cref="GenerationStatusHub.Shared"/> dit où ça en est (accueil, barre des tâches).
 /// </summary>
 internal sealed class NativeBuildRun : IDisposable
 {
     private readonly CancellationTokenSource _cts = new();
     private readonly TaskCompletionSource<string> _failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<BuildOutcome> _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private string _runId = "";
+    private bool _timedOut;
+
+    /// <summary>Au-delà, une génération est déclarée en échec (un fournisseur qui ne répond plus ne bloque jamais l'app : le site de l'assistant, ou la reprise, prend le relais).</summary>
+    public static readonly TimeSpan MaxDuration = TimeSpan.FromMinutes(30);
 
     private NativeBuildRun()
     {
@@ -238,6 +242,15 @@ internal sealed class NativeBuildRun : IDisposable
     /// <summary>Terminé en échec, avec la raison (jamais en cas d'annulation volontaire).</summary>
     public Task<string> Failed => _failed.Task;
 
+    /// <summary>Le résultat final : séance publiée ou échec classé. Jamais terminé par une exception ; annulé si la construction est abandonnée.</summary>
+    public Task<BuildOutcome> Completed => _completed.Task;
+
+    /// <summary>La cause de l'échec, classée (null tant que ça n'a pas échoué).</summary>
+    public BuildFailure? Failure { get; private set; }
+
+    /// <summary>L'identifiant de cette génération dans <see cref="GenerationStatusHub"/>.</summary>
+    public string RunId => _runId;
+
     private void Changed() => PreviewChanged?.Invoke(Feed.Render());
 
     /// <summary>Un jeton annulé quand ce fournisseur échoue OU quand <paramref name="outer"/> l'est : pour interrompre l'attente de la publication.</summary>
@@ -248,36 +261,45 @@ internal sealed class NativeBuildRun : IDisposable
         return linked;
     }
 
-    private sealed record Attempt(ProviderInfo Info, ILlmClient Client, ModelEffort Choice);
-
-    /// <summary>Démarre la construction si un fournisseur natif est choisi et prêt ; sinon null (l'appelant utilise le site, comme avant).</summary>
+    /// <summary>Démarre la construction si au moins un fournisseur natif est prêt (sauf « site seulement ») ; sinon null (l'appelant utilise le site, comme avant).</summary>
     /// <param name="prompt">La demande telle qu'écrite pour le site (commande <c>/nemo-prompt-…</c> comprise) : adaptée ici en consigne écrite.</param>
-    /// <param name="background">En arrière-plan : le plus petit modèle du fournisseur si l'option « arrière-plan » est cochée.</param>
-    public static NativeBuildRun? TryStart(string prompt, bool background, bool scan = false)
+    /// <param name="background">En arrière-plan : le plus petit modèle du fournisseur si l'option « arrière-plan » est cochée (le modèle habituel prend la main s'il échoue).</param>
+    /// <param name="slot">Le créneau du planning visé : ajouté à la publication si le modèle l'oublie (jamais deux séances pour un créneau).</param>
+    /// <param name="title">Le nom montré à l'élève (« Séance de 18 h 30 »…).</param>
+    public static NativeBuildRun? TryStart(string prompt, bool background, bool scan = false, string? slot = null, string? title = null)
     {
-        if ((AiRuntime.SessionProviderIfNative() ?? AiRuntime.AnyReadyNativeProvider()) is not { } primary) return null;
-        var attempts = BuildChain(primary, background);
+        var attempts = BuildChain(background);
         if (attempts.Count == 0) return null;
-        var run = new NativeBuildRun { ProviderLabel = attempts[0].Info.Label };
+        var run = new NativeBuildRun { ProviderLabel = attempts[0].Label };
         var written = Core.Assistants.AssistantSite.ChatGpt.Adapt(prompt); // pas de commandes à barre oblique hors du site : la consigne écrite
-        Log.Info($"Construction native : {string.Join(" puis ", attempts.Select(a => $"{a.Info.Label} ({a.Choice.Model})"))}{(background ? " (arrière-plan)" : "")}.");
-        _ = run.RunAsync(attempts, written, scan);
+        Log.Info($"Construction native : {string.Join(" puis ", attempts.Select(a => $"{a.Label} ({a.Choice.Model})"))}{(background ? " (arrière-plan)" : "")}{(slot is null ? "" : $", créneau {slot}")}.");
+        // La détection des contrôles est une tâche de fond sans rapport avec « ma séance » : pas de ligne d'état à l'accueil (identifiant vide : le hub l'ignore).
+        run._runId = scan ? "" : GenerationStatusHub.Shared.Begin(title ?? "Ta séance", slot, background, attempts[0].Label);
+        _ = run.RunAsync(attempts, written, scan, slot);
+        _ = Task.Delay(MaxDuration, run._cts.Token).ContinueWith(t =>
+        {
+            if (t.IsCanceled) return;
+            run._timedOut = true;
+            run.Cancel();
+        }, TaskScheduler.Default);
         return run;
     }
 
     /// <summary>Le fournisseur choisi d'abord, puis les autres déjà connectés : OpenAI, Claude (clé), et Gemini TOUT À LA FIN (dernier recours).</summary>
-    private static List<Attempt> BuildChain(ProviderInfo primary, bool background)
+    private static List<BuildAttempt> BuildChain(bool background)
     {
-        var ids = new List<string> { primary.Id };
-        foreach (var id in new[] { AiProviders.OpenAi, AiProviders.ClaudeApi, AiProviders.Gemini })
-            if (!ids.Contains(id) && AiProviders.Find(id) is { IsNative: true } && AiRuntime.IsReady(id)) ids.Add(id);
-        var attempts = new List<Attempt>();
-        foreach (var id in ids)
+        var attempts = new List<BuildAttempt>();
+        foreach (var id in AiRuntime.NativeChain())
         {
             if (AiProviders.Find(id) is not { } info || AiRuntime.CreateClient(id) is not { } client) continue;
             var choice = AiRuntime.ChoiceFor(id);
-            if (background && ModelSettings.Current.BackgroundSmallest) choice = Smallest(info, choice);
-            attempts.Add(new Attempt(info, client, choice));
+            ModelEffort? stronger = null;
+            if (background && ModelSettings.Current.BackgroundSmallest)
+            {
+                var small = Smallest(info, choice);
+                if (small != choice) { stronger = choice; choice = small; }
+            }
+            attempts.Add(new BuildAttempt(id, info.Label, client, choice, stronger));
         }
         return attempts;
     }
@@ -295,8 +317,9 @@ internal sealed class NativeBuildRun : IDisposable
         return new ModelEffort(cheapest, info.HasEffort("medium") ? "medium" : current.Effort);
     }
 
-    private async Task RunAsync(IReadOnlyList<Attempt> attempts, string prompt, bool scan)
+    private async Task RunAsync(IReadOnlyList<BuildAttempt> attempts, string prompt, bool scan, string? slot)
     {
+        var hub = GenerationStatusHub.Shared;
         void OnSwitch(AiAccount account, string why)
         {
             Feed.Note(FeedKind.Switch, $"Compte « {account.Label} » ({account.Provider}) indisponible : {why} → compte suivant");
@@ -305,58 +328,44 @@ internal sealed class NativeBuildRun : IDisposable
         AiRuntime.AccountSwitched += OnSwitch;
         try
         {
-            Feed.Note(FeedKind.Info, "Connexion au serveur Nemo…");
-            Changed();
-            var mcp = AiRuntime.CreateNemoMcp();
-            await mcp.ConnectAsync(_cts.Token).ConfigureAwait(false);
-            Feed.Note(FeedKind.Ok, "Serveur Nemo connecté");
-            string? lastError = null;
-            for (var i = 0; i < attempts.Count; i++)
+            var orchestrator = new BuildOrchestrator(attempts, async ct =>
+                {
+                    var mcp = AiRuntime.CreateNemoMcp();
+                    await mcp.ConnectAsync(ct).ConfigureAwait(false);
+                    return mcp;
+                }, Feed,
+                changed: Changed,
+                progress: (stage, text, provider) =>
+                {
+                    ProviderLabel = provider;
+                    hub.Update(_runId, stage, text, provider);
+                });
+            var outcome = await orchestrator.RunAsync(prompt, slot, scan, _cts.Token).ConfigureAwait(false);
+            if (outcome.Published)
             {
-                var attempt = attempts[i];
-                ProviderLabel = attempt.Info.Label;
-                Feed.Note(FeedKind.Info, $"{attempt.Info.Label} · modèle {attempt.Choice.Model} · effort {attempt.Choice.Effort}{(i > 0 ? " (repli)" : "")}");
-                Changed();
-                SessionBuildAgent.Result result;
-                // Panne PASSAGÈRE du fournisseur (« forte demande », 503) : jusqu'à 3 essais chez lui, 6 s d'écart, avant de passer au suivant.
-                for (var retry = 0; ; retry++)
-                {
-                    result = await SessionBuildAgent.RunAsync(attempt.Client, mcp, attempt.Choice, prompt,
-                        e =>
-                        {
-                            if (e is AgentToolStarted s) Log.Info($"Construction native : outil {s.Name}.");
-                            Feed.Add(e);
-                            Changed();
-                        }, _cts.Token,
-                        scan ? SessionBuildAgent.ScanSystemPrompt : null, scan ? SessionBuildAgent.IsScanDoneTool : null,
-                        scan ? SessionBuildAgent.ScanNudge : null).ConfigureAwait(false);
-                    if (result.Published || retry >= 2 || !UsageLimit.IsTransient(result.Error)) break;
-                    Feed.Note(FeedKind.Switch, $"{attempt.Info.Label} : panne passagère ({result.Error}) — nouvel essai dans 6 s");
-                    Changed();
-                    await Task.Delay(TimeSpan.FromSeconds(6), _cts.Token).ConfigureAwait(false);
-                }
-                if (result.Published)
-                {
-                    Log.Info(scan ? "Tâche native terminée." : $"Construction native : séance publiée ({attempt.Info.Label}).");
-                    Feed.Note(FeedKind.Ok, scan ? "Tâche terminée" : "Séance publiée");
-                    Changed();
-                    return;
-                }
-                lastError = result.Error ?? "le modèle n'a rien publié";
-                Log.Warn($"Construction native : {attempt.Info.Label} a échoué : {lastError}");
-                Feed.Note(FeedKind.Fail, $"{attempt.Info.Label} a échoué : {lastError}");
-                if (i + 1 < attempts.Count) Feed.Note(FeedKind.Switch, $"Bascule sur {attempts[i + 1].Info.Label}");
-                Changed();
+                Log.Info(scan ? "Tâche native terminée." : $"Construction native : séance publiée ({outcome.ProviderLabel}){(outcome.Url is null ? "" : ", " + outcome.Url)}.");
+                if (scan) hub.Dismiss(_runId); else hub.Complete(_runId, outcome.Url);
+                _completed.TrySetResult(outcome);
+                return;
             }
-            Fail(lastError ?? "Le modèle n'a rien publié.");
+            Fail(outcome);
         }
         catch (OperationCanceledException)
         {
-            // annulé volontairement : ni échec ni bruit
+            if (_timedOut)
+            {
+                Fail(new BuildOutcome(false, null, new BuildFailure(BuildFailureKind.TimedOut, $"Aucune séance au bout de {MaxDuration.TotalMinutes:0} min."), ProviderLabel));
+            }
+            else
+            {
+                // annulé volontairement : ni échec ni bruit
+                hub.Dismiss(_runId);
+                _completed.TrySetCanceled();
+            }
         }
         catch (Exception ex)
         {
-            Fail(ex.Message);
+            Fail(new BuildOutcome(false, null, BuildFailure.From(ex), ProviderLabel));
         }
         finally
         {
@@ -364,12 +373,16 @@ internal sealed class NativeBuildRun : IDisposable
         }
     }
 
-    private void Fail(string reason)
+    private void Fail(BuildOutcome outcome)
     {
-        Log.Warn($"Construction native en échec ({ProviderLabel}) : {reason}");
-        Feed.Note(FeedKind.Fail, "Tous les fournisseurs ont échoué : " + reason);
+        var failure = outcome.Failure ?? new BuildFailure(BuildFailureKind.Unknown, "Le modèle n'a rien publié.");
+        Failure = failure;
+        Log.Warn($"Construction native en échec ({ProviderLabel}) : {failure.Kind} — {failure.Detail}");
+        Feed.Note(FeedKind.Fail, failure.UserMessage);
         Changed();
-        _failed.TrySetResult(reason);
+        GenerationStatusHub.Shared.Fail(_runId, failure);
+        _completed.TrySetResult(outcome);
+        _failed.TrySetResult(failure.Detail.Length > 0 ? failure.Detail : failure.UserMessage);
     }
 
     public void Cancel()
@@ -382,6 +395,7 @@ internal sealed class NativeBuildRun : IDisposable
     {
         Log.Info("Construction native abandonnée par l'élève : passage par le site de l'assistant.");
         _failed.TrySetResult("abandonnée par l'élève");
+        GenerationStatusHub.Shared.Dismiss(_runId);
         Cancel();
     }
 

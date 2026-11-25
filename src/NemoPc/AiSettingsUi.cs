@@ -59,20 +59,25 @@ internal static class AiSettingsUi
     public static UIElement SessionProviderCard()
     {
         var readyProviders = AiProviders.Natives.Where(p => AiRuntime.IsReady(p.Id)).ToList();
-        var labels = new List<string> { "Site de l'assistant" };
+        // Automatique (défaut, recommandé) : l'IA connectée construit TOUT, le site ne sert qu'en dernier recours. « Site seulement » : le choix de ne jamais utiliser l'IA connectée.
+        var labels = new List<string> { "Automatique" };
         labels.AddRange(readyProviders.Select(p => Short(p.Id)));
-        var selectedId = AiRuntime.Prefs.SessionProvider;
-        var selected = Math.Max(0, readyProviders.FindIndex(p => p.Id == selectedId) + 1);
+        labels.Add("Site seulement");
+        var prefs = AiRuntime.Prefs;
+        var selected = prefs.SiteOnly ? labels.Count - 1 : Math.Max(0, readyProviders.FindIndex(p => p.Id == prefs.SessionProvider) + 1);
 
         var box = new StackPanel();
         box.Children.Add(Ui.Segmented(labels, selected, index =>
         {
-            var id = index == 0 ? "" : readyProviders[index - 1].Id;
-            AiRuntime.Update(p => p with { SessionProvider = id });
+            if (index == labels.Count - 1) AiRuntime.Update(p => p with { SiteOnly = true });
+            else AiRuntime.Update(p => p with { SiteOnly = false, SessionProvider = index == 0 ? "" : readyProviders[index - 1].Id });
         }, Charte.Jaune));
-        box.Children.Add(Ui.Hint(readyProviders.Count == 0
-            ? "Connecte un fournisseur ci-dessous pour construire tes séances sans page web."
-            : "Avec un fournisseur, la séance se construit en arrière-plan : tu ne vois plus aucune page. S'il échoue, Nemo retombe tout seul sur l'assistant du site.", 0));
+        var current = AiRuntime.SessionProviderIfNative();
+        box.Children.Add(Ui.Hint(prefs.SiteOnly
+            ? $"Tes séances passent toujours par la page de {Core.Assistants.AssistantSite.Current.Label} : c'est plus fragile (commande absente, outils refusés par les réglages de Claude, séance écrite mais jamais publiée). Choisis « Automatique » pour qu'elles se fassent toutes seules."
+            : readyProviders.Count == 0
+                ? "Aucune IA n'est connectée : tes séances passent par le site de l'assistant, qui peut échouer sans prévenir. Connecte un fournisseur ci-dessous : la séance se prépare alors toute seule, sans page à l'écran."
+                : $"{(current is null ? "" : Short(current.Id) + " construit tes séances. ")}Séance programmée, préparation à l'avance, « revoir aujourd'hui » : tout se fait en arrière-plan, sans page à l'écran. Si ton IA échoue, Nemo essaie les autres, puis le site de l'assistant en dernier recours.", 0));
         return Ui.Panel("Qui construit mes séances ?", null, box);
     }
 

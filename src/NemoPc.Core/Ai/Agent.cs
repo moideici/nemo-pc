@@ -13,12 +13,17 @@ public interface IToolSource
     Task<ToolOutcome> CallAsync(string toolName, string argumentsJson, CancellationToken ct);
 }
 
+/// <summary>Une panne d'outil après laquelle continuer n'a pas de sens (serveur Nemo injoignable deux fois de suite…) : la boucle ne la transforme pas en simple « outil en erreur », elle la laisse remonter.</summary>
+public sealed class FatalToolException(string message, Exception? inner = null) : Exception(message, inner);
+
 /// <summary>Ce que l'interface (ou un test) voit passer pendant que l'agent travaille.</summary>
 public abstract record AgentEvent;
 public sealed record AgentText(string Text) : AgentEvent;
 public sealed record AgentToolArgs(string Name, string Delta) : AgentEvent;
 public sealed record AgentToolStarted(string Name, string ArgumentsJson) : AgentEvent;
-public sealed record AgentToolFinished(string Name, bool Ok, string Summary) : AgentEvent;
+/// <param name="ArgumentsJson">Les arguments de l'appel (pour savoir, par exemple, qu'une publication était un dryRun).</param>
+/// <param name="FullText">Le résultat complet de l'outil (<paramref name="Summary"/> n'en garde que le début).</param>
+public sealed record AgentToolFinished(string Name, bool Ok, string Summary, string? ArgumentsJson = null, string? FullText = null) : AgentEvent;
 public sealed record AgentFinished(bool Truncated, bool StepLimit) : AgentEvent;
 
 /// <summary>
@@ -91,6 +96,10 @@ public sealed class AgentLoop
                 {
                     throw;
                 }
+                catch (FatalToolException)
+                {
+                    throw; // l'outil dit que continuer est inutile (serveur injoignable…) : l'appelant décide (reprise, abandon)
+                }
                 catch (Exception ex)
                 {
                     // Un outil qui plante ne doit pas tuer la conversation : le modèle reçoit l'erreur et peut s'en expliquer.
@@ -98,7 +107,7 @@ public sealed class AgentLoop
                 }
                 results.Add(new ToolResultPart(call.Id, call.Name, outcome.Text, outcome.IsError));
                 if (outcome.Image is not null) images.Add(outcome.Image);
-                report(new AgentToolFinished(call.Name, !outcome.IsError, Shorten(outcome.Text)));
+                report(new AgentToolFinished(call.Name, !outcome.IsError, Shorten(outcome.Text), call.ArgumentsJson, outcome.Text));
             }
             results.AddRange(images);
             history.Add(LlmMessage.User(results));

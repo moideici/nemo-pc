@@ -1,5 +1,25 @@
 [
   {
+    "id": "2026-11-25-jacob-devoirs",
+    "date": "2026-11-25",
+    "title": "Jacob, ton mode Devoirs",
+    "highlights": [
+      { "icon": "●", "title": "Tes devoirs au bord de l'écran", "text": "Ctrl+Alt+J (ou le bouton « Devoirs · Jacob » de l'accueil) ouvre ta liste de devoirs EcoleDirecte : « Ce soir : 3 devoirs, 1 h 35 », classés par échéance. Sur un seul écran Jacob prend le quart droit et réserve sa place : tes fenêtres maximisées s'arrêtent à côté. Avec deux écrans, il prend la moitié du second ; l'atelier à trois colonnes est pour les grands écrans." },
+      { "icon": "●", "title": "Il t'aide, il ne fait pas le devoir", "text": "Un plan en étapes, puis de l'aide par paliers : un indice, la méthode, la vérification de ta réponse, et seulement après un essai de ta part une correction (tracée dans le journal du devoir). « Je suis bloqué » ajoute la notion à tes révisions." },
+      { "icon": "●", "title": "Une relecture quand tu as fini", "text": "Quand tu cliques « J'ai fini », Jacob fait relire ton devoir par l'IA en arrière-plan, avec ce que tu as autorisé (fichier ouvert, écran), puis une notification Windows te dit ce qu'il faut corriger ou améliorer, avec où, pourquoi et une piste : jamais le texte corrigé. Marquer « fait » reste local à Nemo." }
+    ]
+  },
+  {
+    "id": "2026-11-24-generation-en-arriere-plan",
+    "date": "2026-11-24",
+    "title": "Ta séance se prépare toute seule",
+    "highlights": [
+      { "icon": "●", "title": "Ton IA connectée passe d'abord", "text": "Dès qu'OpenAI, Claude (clé d'API) ou Gemini est connecté, il prépare TOUTES tes séances en arrière-plan, sans page à l'écran. Le site de l'assistant ne sert plus qu'en dernier recours (Réglages, IA et comptes : « Automatique » ou « Site seulement »)." },
+      { "icon": "●", "title": "Tu vois où ça en est", "text": "L'accueil et l'icône de la barre des tâches disent « lecture de tes cours… », « vérification… », puis « Ta séance est prête » avec un bouton pour l'ouvrir. En cas d'échec, la cause est écrite en français avec ce qu'il faut faire." },
+      { "icon": "●", "title": "Plus de séance écrite mais jamais publiée", "text": "La séance est vérifiée avant d'être publiée, une seule fois, sans doublon ; si l'app se ferme en route ou si le réseau coupe, la préparation reprend." }
+    ]
+  },
+  {
     "id": "2026-11-16-phiby-web-formats",
     "date": "2026-11-16",
     "title": "Phiby sait chercher sur internet",

@@ -499,7 +499,7 @@ internal sealed class LockController
 
                 // Fournisseur natif choisi et prêt : le modèle construit la session sans le site de l'assistant (aucune page claude.ai à l'écran).
                 // S'il échoue, on retombe tout de suite sur le site : le PC ne reste jamais devant un écran d'attente pour rien.
-                using var native = forceSite ? null : NativeBuildRun.TryStart(prompt, background: false);
+                using var native = forceSite ? null : NativeBuildRun.TryStart(prompt, background: false, slot: slotBound ? session.Session.Id : null, title: $"Séance de {session.Session.StartsAt.ToLocalTime():HH:mm}");
                 if (native is not null)
                 {
                     main.ShowGenerationWaiting();
@@ -536,7 +536,7 @@ internal sealed class LockController
                     // Repli par le site : toujours Claude (le connecteur Nemo y marche, y compris en offre gratuite ; sur ChatGPT gratuit il est indisponible).
                     if ((native is not null || forceSite) && main.Assistant.Id != AssistantSite.Claude.Id) main.UseAssistant(AssistantSite.Claude);
                     main.SetAllowedHost(main.Assistant.Host);
-                    main.ShowNotice($"Ouverture de {main.Assistant.Label} pour préparer ta séance…", null, false);
+                    main.ShowNotice($"{(native?.Failure is { } nativeFailure ? $"{native.ProviderLabel} : {nativeFailure.Brief}. " : "")}Ouverture de {main.Assistant.Label} pour préparer ta séance…", null, false);
                     since = DateTimeOffset.Now;
                     await NavigateAndWaitLoadedAsync(main.Assistant.NewChatUrl);
                     if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;

@@ -40,6 +40,11 @@ internal static class UiPreview
             await RunPhibyWebAsync(shotPath);
             return;
         }
+        if (name == "jacob")
+        {
+            await Jacob.JacobPreview.RunAsync(shotPath);
+            return;
+        }
         if (name == "phiby")
         {
             await RunPhibyAsync(shotPath);
@@ -116,7 +121,7 @@ internal static class UiPreview
             ],
             5, new NemoPc.Core.Api.NextSession(DateTimeOffset.Now.AddMinutes(95), DateTimeOffset.Now.AddMinutes(120), "17:00", "17:25", 25, "Maths", false),
             new NemoPc.Core.Api.NextExam("SVT", "2026-10-22", 7, "dans 7 jours", true), []);
-        var dashboard = new HomeDashboard(demo, new HomeActions((_, _, _) => { }, () => { }, () => { }, () => { }, () => { }, _ => { }, () => { }, _ => { }, _ => { }), new HomeState(), () => "Prochaine séance", () => false,
+        var dashboard = new HomeDashboard(demo, new HomeActions((_, _, _) => { }, () => { }, () => { }, () => { }, () => { }, _ => { }, () => { }, _ => { }, _ => { }, OpenJacob: () => { }), new HomeState(), () => "Prochaine séance", () => false,
             [new NemoPc.Core.Api.TaughtItem("Maths", DateTime.Today.ToString("yyyy-MM-dd"), true, "Le discriminant : exercices 12 à 15 p.84"), new NemoPc.Core.Api.TaughtItem("SVT", DateTime.Today.ToString("yyyy-MM-dd"), true, "Les enzymes digestives")]);
         var w = new Window { Title = "Aperçu — accueil", Width = 1000, Height = 1500, WindowStartupLocation = WindowStartupLocation.CenterScreen };
         Charte.StyleWindow(w);

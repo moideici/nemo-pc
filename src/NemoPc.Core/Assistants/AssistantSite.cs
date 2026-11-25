@@ -40,7 +40,7 @@ public sealed record AssistantSite(string Id, string Label, string Host, string 
     /// </summary>
     public string Adapt(string prompt)
     {
-        if (Id == Claude.Id || !prompt.StartsWith("/nemo-prompt-", StringComparison.Ordinal)) return prompt;
+        if (Id == Claude.Id || !(prompt.StartsWith("/nemo:nemo-prompt-", StringComparison.Ordinal) || prompt.StartsWith("/nemo-prompt-", StringComparison.Ordinal))) return prompt;
         var cut = prompt.IndexOf("\n\n", StringComparison.Ordinal);
         if (cut < 0) return prompt;
         var body = prompt[(cut + 2)..];

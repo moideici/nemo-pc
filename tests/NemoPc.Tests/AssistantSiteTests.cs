@@ -36,7 +36,7 @@ public class AssistantSiteTests
         var prompt = ClaudeBuildPrompt.BuildCommandPromptText(BuildReason.FreeNormal, 30, DateTimeOffset.Now, "Maths");
         Assert.Equal(prompt, AssistantSite.Claude.Adapt(prompt));
         var gpt = AssistantSite.ChatGpt.Adapt(prompt);
-        Assert.DoesNotContain("/nemo-prompt", gpt);
+        Assert.DoesNotContain("/nemo:nemo-prompt", gpt);
         Assert.DoesNotContain("Si la commande", gpt);
         Assert.StartsWith("Avec le connecteur Nemo : appelle prepare_full_session(", gpt);
         Assert.Contains("publish_session", gpt);

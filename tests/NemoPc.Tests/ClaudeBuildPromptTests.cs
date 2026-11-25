@@ -91,7 +91,7 @@ public class ClaudeBuildPromptTests
     [InlineData(BuildReason.FreeNormal)]
     public void La_duree_cible_part_dans_la_commande_et_dans_le_brief(BuildReason reason)
     {
-        Assert.Contains("/nemo-prompt-full minutes:40 ", ClaudeBuildPrompt.BuildCommandPromptText(reason, 40, EndsAt, null));
+        Assert.Contains("/nemo:nemo-prompt-full minutes:40 ", ClaudeBuildPrompt.BuildCommandPromptText(reason, 40, EndsAt, null));
         Assert.Contains("prepare_full_session({\"minutes\":40,", ClaudeBuildPrompt.BuildCommandPromptText(reason, 40, EndsAt, null));
         Assert.Contains("prepare_full_session({\"minutes\":40,", ClaudeBuildPrompt.BuildLongPromptText(reason, 40, EndsAt));
         Assert.Contains("~40 min", ClaudeBuildPrompt.BuildLongPromptText(reason, 40, EndsAt));
@@ -201,18 +201,18 @@ public class ClaudeCommandPromptTests
     {
         Assert.False(ClaudeBuildPrompt.LongPrompts);
         var free = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 45, EndsAt, "Maths");
-        Assert.StartsWith("/nemo-prompt-full minutes:45 matiere:Maths appareil:pc\n\n", free);
+        Assert.StartsWith("/nemo:nemo-prompt-full minutes:45 matiere:Maths appareil:pc\n\n", free);
         Assert.EndsWith("\n\nPrécisions éventuelles : ", free);
         Assert.True(free.Length <= 750, $"court ({free.Length})");
         Assert.DoesNotContain("Construis une session en au moins 5 parties", free);
     }
 
     [Theory]
-    [InlineData(BuildReason.FreeNormal, "/nemo-prompt-full minutes:30", "prepare_full_session({\"minutes\":30,\"device\":\"pc\"})")]
-    [InlineData(BuildReason.ReviewToday, "/nemo-prompt-today", "prepare_review_today({\"device\":\"pc\"})")]
-    [InlineData(BuildReason.DeepDive, "/nemo-prompt-deep", "prepare_deep_dive({\"device\":\"pc\"})")]
-    [InlineData(BuildReason.EarlyStopRestart, "/nemo-prompt-easier", "prepare_restart({\"mode\":\"easier\",\"device\":\"pc\"})")]
-    [InlineData(BuildReason.CompletionRestart, "/nemo-prompt-further", "prepare_restart({\"mode\":\"deeper\",\"device\":\"pc\"})")]
+    [InlineData(BuildReason.FreeNormal, "/nemo:nemo-prompt-full minutes:30", "prepare_full_session({\"minutes\":30,\"device\":\"pc\"})")]
+    [InlineData(BuildReason.ReviewToday, "/nemo:nemo-prompt-today", "prepare_review_today({\"device\":\"pc\"})")]
+    [InlineData(BuildReason.DeepDive, "/nemo:nemo-prompt-deep", "prepare_deep_dive({\"device\":\"pc\"})")]
+    [InlineData(BuildReason.EarlyStopRestart, "/nemo:nemo-prompt-easier", "prepare_restart({\"mode\":\"easier\",\"device\":\"pc\"})")]
+    [InlineData(BuildReason.CompletionRestart, "/nemo:nemo-prompt-further", "prepare_restart({\"mode\":\"deeper\",\"device\":\"pc\"})")]
     public void Chaque_scenario_a_sa_commande_et_son_repli_sur_le_bon_tool(BuildReason reason, string command, string call)
     {
         var text = ClaudeBuildPrompt.BuildCommandPromptText(reason, 30, EndsAt, null);
@@ -226,17 +226,17 @@ public class ClaudeCommandPromptTests
     public void Une_session_programmee_dit_jusqu_a_quelle_heure_et_la_matiere_passe_aux_arguments()
     {
         var text = ClaudeBuildPrompt.BuildCommandPromptText(BuildReason.Scheduled, 40, EndsAt, "Physique-Chimie");
-        Assert.StartsWith($"/nemo-prompt-full minutes:40 matiere:Physique-Chimie appareil:pc   (session programmée, jusqu'à {EndsAt.ToLocalTime():HH:mm})\n\n", text);
+        Assert.StartsWith($"/nemo:nemo-prompt-full minutes:40 matiere:Physique-Chimie appareil:pc   (session programmée, jusqu'à {EndsAt.ToLocalTime():HH:mm})\n\n", text);
         Assert.Contains("\"subject\":\"Physique-Chimie\"", text);
         var deep = ClaudeBuildPrompt.BuildCommandPromptText(BuildReason.DeepDive, 30, EndsAt, "Maths");
-        Assert.StartsWith("/nemo-prompt-deep matieres:Maths appareil:pc\n\n", deep);
+        Assert.StartsWith("/nemo:nemo-prompt-deep matieres:Maths appareil:pc\n\n", deep);
     }
 
     [Fact]
     public void Une_matiere_avec_des_retours_a_la_ligne_ne_casse_pas_la_commande()
     {
         var text = ClaudeBuildPrompt.BuildCommandPromptText(BuildReason.ReviewToday, 30, EndsAt, "Histoire\nGéo");
-        Assert.StartsWith("/nemo-prompt-today matiere:Histoire Géo appareil:pc\n\n", text);
+        Assert.StartsWith("/nemo:nemo-prompt-today matiere:Histoire Géo appareil:pc\n\n", text);
     }
 
     [Fact]
@@ -247,7 +247,7 @@ public class ClaudeCommandPromptTests
             ClaudeBuildPrompt.LongPrompts = true;
             var text = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 30, EndsAt, null);
             Assert.StartsWith("Je veux faire une session de révision complète (~30 min).", text);
-            Assert.DoesNotContain("/nemo-prompt-", text);
+            Assert.DoesNotContain("/nemo:nemo-prompt-", text);
         }
         finally
         {
@@ -260,7 +260,7 @@ public class ClaudeCommandPromptTests
     {
         ClaudeBuildPrompt.LongPrompts = false;
         var text = ClaudeBuildPrompt.BuildScanPromptText();
-        Assert.StartsWith("/nemo-prompt-scan-exams appareil:pc", text);
+        Assert.StartsWith("/nemo:nemo-prompt-scan-exams appareil:pc", text);
         Assert.Contains("prepare_exam_scan({\"device\":\"pc\"})", text);
         Assert.Contains("declare_exam", text);
         Assert.Contains("finish_exam_scan", text);
@@ -273,7 +273,7 @@ public class ClaudeCommandPromptTests
     {
         ClaudeBuildPrompt.LongPrompts = false;
         var adapted = NemoPc.Core.Assistants.AssistantSite.ChatGpt.Adapt(ClaudeBuildPrompt.BuildScanPromptText());
-        Assert.DoesNotContain("/nemo-prompt-scan-exams", adapted);
+        Assert.DoesNotContain("/nemo:nemo-prompt-scan-exams", adapted);
         Assert.Contains("prepare_exam_scan", adapted);
         Assert.Contains("declare_exam", adapted);
     }
@@ -331,7 +331,7 @@ public class ClaudeCommandPromptTests
     {
         ClaudeBuildPrompt.LongPrompts = false;
         var text = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 25, EndsAt, "Maths", "Maths : le discriminant ; SVT : les enzymes");
-        Assert.StartsWith("/nemo-prompt-full minutes:25 matiere:Maths vu:Maths : le discriminant ; SVT : les enzymes appareil:pc", text);
+        Assert.StartsWith("/nemo:nemo-prompt-full minutes:25 matiere:Maths vu:Maths : le discriminant ; SVT : les enzymes appareil:pc", text);
         Assert.Contains("prepare_full_session({\"minutes\":25,\"subject\":\"Maths\",\"seen\":\"Maths : le discriminant ; SVT : les enzymes\",\"device\":\"pc\"})", text);
         var today = ClaudeBuildPrompt.BuildPromptText(BuildReason.ReviewToday, 25, EndsAt, null, "Français : séance 11");
         Assert.Contains("vu:Français : séance 11", today);

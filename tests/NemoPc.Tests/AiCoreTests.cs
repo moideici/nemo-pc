@@ -659,9 +659,9 @@ public class NativeSessionPromptTests
     public void La_commande_du_site_devient_une_consigne_ecrite_pour_un_modele_natif()
     {
         var command = NemoPc.ClaudeBuildPrompt.BuildCommandPromptText(NemoPc.Core.Models.BuildReason.FreeNormal, 25, DateTimeOffset.Now.AddMinutes(25), "Maths", "le discriminant");
-        Assert.StartsWith("/nemo-prompt-full", command);
+        Assert.StartsWith("/nemo:nemo-prompt-full", command);
         var written = NemoPc.Core.Assistants.AssistantSite.ChatGpt.Adapt(command);
-        Assert.DoesNotContain("/nemo-prompt-", written);                 // pas de commande à barre oblique hors du site
+        Assert.DoesNotContain("/nemo:nemo-prompt-", written);                 // pas de commande à barre oblique hors du site
         Assert.Contains("prepare_full_session", written);                // l'appel d'outil que le modèle doit faire
         Assert.Contains("\"subject\":\"Maths\"", written);
         Assert.Contains("\"device\":\"pc\"", written);                   // le serveur adapte la forme à un grand écran

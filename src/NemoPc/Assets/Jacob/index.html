@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- La page ne parle qu'à l'application (messages WebView2) : aucun réseau, aucun script venu d'ailleurs. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Jacob</title>
+  <link rel="stylesheet" href="vendor/katex.min.css">
+  <link rel="stylesheet" href="jacob.css">
+</head>
+<body>
+  <canvas id="chars" aria-hidden="true"></canvas>
+  <div id="app" class="pn" data-layout="quart" data-tab="liste" hidden></div>
+  <div id="loading" class="loading" role="status">Jacob se prépare…</div>
+  <script src="vendor/markdown-katex.js"></script>
+  <script src="jacob.js"></script>
+</body>
+</html>

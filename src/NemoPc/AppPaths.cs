@@ -20,6 +20,8 @@ internal static class AppPaths
     public static string HogExceptions => Path.Combine(DataDir, "hog-exceptions.txt");
     public static string FocusState => Path.Combine(DataDir, "focus-state.json");
     public static string PlanCache => Path.Combine(DataDir, "plan-cache.json");
+    /// <summary>Les générations de séances lancées par l'app (en cours, publiées, échouées) : de quoi reprendre après une fermeture, et ne dire qu'une fois par jour « aucune IA connectée ».</summary>
+    public static string GenerationLedger => Path.Combine(DataDir, "generations.json");
     /// <summary>Clés d'API et jetons de connexion de l'IA, chaque valeur chiffrée avec DPAPI (voir SecretVault).</summary>
     /// <summary>Les modèles que chaque fournisseur propose, gardés d'un lancement à l'autre (voir ModelCatalogStore).</summary>
     /// <summary>Les anciennes versions des fichiers que Phiby a modifiés (avec l'accord de l'élève).</summary>
@@ -32,6 +34,16 @@ internal static class AppPaths
 
     /// <summary>Les réglages de la fenêtre de Phiby (côté, taille, écran, opacité…), voir PhibyWindowSettings.</summary>
     public static string PhibyWindowPrefs => Path.Combine(DataDir, "phiby-fenetre.json");
+
+    /// <summary>Les réglages de Jacob, le mode Devoirs (raccourci, assistant, droits, disposition retenue par configuration d'écrans) : voir JacobSettings.</summary>
+    public static string JacobPrefs => Path.Combine(DataDir, "jacob.json");
+    /// <summary>L'état local des devoirs (statuts, étapes, paliers, journal, dernière relecture) et la dernière liste lue : voir HomeworkStore.</summary>
+    public static string JacobHomework => Path.Combine(DataDir, "jacob-devoirs.json");
+    /// <summary>Profil WebView2 de la page de Jacob, à part de tous les autres (sa page locale n'a aucune raison de partager des cookies).</summary>
+    public static string JacobWebViewData => Path.Combine(DataDir, "webview-jacob");
+
+    /// <summary>EcoleDirecte lu par ce PC : le compte (chiffré avec DPAPI) et l'état des lectures, voir EdAccountStore.</summary>
+    public static string EcoleDirecte => Path.Combine(DataDir, "ecoledirecte.json");
 
     public static string ModelCatalog => Path.Combine(DataDir, "models-catalog.json");
     public static string Secrets => Path.Combine(DataDir, "secrets.json");

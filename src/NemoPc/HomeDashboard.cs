@@ -23,7 +23,8 @@ internal sealed class HomeState
 
 internal sealed record HomeActions(
     Action<int, string?, string?> StartSession, Action ReviewToday, Action DeepDive, Action OpenAssistant, Action LastExercise, Action<string> OpenSite,
-    Action OpenPhiby, Action<string> OpenSettings, Action<string> AskPhiby, Action? UpdateNow = null);
+    Action OpenPhiby, Action<string> OpenSettings, Action<string> AskPhiby, Action? UpdateNow = null,
+    Action<string>? OpenGenerated = null, Action? RetryGeneration = null, Action? OpenJacob = null);
 
 /// <summary>
 /// L'accueil « Mon espace » : un bandeau de bienvenue (avec l'état de l'IA et le raccourci de Phiby), la session en grand, les chiffres de la semaine en une
@@ -47,6 +48,11 @@ internal sealed class HomeDashboard
     private readonly TextBox _subject = new();
     private readonly Button _start;
     private TextBlock? _countdown;
+    /// <summary>Où en est la génération de la séance (en cours, prête, échouée) : visible sans ouvrir aucune fenêtre d'IA. Se met à jour à chaque <see cref="Tick"/>.</summary>
+    private readonly Border _genBox = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 14, 0, 0), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 9, 12, 10) };
+    private readonly TextBlock _genText = new() { FontFamily = Charte.Body, FontSize = 14, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
+    private readonly StackPanel _genButtons = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+    private string _genSignature = "";
 
     public HomeDashboard(Overview? data, HomeActions actions, HomeState state, Func<string> nextSessionText, Func<bool> isLocked, IReadOnlyList<TaughtItem>? taught = null, Func<string>? phibyHotkey = null)
     {
@@ -144,6 +150,7 @@ internal sealed class HomeDashboard
     /// <summary>À appeler souvent (toutes les secondes ou deux) : le compte à rebours de la prochaine séance.</summary>
     public void Tick()
     {
+        RefreshGeneration();
         if (_countdown is null || _data?.NextSession is not { InProgress: false } next) return;
         var left = (int)Math.Round((next.StartsAt - DateTimeOffset.Now).TotalMinutes);
         _countdown.Text = left <= 0 ? "" : left >= 90 ? $"dans {left / 60} h {left % 60:00}" : $"dans {left} min";
@@ -190,6 +197,7 @@ internal sealed class HomeDashboard
         subline.FontSize = 15;
         subline.Margin = new Thickness(0, 6, 0, 0);
         body.Children.Add(subline);
+        body.Children.Add(GenerationBox());
 
         // Trois barres : le temps écoulé de la session en cours (rien d'inventé quand il n'y en a pas).
         if (next is { InProgress: true })
@@ -251,6 +259,7 @@ internal sealed class HomeDashboard
         row.Children.Add(Secondary(due > 0 ? $"Revoir aujourd'hui ({due})" : "Revoir aujourd'hui", _actions.ReviewToday));
         row.Children.Add(Secondary("Approfondir", _actions.DeepDive));
         row.Children.Add(Secondary("Discuter avec l'assistant", _actions.OpenAssistant));
+        if (_actions.OpenJacob is { } openJacobRow) row.Children.Add(Secondary("Mes devoirs · Jacob", openJacobRow)); // même entrée que le bouton de la carte Phiby, mais au premier plan
         body.Children.Add(row);
         RefreshStart();
         return Charte.Card3(body, padding: 26, fill: Charte.Rose);
@@ -263,6 +272,59 @@ internal sealed class HomeDashboard
         button.Click += (_, _) => { if (!_isLocked()) onClick(); };
         _launch.Add(button);
         return button;
+    }
+
+    // ---- l'état de la génération (sans fenêtre d'IA) ------------------------------------------------------------------
+
+    private UIElement GenerationBox()
+    {
+        var content = new StackPanel();
+        content.Children.Add(_genText);
+        content.Children.Add(_genButtons);
+        _genBox.Child = content;
+        _genBox.Background = Charte.B(Cream);
+        _genBox.BorderBrush = Charte.FixedInkBrush;
+        _genText.Foreground = Charte.FixedInkBrush;
+        RefreshGeneration();
+        return _genBox;
+    }
+
+    /// <summary>La ligne « Séance en préparation : lecture de tes cours… (OpenAI · 1 min 12) » / « Ta séance est prête » / l'échec en français, avec les boutons qui conviennent.</summary>
+    private void RefreshGeneration()
+    {
+        var run = GenerationStatusHub.Shared.Current;
+        if (run is null)
+        {
+            _genBox.Visibility = Visibility.Collapsed;
+            _genSignature = "";
+            return;
+        }
+        var symbol = run.Stage switch { GenerationStage.Ready => "✓ ", GenerationStage.Failed => "✗ ", _ => "● " };
+        _genText.Text = symbol + GenerationStatusHub.Line(run, DateTimeOffset.Now);
+        _genBox.Visibility = Visibility.Visible;
+        var signature = $"{run.Id}|{run.Stage}|{run.Url}|{run.Failure?.Kind}";
+        if (signature == _genSignature) return;
+        _genSignature = signature;
+        _genButtons.Children.Clear();
+        void Add(string label, Action onClick, ButtonKind kind)
+        {
+            var button = Ui.Small(label, kind);
+            button.Margin = new Thickness(0, 0, 8, 0);
+            button.Click += (_, _) => { if (!_isLocked()) onClick(); };
+            _genButtons.Children.Add(button);
+        }
+        switch (run.Stage)
+        {
+            case GenerationStage.Ready when run.Url is { Length: > 0 } url && _actions.OpenGenerated is { } open:
+                Add("Ouvrir ma séance", () => open(url), ButtonKind.Primary);
+                break;
+            case GenerationStage.Failed:
+                if (run.Failure?.Remedy == "ia") Add("Régler mon IA", () => _actions.OpenSettings("ia"), ButtonKind.Primary);
+                if (run.Failure?.Remedy == "profil") Add("Me reconnecter", () => _actions.OpenSettings("profil"), ButtonKind.Primary);
+                if (_actions.RetryGeneration is { } retry) Add("Réessayer", retry, run.Failure?.Remedy == "reessayer" ? ButtonKind.Primary : ButtonKind.Secondary);
+                break;
+        }
+        _genButtons.Visibility = _genButtons.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshStart() => _start.Content = $"Commencer ma séance · {_state.Minutes} min";
@@ -501,6 +563,18 @@ internal sealed class HomeDashboard
         field.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Ask(); } };
         Grid.SetRow(field, 2);
         box.Children.Add(field);
+        // « Devoirs » : Jacob, le mode Devoirs de Phiby (liste EcoleDirecte, aide par paliers, relecture).
+        if (_actions.OpenJacob is { } openJacob)
+        {
+            var homework = Charte.MakeButton("Devoirs · Jacob", ButtonKind.Secondary);
+            homework.HorizontalAlignment = HorizontalAlignment.Left;
+            homework.VerticalAlignment = VerticalAlignment.Top;
+            homework.Margin = new Thickness(0, 12, 0, 0);
+            homework.ToolTip = "Ouvre Jacob : ta liste de devoirs EcoleDirecte, un plan, de l'aide par paliers et une relecture quand tu as fini";
+            homework.Click += (_, _) => openJacob();
+            Grid.SetRow(homework, 3);
+            box.Children.Add(homework);
+        }
         var hotkey = _phibyHotkey();
         var hint = Ink(new TextBlock { Text = hotkey.Length > 0 ? hotkey : "Entrée pour demander", FontFamily = Charte.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 10, 0, 0) });
         Grid.SetRow(hint, 4);

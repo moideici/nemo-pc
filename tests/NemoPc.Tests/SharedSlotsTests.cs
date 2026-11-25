@@ -129,7 +129,7 @@ public class SharedSlotsTests
     public void Le_creneau_part_dans_la_commande_et_dans_l_appel_du_brief_sans_deplacer_la_fin()
     {
         var prompt = NemoPc.ClaudeBuildPrompt.BuildCommandPromptText(NemoPc.Core.Models.BuildReason.FreeNormal, 30, DateTimeOffset.Now, null, slot: " 2026-10-25T17:00 ");
-        Assert.StartsWith("/nemo-prompt-full minutes:30 appareil:pc creneau:2026-10-25T17:00\n\n", prompt);
+        Assert.StartsWith("/nemo:nemo-prompt-full minutes:30 appareil:pc creneau:2026-10-25T17:00\n\n", prompt);
         Assert.Contains("prepare_full_session({\"minutes\":30,\"device\":\"pc\",\"slot\":\"2026-10-25T17:00\"})", prompt);
         Assert.EndsWith("Précisions éventuelles : ", prompt);
         var plain = NemoPc.ClaudeBuildPrompt.BuildCommandPromptText(NemoPc.Core.Models.BuildReason.FreeNormal, 30, DateTimeOffset.Now, null);

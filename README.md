@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 18/11/2026 (texte de génération visible sous verrou)
+Dernière mise à jour: 25/11/2026 (Jacob, le mode Devoirs : liste EcoleDirecte, aide à paliers, relecture par l'IA, dispositions d'écran)
 
 ## Sommaire
 
@@ -10,7 +10,9 @@ Dernière mise à jour: 18/11/2026 (texte de génération visible sous verrou)
   - [Comptes multiples, migration, interface et animations](#comptes-multiples-migration-interface-et-animations-22102026)
   - [Phiby : contexte, tests et actions](#phiby--contexte-tests-et-actions)
   - [Phiby : visionneuse web et formats](#phiby--visionneuse-web-et-formats-16112026)
+- [Jacob, le mode Devoirs (25/11/2026)](#jacob-le-mode-devoirs-25112026)
 - [Une session par créneau, entre appareils](#une-session-par-créneau-entre-appareils)
+- [Génération en arrière-plan (24/11/2026)](#génération-en-arrière-plan-24112026)
 - [Garde-fous](#garde-fous-pour-ne-jamais-tenfermer)
 - [Démarrage depuis le planning](#démarrage-depuis-le-planning)
 - [Autorisations automatiques limitées au connecteur Nemo](#autorisations-automatiques-limitées-au-connecteur-nemo-16112026)
@@ -30,9 +32,9 @@ App Windows de révision espacée : elle lit ton **planning** sur le serveur
 **à l'heure d'une session, elle verrouille le PC** — façon contrôle parental — jusqu'à ce que tu aies fini la
 session (ou que le créneau se termine).
 
-La session elle-même est construite par **l'assistant choisi**, avec les outils MCP Nemo : soit le site de Claude
-ou ChatGPT dans WebView2 (mode par défaut), soit un fournisseur natif OpenAI, Gemini ou Claude configuré dans
-**Réglages → IA et comptes**. Le mode natif revient au site de l'assistant si la construction échoue.
+La session elle-même est construite avec les outils MCP Nemo, **par l'IA connectée à l'app** (OpenAI, Claude par clé d'API ou Gemini, configurés dans
+**Réglages → IA et comptes**) : depuis le 24/11/2026 c'est le chemin **par défaut** pour tout, sans page à l'écran. Le site de Claude ou de ChatGPT, piloté dans WebView2,
+n'est plus que le **dernier repli** (si aucune IA n'est connectée, ou si toutes ont échoué) — voir [Génération en arrière-plan](#génération-en-arrière-plan-24112026).
 La préparation peut commencer avant le créneau ; si un autre appareil l'a déjà préparé, le PC reprend son lien.
 Une fois l'exercice/parcours publié, l'app bascule automatiquement dessus (toujours verrouillée).
 Les exercices sont exactement ceux du téléphone. Le « cœur natif » (planificateur,
@@ -217,7 +219,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   avance ne manque plus sa session, un PC en retard ne prend plus celle d'un autre créneau.
   **Pré-construction native** : une erreur passagère est retentée une fois (15 s) ; si elle échoue encore, la main revient au verrou, qui
   construit à l'écran (texte en direct) au lieu de passer par une WebView2 cachée hors de l'écran. Le site de l'assistant reste utilisé
-  en arrière-plan seulement quand aucun fournisseur natif n'est choisi.
+  en arrière-plan seulement quand aucun fournisseur natif n'est connecté (ou choisi « Site seulement », voir ci-dessous).
   Quand la pré-construction n'aboutit pas, une notification le dit (« ta séance se construira à l'écran à l'heure du créneau ») ; un clic dessus relance la préparation de ce créneau (`RetryBackgroundPreWarm`, ignoré si le verrou a déjà démarré).
   **Cause réelle de l'échec en arrière-plan (constatée par `--test-prewarm`, 18/11/2026)** : le « plus petit modèle » retombait sur `gpt-5-mini`,
   refusé par un compte ChatGPT (Codex) — la construction échouait à chaque fois. Le catalogue du compte ne contient pas de « mini » mais des
@@ -257,7 +259,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   - **« Vérifier le forfait »** (Réglages → IA et comptes, sur chaque compte) : OpenAI → forfait et consommation de chaque fenêtre (`GET /backend-api/wham/usage`, `OpenAiUsage`) ; Claude et Gemini → validité de la clé
     (ces fournisseurs ne donnent pas le quota restant).
   - Une panne passagère d'un fournisseur (« forte demande », 503) est réessayée 3 fois (6 s d'écart) avant de passer au suivant.
-- **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo-prompt-…` avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
+- **Prompt de construction** (`ClaudeBuildPrompt.cs`) : la commande `/nemo:nemo-prompt-…` (Claude liste les commandes MCP sous « serveur:commande ») avec ce que seule l'app sait (durée `minutes:`, `matiere:`, `vu:`,
   `appareil:pc`, créneau du planning `creneau:`), une ligne de repli qui appelle le brief `prepare_…` avec les mêmes arguments (`device`, `slot`),
   puis la règle de publication, écrite une seule fois. Les règles de format et de qualité et le squelette de la séance viennent du brief et du
   prompt serveur, plus recopiés dans l'app (environ 450 à 550 caractères ; le prompt sans commande, repli du menu, environ 750 au lieu de 2 000 à 3 000).
@@ -284,8 +286,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 
 ## IA native et Phiby (21/10/2026)
 
-Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgpt.com) piloté dans WebView2. Deux ajouts, qui ne remplacent rien : le mode
-historique reste le défaut, et sert de repli.
+Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgpt.com) piloté dans WebView2. Deux ajouts : les fournisseurs natifs, qui depuis le
+24/11/2026 construisent les séances **en premier** (le site sert de dernier repli), et Phiby.
 
 - **Fournisseurs natifs** (`src/NemoPc.Core/Ai/`) : l'app appelle elle-même le modèle, sans aucune page à l'écran. Réglages → **IA et comptes**, bloc « Fournisseurs et comptes »
   (ancien intitulé « Fournisseurs d'IA »).
@@ -474,6 +476,80 @@ Conception, garde-fous et suites : [docs/phiby-competences.md](docs/phiby-compet
 - **Actions visibles en direct** : historique des outils, bulle qui indique le travail en cours, touches et clics affichés pendant le contrôle du PC,
   puis focus rendu à la saisie. Le prof peut masquer ou réafficher les boutons de suite avec l'outil `suggestions` (`ToolStepDescriber`, `ControlOverlay`).
 
+## Jacob, le mode Devoirs (25/11/2026)
+
+Jacob est le mode **Devoirs** de Phiby : pas pour réviser, pour **faire ses devoirs**. Il se pose au **bord droit** de l'écran, lit la **liste de devoirs EcoleDirecte**, propose un **plan en étapes**, aide **par paliers**
+(indice → méthode → vérifier ma réponse → voir une correction après un essai) et, quand tu cliques **« J'ai fini »**, **fait relire le devoir par l'IA** puis te **notifie** de ce qu'il faudrait changer. Il ne fait jamais le devoir à ta place.
+Plan et décisions : `docs/plan-mode-devoirs-2026-11.md` dans nemo-https ; maquette jouable : `docs/maquettes/devoirs/` (nom, bord droit, identité bleue avec le fond de caractères de Nemo, relecture à « J'ai fini » : décidés le 25/11/2026).
+
+**Entrées** : raccourci global **Ctrl+Alt+J** (modifiable dans Réglages → Jacob, vérifié comme celui de Phiby), bouton **Devoirs · Jacob** de l'accueil, tuile de « Ma séance », menu de la barre des tâches. Jamais pendant un verrou de révision ni une séance ouverte
+(comme Phiby : il se retire, les IA en cours sont arrêtées, et il reprend sa place sans voler le focus à la fin) ; il ne prend jamais le focus tout seul.
+
+```
+ page (Assets/Jacob, WebView2, hôte jacob.nemo.local)        C# (NemoPc.Core, testé sans fenêtre)                    Windows / serveur
+ ───────────────────────────────────────────────────         ──────────────────────────────────────────           ─────────────────────────
+ commandes {v:1,type,…} ──► JacobBridge.Parse (liste blanche,  ──► JacobEngine ──► HomeworkService ──► McpHomeworkSource ──► list_homework (serveur Nemo)
+ (bornées, versionnées)     champs bornés, sinon refusé)             │    │         HomeworkStore (jacob-devoirs.json)
+ ◄── état complet {v:1,type:"state",…}  ◄── JacobStateBuilder       │    └─► IJacobAssistant ─► NativeJacobAssistant ─► PhibyChat/AgentLoop + outils de LECTURE de Phiby
+ (aucune donnée en dur dans la page)                                 │                  └─► ReviewRun (tâche de fond) ─► NativePolicy / BuildRetryPolicy
+ JacobWindow (WPF, sans bordure) ◄── PanelLayout (calcul pur) ◄──────┘  IJacobHost ─► JacobController ─► notification Windows, verrou, écrans, raccourci
+ AppBar (SHAppBarMessage : réserve le bord)
+```
+
+**Dispositions** (`Layout/PanelLayout`, calcul pur testé : rectangles, DPI mélangés, mémoire) : un seul écran = **quart** (25 % de la zone utile, borné entre 420 et 620 px logiques, jamais plus de la moitié de l'écran) au bord droit, sur toute la hauteur utile ;
+plusieurs écrans = **moitié droite du plus grand écran non principal** (même choix que le double écran de séance) ; **atelier** = trois colonnes (À faire · Devoir · Jacob) sur toute la zone utile d'un écran d'au moins 1 600 px logiques, jamais choisi automatiquement.
+Une disposition impossible est adaptée avec une phrase (« Un seul écran : Jacob prend le quart de l'écran »), jamais refusée. L'en-tête de Jacob bascule d'un geste entre les trois ; le choix est **retenu par configuration d'écrans** (identifiants et résolutions, pas l'ordre ni l'échelle),
+la largeur se tire à la poignée du bord gauche (360 px au moins, 900 au plus, la moitié de l'écran au plus). Quart et moitié **réservent leur bord** par une barre d'application Windows (`AppBar`) : les fenêtres maximisées s'arrêtent à côté ; l'atelier n'en réserve pas.
+Les écrans qui bougent (branchement, résolution, échelle, barre des tâches déplacée) sont regroupés sur 400 ms comme pour le double écran (`DisplaySettingsChanged` + rappel de la barre) : Jacob change de rôle sans se fermer ni voler le focus. Windows l'exclut des captures d'écran (comme Phiby).
+
+**La liste** (`Homework/HomeworkService`, `HomeworkStore`) : l'outil `list_homework` du serveur Nemo (texte complet, pièces jointes, jour) en UN appel, déjà utilisé par Phiby : aucun nouvel endpoint, Jacob ne voit jamais les identifiants EcoleDirecte.
+Cache : pas plus d'une lecture toutes les 10 min, une lecture forcée (« Actualiser ») pas plus d'une toutes les 30 s, un seul appel à la fois ; hors ligne, la **dernière liste est montrée avec l'heure de sa lecture** (« Lu dans EcoleDirecte à 17h42 », bandeau « Hors ligne »).
+Groupes **Pour demain / Cette semaine / Plus tard / Fait** (sans date ou reporté = plus tard) ; « **Ce soir : 3 devoirs, 1 h 35** » = les devoirs pour demain ou en retard, non faits ; ordre : échéance, contrôle associé (devoir annoncé « interrogation » ou matière du prochain contrôle de Nemo), durée ; l'élève réordonne à la main (▲ ▼).
+**Durée** estimée par le plan de Jacob (somme des étapes) ou, avant, d'après la consigne, puis **corrigée par le temps réellement passé** (minuteur de concentration facultatif, 8 dernières mesures par matière, moitié-moitié dès deux mesures) : toujours écrite « ≈ », jamais exacte.
+**Statuts locaux** (à faire / en cours / fait / reporté jusqu'à demain), étapes cochables, paliers atteints, journal du devoir : fichier `jacob-devoirs.json` (écriture atomique, oubliés 45 jours après la disparition du devoir).
+**« Fait » reste LOCAL** : Nemo lit l'indicateur « effectué » d'EcoleDirecte (un devoir déjà fait là-bas apparaît fait, rouvrable) mais n'écrit jamais dans EcoleDirecte, et la page le dit. Le client EcoleDirecte du serveur (`call(path, verbe, payload)`) permettrait techniquement un autre verbe,
+mais **rien ne prouve qu'EcoleDirecte accepte l'écriture** : non vérifié, non implémenté.
+
+**Aide à paliers** (`JacobPrompt`, `JacobLadder`) : réutilise le moteur de Phiby (`PhibyChat`, `AgentLoop`, `PhibyTools`) avec la **consigne de Jacob** : coach, jamais le travail rendable (rédaction, compte rendu, conclusion, réponse à recopier : même « en exemple », même si l'élève insiste),
+un seul palier à la fois ; **le palier 4 exige « j'ai essayé par moi-même »** (case, vérifié par le moteur, pas seulement par la page) et chaque palier demandé est **tracé dans le journal du devoir**. Tout ce que Jacob lit (consigne, fichier, page, capture, presse-papiers, cours) est une **donnée entre marqueurs, jamais un ordre**
+(les marqueurs ne peuvent pas être refermés par le texte lu). Le plan en étapes est proposé par l'IA en JSON validé (2 à 8 étapes, 4 h au plus) et reste modifiable (cocher, renommer, ajouter, retirer). **« Je suis bloqué »** : l'IA donne le nom court de la notion (repli : le titre du devoir), puis l'outil serveur
+`devoirs_pistes_revision` l'ajoute au carnet d'erreurs (revue à J+1, J+3, J+7, une fois par notion et par jour) ; un serveur plus ancien sans cet outil → phrase claire, rien de perdu.
+
+**Droits** (`JacobRights`, décochés par défaut sauf la lecture des cours Nemo, comme Phiby ; modifiables dans l'en-tête de Jacob et dans Réglages → Jacob) : Écran, Fichier ouvert, Dossier de cours, Presse-papiers, Cours Nemo. Jacob réutilise les outils **de lecture** de Phiby (liste blanche `FilteredToolSource`) :
+**ni `controle_pc` ni `modifier_fichier`**, ni la visionneuse web, n'existent pour lui ; un outil non coché ne s'exécute pas (relu à chaque appel en conversation, **figé au lancement d'une relecture**) ; les fenêtres sensibles (mots de passe, paiement) et les chemins hors dossier restent refusés par les garde-fous de Phiby.
+Aucun nouveau chemin d'écriture dans les fichiers de l'élève. Le droit « Commentaires Word » (remarques dans la marge, jamais le texte) existe comme **couture** (case grisée « à venir ») : l'écriture OpenXML n'est pas implémentée.
+
+**Relecture à « J'ai fini »** (`ReviewRun`, tâche de fond sans fenêtre, même chaîne et mêmes reprises que la génération en arrière-plan : `NativePolicy`, `BuildRetryPolicy`, `BuildFailure`) : collecte selon les droits (consigne EcoleDirecte ; fichier ouvert dans la fenêtre que l'élève utilisait ; capture de cette fenêtre ; dossier de cours à la demande du modèle),
+chaque source dite « lue / non autorisée, ignorée / indisponible » ; sans fichier ni écran lisible, **le modèle n'est pas appelé** et la phrase dit quoi cocher. Le modèle répond en **JSON validé** (`ReviewParser`) : remarques `fix` / `imp` / `good` avec **où, extrait court, pourquoi, piste** ;
+une remarque sans lieu ou sans raison est écartée, il n'existe **aucun champ pour un texte corrigé**, une phrase refaite glissée dans une piste est coupée, le verdict (« pas encore prêt », « presque prêt », « prêt à rendre ») est **calculé par l'app**, pas pris du modèle. Réponse illisible : deux relances de format, puis reprise comme une génération.
+**Notification Windows** « Jacob · relecture prête : 2 à corriger, 1 à améliorer » (même dans Word ; jamais pendant un verrou ; pas quand l'élève regarde déjà ce devoir dans Jacob) + **badge** dans l'en-tête ; le clic ouvre Jacob sur la relecture. Boucle : « C'est corrigé » (verdict local), **Relancer la relecture** (la passe suivante reçoit les remarques et ce qui est corrigé),
+**Rendre quand même** (l'IA conseille, elle ne bloque pas) ; le devoir passe à « fait » quand une relecture conclut « prêt à rendre » ou quand l'élève le rend.
+
+**Assistant** (`IJacobAssistant`) : l'indicateur de l'en-tête dit qui répond (« Phiby · OpenAI ») et pourquoi sinon. Réglages → Jacob : Automatique (le fournisseur de Phiby, puis les autres comptes connectés) ou **un fournisseur précis, le seul qui reçoit le devoir** ; les sites de Claude et de ChatGPT sont affichés « à venir » (lots 4 et 5 du plan : pont MCP, hors périmètre de cette version).
+
+**Données et vie privée** : tout est local (`jacob.json`, `jacob-devoirs.json`, profil WebView2 `webview-jacob`) ; le texte du devoir part au seul modèle choisi ; le journal du devoir n'est jamais envoyé à l'école ni au serveur ; aucun contenu de fichier ou de message n'est écrit dans le journal de l'app (seulement des tailles).
+La page n'a aucun accès réseau (CSP `default-src 'none'`, `connect-src 'none'`), n'exécute aucun script en ligne, échappe tout texte reçu et rend le Markdown **sans HTML brut** (mêmes fichiers markdown-it/KaTeX que Phiby, copiés à la construction sous `Assets/Jacob/vendor`).
+
+**Aperçu de développement** (build Debug seulement, jamais lancé en CI ni installé) : `NemoPc.exe --preview jacob [--theme dark] [--shot jacob.png]` montre la vraie page avec des devoirs d'exemple et un faux assistant (aucun serveur, aucun fournisseur) ;
+`NEMO_PREVIEW_JACOB=quart|moitie|atelier`, `NEMO_PREVIEW_JACOB_TAB=liste|devoir|jacob`, `NEMO_PREVIEW_JACOB_REVIEW=1`. **Essai du vrai bord réservé** (Debug, sans lancer l'app complète ni verrou) : `NEMO_PREVIEW_JACOB_DOCK=secondes` place Jacob selon le plan réel de `PanelLayout` avec la vraie réservation (barre d'application), écrit les zones de travail avant / pendant / après dans `NEMO_PREVIEW_JACOB_REPORT`, capture l'écran principal dans `NEMO_PREVIEW_JACOB_SCREEN` (Jacob est exclu des captures : la bande réservée y apparaît vide), puis rend toujours le bord. Essai du 25/11/2026 (Windows 11, un écran 1920×1200 à 125 %) : une fenêtre maximisée passe de 1552 à 1132 px de large avec Jacob au bord droit (420 dip réservés) et retrouve 1552 px après sa fermeture.
+
+**Tests** (`Jacob*Tests`, sans fenêtre, sans réseau, sans clé) : agencement et DPI, liste/cache/hors ligne/statuts persistés/durées, droits (un outil non coché ne s'exécute pas), verrou, paliers et traçage, plan, « bloqué », relecture (JSON invalide, remarque sans lieu, jamais de texte corrigé, reprises, version réduite, droits figés),
+notification, pont (liste blanche, bornes, version), et contrats de la page sur ses sources (messages envoyés ⊆ liste blanche, aucun réseau, aucune donnée en dur, fenêtre qui ne vole pas le focus). **Non vérifié sans lancer l'app** : l'affichage réel, la réservation du bord (appbar) sur Windows 10 et 11, les DPI mélangés, l'écran en portrait,
+WebView2, la notification Windows (sans son : WinForms n'expose pas l'option, à contrôler), EcoleDirecte réel, un vrai fournisseur d'IA.
+
+**Reste à faire** (plan, lots 4 et 5) : pont MCP vers les sites de Claude et de ChatGPT (outils `pc_*`, droits, journal, indicateur), commentaires Word, rappels du soir et résumé du matin, « Internet » pour Jacob.
+
+### Sites de Claude et de ChatGPT (pont MCP)
+
+Dans Jacob, l'assistant « Site de Claude » ou « Site de ChatGPT » dépose la demande dans la fenêtre du site (compte de l'élève, connecteur Nemo). La conversation s'affiche là-bas ; la relecture et le plan reviennent dans Jacob par les outils `devoirs_relecture_publier` et `devoirs_plan_publier`.
+
+- **Pont** (`Homework/Bridge/`) : WebSocket **sortante** vers `/api/pc/bridge`, jeton dans l'en-tête `Authorization`. Ouvert seulement si un site est choisi ; fermé pendant un verrou, après deux heures sans usage, ou au retour sur un fournisseur natif. Rien n'écoute sur le PC.
+- **Droits** : les mêmes cases que Jacob, vérifiées à chaque demande. Aucun outil n'écrit ni ne pilote. Chaque lecture s'affiche dans la conversation, le journal du devoir et, si Jacob est caché, une notification. Les PDF ne sont pas transmis.
+- **Dépôt** : contrairement aux séances, aucun clic automatique sur « Autoriser » et pas de mode « Auto » ; la fenêtre du site est exclue des captures.
+- **Modèles natifs** : ils ne voient jamais les outils `pc_*`.
+- **Prérequis** : le serveur doit avoir le pont (sinon Jacob l'écrit), et le connecteur Nemo du site doit être actualisé.
+- **Essayé** : en local contre `wrangler dev` avec un faux écran et un client MCP. **Pas encore avec les vrais sites** (le serveur n'est pas déployé) : images en réponse d'outil et offres des sites à vérifier.
+
 ## Une session par créneau, entre appareils
 
 Depuis les changements du 25/10, **un seul appareil prépare la session du créneau du planning**, téléphone compris (`SharedSlots.cs`, `SessionRunner.cs`).
@@ -490,6 +566,48 @@ Depuis les changements du 25/10, **un seul appareil prépare la session du crén
 - **« L'élève est devant ce PC »** : chaque sync envoie `active`, vrai si Windows a reçu une action clavier/souris il y a moins de **2 min**
   (`UserPresence.cs`), faux si l'information est illisible. Le serveur peut s'en servir pour **Mes appareils** et pour orienter la notification « Ta session est prête »
   vers l'appareil utilisé. Ce signal de présence ne remplace pas les règles du planning.
+
+## Génération en arrière-plan (24/11/2026)
+
+Une séance se prépare **toute seule, sans fenêtre**, par l'IA connectée à l'app, pendant que tu utilises ton PC. Origine : séances précédentes où la génération passait par le
+site de Claude (« commande absente, j'utilise le repli », brief lu par tranches, `publish_session` refusé par les réglages de permissions de Claude → séance écrite mais jamais
+publiée, corrections IA « l'IA n'a pas répondu »). Le chemin natif n'ouvre aucune page et n'a pas ces refus ; il est maintenant le chemin par défaut.
+
+```
+déclencheur                                   qui construit                       résultat
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+préavis (~5 min avant le créneau)  ─┐
+démarrage du verrou (sans préavis) ─┤         NativePolicy.Chain (IA connectée)   lien lu dans la réponse du serveur
+« Commencer / Revoir aujourd'hui /  ├──►  ──► BuildOrchestrator ──► SessionBuildAgent ──► publish_session (1 fois)
+  Approfondir / Recommencer »      ─┤              │  │                              └─ slot rattaché, sans doublon
+détection des contrôles (22 h)     ─┘              │  └─ reprises (BuildRetryPolicy) : panne passagère, limite de débit,
+                                                   │     brief trop gros, modèle arrêté, serveur Nemo injoignable
+                                                   └─ dernier recours seulement : le site de l'assistant (WebView2)
+```
+
+**Qui construit** (`NativePolicy`, testé) : l'IA que tu as choisie si elle est connectée, puis OpenAI → Claude (clé d'API) → Gemini (dernier recours), chacun avec tous ses comptes
+(`FailoverClient`). Réglages → IA et comptes → « Qui construit mes séances ? » : **Automatique** (défaut, IA connectée d'abord), un fournisseur précis, ou **Site seulement**
+(`AiPrefs.SiteOnly`, le choix de ne jamais utiliser l'IA connectée). Aucune IA connectée : une notification par jour le dit (« Nemo n'a pas d'IA connectée ») et mène aux réglages ;
+l'accueil affiche « IA : aucune connectée ». En tâche de fond le plus petit modèle du fournisseur est essayé d'abord ; s'il s'arrête sans publier ou voit sa séance refusée, le modèle habituel prend la main.
+
+**La boucle** (`BuildOrchestrator` + `SessionBuildAgent`, testés avec de faux modèles et un faux serveur Nemo) :
+1. connexion au serveur Nemo (MCP), reprise 5 s / 15 s / 30 s si le réseau est coupé ; connexion refusée (jeton expiré) → arrêt net, sans gaspiller de modèle ;
+2. `prepare_…` → le modèle rédige → `publish_session` avec `dryRun:true` (le serveur liste **tous** les problèmes d'un coup) → corrections → **UNE** publication ;
+3. **un `dryRun` réussi ne compte plus comme publié** (avant, il arrêtait la construction sur un faux succès : le modèle qui s'arrêtait juste après n'était même pas relancé — c'est la cause probable des séances « écrites mais jamais publiées ») ;
+4. le modèle qui s'arrête est **relancé jusqu'à 3 fois**, avec une consigne adaptée : « la vérification est passée, publie », « corrige TOUS les problèmes listés », « ta réponse a été coupée, fais plus court » ;
+5. **une seule publication** : une seconde est refusée localement (« déjà publiée »), le **créneau du planning est ajouté** à la publication si le modèle l'oublie (le serveur rattache la séance au créneau et refuse un doublon), et une publication dont la réponse est perdue (réseau coupé) n'est jamais rejouée à l'aveugle (le modèle doit d'abord vérifier `list_recent_exercises`) ;
+6. **brief trop volumineux** : un résultat d'outil plus gros que la fenêtre est réduit **sans être cassé** (`JsonShrinker` : le JSON reste valide, seuls les longs textes sont raccourcis, une note dit combien), le cumul des lectures est borné, et un refus « prompt trop long » du fournisseur déclenche UN nouvel essai en version réduite — jamais d'arrêt silencieux ;
+7. reprises (`BuildRetryPolicy`) : panne passagère 6 s puis 15 s ; limite de débit : on attend le délai annoncé (2 min au plus) ; limite d'usage / clé refusée : fournisseur suivant ; au plus 30 min par génération.
+
+**Visible sans fenêtre** (`GenerationStatusHub`) : l'accueil (carte de la séance) et l'icône de la barre des tâches disent « Séance en préparation : lecture de tes cours… / vérification de la séance… / publication… (OpenAI · 1 min 12) » puis
+« Ta séance est prête » avec **Ouvrir ma séance** ; une notification annonce la fin (pré-construction : « elle s'ouvrira à 18:00 », clic = l'ouvrir déjà) ou l'échec **avec la cause en français et l'action**
+(« La limite d'usage de ton IA est atteinte (revient dans 2 h) : ajoute un autre compte… », « Nemo a refusé la connexion de l'app : reconnecte-toi… ») ; le clic mène aux réglages qui y remédient ou relance. Le journal complet (`GenerationFeed`, « Copier le journal ») est conservé.
+
+**Après une fermeture de l'app** (`GenerationLedgerStore` → `generations.json`, `GenerationResume`) : une pré-construction en cours pour un créneau encore à venir est reprise au démarrage suivant. Elle réclame d'abord le créneau au serveur,
+qui dit si la séance avait eu le temps d'être publiée : pas de doublon. Les générations plus anciennes sont classées « abandonnées ».
+
+**Ce qui n'est pas couvert** : un PC éteint ou en veille jusqu'au créneau (la séance se construit alors à l'écran au verrou, comme avant) ; un modèle trop faible qui n'arrive jamais à écrire une séance valide (l'échec est dit, pas contourné) ;
+le site de l'assistant, quand il sert de dernier repli, garde ses fragilités (commande MCP absente, outils refusés par les réglages de permissions de Claude).
 
 ## Décors de fête (05/11/2026)
 
@@ -1001,6 +1119,7 @@ ne pas passer la barre verticale au shell. Pour le thème, choisir `--theme dark
 | `--dev` | Esc ×3 déverrouille |
 | `--test-lock N --test-url URL` | verrouille N secondes sur une page, sans serveur ni planning |
 | `--dev --test-free N --test-url URL` | fenêtre de révision ORDINAIRE (comme « Réviser maintenant ») sur une page pendant N secondes, avec son double écran hors verrou (bouton « 2 écrans ») ; sans serveur ni planning |
+| `--preview jacob` | la page de Jacob avec des devoirs d'exemple et un faux assistant (voir [Jacob](#jacob-le-mode-devoirs-25112026)) ; `--shot fichier.png` écrit une capture |
 | `--self-complete MS` | après MS ms, la page poste elle-même un résultat « terminé » (teste le déverrouillage de bout en bout) |
 | `--test-prewarm` | construit réellement une session en arrière-plan, sans verrou, puis la garde en réserve ; nécessite l'assistant et le serveur configurés |
 | `--cache-reserve URL` | pré-visite une page et enregistre son URL comme réserve, sans reconstruire une session |
@@ -1022,8 +1141,9 @@ transmises aux WebView2. Le binaire Release les ignore.
 - `src/NemoPc.Core` — logique pure, sans interface : `SessionScheduler` (quand prévenir / verrouiller),
   `LockSession` (comment le verrou se termine), `RemoteStartPolicy` (accepter ou refuser un démarrage depuis le planning),
   `NemoApiClient`, créneaux partagés (`SharedSlots`), bail et sorties d'urgence (`SharedGuards`), concentration/limites,
-  fournisseurs IA et comptes, outils Phiby, stockage (état, configuration chiffrée, cache du planning).
-- `src/NemoPc` — WPF + WebView2 : fenêtres du verrou, icône de la barre des tâches, paramètres, orchestration.
+  fournisseurs IA et comptes, génération en arrière-plan (`NativePolicy`, `BuildOrchestrator`, `SessionBuildAgent`, `BuildToolGuard`, `BuildFailure`, `GenerationStatusHub`, `GenerationLedgerStore`), outils Phiby, stockage (état, configuration chiffrée, cache du planning),
+  Jacob (`Homework/` : liste, statuts, paliers, relecture, moteur, pont ; `Layout/PanelLayout` : dispositions d'écran).
+- `src/NemoPc` — WPF + WebView2 : fenêtres du verrou, icône de la barre des tâches, paramètres, orchestration ; `Jacob/` (fenêtre, barre d'application, contrôleur, réglages) et `Assets/Jacob` (la page).
 - `src/NemoPc.HostsHelper` — `NemoPcHostsHelper.exe`, le seul programme élevé : installé dans `%ProgramFiles%\NemoPc\HostsHelper`, tâche SYSTEM,
   tube nommé, écriture du fichier `hosts` et des stratégies DNS. Sa logique pure (validation, réécriture, manifeste, tâche) est dans
   `NemoPc.Core/Security`, testée dans `PcSecurityTests`.
@@ -1075,3 +1195,13 @@ Les cartes entrent en cascade (420 ms, décalage de 45 ms, glissement de 8 px), 
 ## Documentation
 
 `docs/README.md` indexe les documents de `docs/` avec leur statut (Réalisé, En cours, Obsolète, Idée) ; le test `DocsIndexTests` échoue si un fichier de `docs/` n'y figure pas ou si un statut est inconnu.
+
+## EcoleDirecte lu par ce PC
+
+Depuis fin novembre 2026, EcoleDirecte refuse le serveur Nemo. L'app peut lire le compte depuis le PC et envoyer au serveur l'emploi du temps, les devoirs et les notes (`Core/EcoleDirecte/`, `EcoleDirecte/`). Réglages → Profil et connexion → **EcoleDirecte**. Réservé au compte administrateur de Nemo.
+
+- **Identifiants** : saisis par l'élève, chiffrés avec DPAPI dans `ecoledirecte.json`, gardés seulement après une connexion réussie, envoyés au seul service EcoleDirecte (aucune redirection suivie). « Oublier mes identifiants » supprime le fichier et efface les données du serveur.
+- **Identité** : Nemo se présente sous son nom (`NemoRevision/1.0`), sans faux navigateur ni fausse origine. **S'il est refusé, il s'arrête** (12 h de pause) et ne cherche pas à passer le filtre.
+- **Rythme** : toutes les 6 h, un appel à la fois, jamais de renouvellement de jeton. Mot de passe refusé, compte bloqué ou question de sécurité : arrêt jusqu'à une action de l'élève. La question de sécurité n'est jamais devinée (un seul essai).
+- **Essayé** : avec un faux EcoleDirecte, de bout en bout jusqu'aux outils du serveur local. Contre le vrai service, seule la première requête anonyme est acceptée à ce jour : **la connexion avec un vrai compte reste à essayer**.
+- L'API n'est pas officielle : elle peut changer sans prévenir.

@@ -85,10 +85,13 @@ internal static class ClaudeBuildPrompt
     /// <summary>L'appareil transmis à chaque commande (`appareil:pc`) et à chaque brief (`device`) : le serveur adapte la forme de la session à un grand écran.</summary>
     internal const string Device = "pc";
 
+    /// <summary>Claude liste les commandes d'un serveur MCP sous « serveur:commande » (/nemo:nemo-prompt-full), pas sous le nom seul : sans ce préfixe la commande n'est pas reconnue (constaté le 22/11/2026).</summary>
+    internal const string ServerPrefix = "nemo:";
+
     /// <summary>La commande d'un scénario, suivie de ses arguments (<c>/nemo-prompt-full minutes:45 matiere:Maths</c>).</summary>
     internal static string Command(string name, params (string Key, string? Value)[] args)
     {
-        var parts = new List<string> { "/" + name };
+        var parts = new List<string> { "/" + ServerPrefix + name };
         foreach (var (key, value) in args)
             if (!string.IsNullOrWhiteSpace(value)) parts.Add($"{key}:{value.Trim().Replace('\n', ' ')}");
         return string.Join(' ', parts);
@@ -294,14 +297,17 @@ internal static class ClaudeBuildPrompt
     /// Best-effort partout : si un élément n'apparaît jamais (page changée, pas connecté...), échoue
     /// silencieusement — l'utilisateur reprend la main lui-même, ce n'est jamais bloquant.
     /// </summary>
-    public static string FillComposerScript(string text, ModelPick? pick = null)
+    /// <param name="autoAllow">Faux pour Jacob : ni clic automatique sur « Autoriser », ni mode « Auto » (les outils du pont touchent au PC de l'élève : c'est lui qui dit oui).</param>
+    public static string FillComposerScript(string text, ModelPick? pick = null, bool autoAllow = true)
     {
+        var allow = autoAllow ? AutoAllowScript : "";
+        var autoMode = autoAllow ? ModelPicker.AutoModeScript : "function nemoSetAutoMode() { return Promise.resolve(); }";
         var picker = pick is { IsNone: false } ? ModelPicker.Script(pick) : "";
         var json = JsonSerializer.Serialize(text, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         return $$"""
         (function () {
             var text = {{json}};
-            {{AutoAllowScript}}
+            {{allow}}
             {{picker}}
             var tries = 0;
             function start() { timer = setInterval(tick, 250); }
@@ -344,7 +350,7 @@ internal static class ClaudeBuildPrompt
 
             // Le modele d'abord (menu de l'assistant), le message ensuite ; sans choix a faire, on ecrit tout de suite.
             // puis le mode « Auto » (sinon chaque outil attend un clic), puis le message
-            {{ModelPicker.AutoModeScript}}
+            {{autoMode}}
             function afterModel() { nemoSetAutoMode().then(start, start); }
             if (typeof nemoPickModel === 'function') nemoPickModel().then(afterModel, afterModel); else afterModel();
         })();

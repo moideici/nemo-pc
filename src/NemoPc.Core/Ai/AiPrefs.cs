@@ -57,6 +57,11 @@ public sealed record AiPrefs
 {
     /// <summary>Fournisseur qui construit les sessions de révision. Défaut = le site de l'assistant choisi (comportement d'avant).</summary>
     public string SessionProvider { get; init; } = "";
+    /// <summary>
+    /// Vrai = l'élève veut TOUJOURS passer par le site de l'assistant, même avec un compte d'IA connecté. Faux (défaut, depuis le 24/11/2026) : dès qu'un fournisseur
+    /// natif est connecté, il construit TOUTES les séances (programmée, pré-construction, revoir aujourd'hui…) sans page à l'écran, et le site ne sert que de dernier repli.
+    /// </summary>
+    public bool SiteOnly { get; init; }
     public Dictionary<string, ModelEffort> Choices { get; init; } = new();
     public PhibyPrefs Phiby { get; init; } = new();
     /// <summary>Les comptes connectés (plusieurs par fournisseur possible, voir <see cref="AiAccount"/>). Jamais de secret ici : il est dans le coffre.</summary>
