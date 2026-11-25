@@ -117,6 +117,44 @@ public sealed class JacobEngine
 
     public int UnseenReviews => View().Entries.Count(e => !ReviewRunning(e.Item.Id) && e.State.Review is { Result: not null, Seen: false });
 
+    // ------------------------------------------------------------------ le pont vers les sites
+
+    /// <summary>
+    /// Ce que pc_etat dit au site : les droits cochés et, seulement avec « Cours Nemo », le devoir ouvert dans Jacob et la liste avec ses états LOCAUX (EcoleDirecte ne les connaît pas).
+    /// </summary>
+    public object BridgeState(JacobRights rights)
+    {
+        var droits = new { ecran = rights.Screen, fichierOuvert = rights.OpenFile, pressePapiers = rights.Clipboard, dossierDeCours = rights.Folder, coursNemo = rights.Courses };
+        if (!rights.Courses) return new { droits, devoirs = "non communiqués : « Cours Nemo » n'est pas coché dans Jacob." };
+        var view = View();
+        var selected = view.Entries.FirstOrDefault(e => e.Item.Id == SelectedId);
+        return new
+        {
+            droits,
+            devoirOuvert = selected is null ? null : new
+            {
+                matiere = selected.Item.Subject, consigne = selected.Item.Text, pour = selected.Item.Due?.ToString("yyyy-MM-dd"), etat = JacobBridge.StatusId(selected.Status),
+                etapes = selected.State.Steps.Select(s => new { etape = s.Label, minutes = s.Minutes, faite = s.Done }).ToList(),
+                palierAtteint = selected.State.Level + 1, aDejaEssaye = selected.State.Tried
+            },
+            aFaire = view.Entries.Where(e => e.Status != HomeworkStatus.Done).Take(30)
+                .Select(e => new { matiere = e.Item.Subject, devoir = e.Item.Title, pour = e.Item.Due?.ToString("yyyy-MM-dd"), etat = JacobBridge.StatusId(e.Status), minutes = e.Minutes }).ToList()
+        };
+    }
+
+    /// <summary>Le site vient de lire quelque chose sur le PC : dit dans la conversation du devoir ouvert et noté dans son journal.</summary>
+    public void BridgeActivity(string who, string what)
+    {
+        if (SelectedId is not { } id || Entry(id) is null) return;
+        _store.Update(id, t => t with { Journal = Journal(t, "bridge", who + " " + what) });
+        Say(id, new JacobChatMessage(false, "Pont", who + " " + what + "."));
+        Raise();
+    }
+
+    /// <summary>Le devoir d'une demande de plan (voir <see cref="JacobPlan.PlanQuestion"/>).</summary>
+    public HomeworkItem? ItemOfPlanQuestion(string question) => View().Entries.Select(e => e.Item)
+        .FirstOrDefault(i => question.StartsWith($"Matière : {i.Subject}\n{JacobData.Wrap("consigne EcoleDirecte", i.Text)}\n", StringComparison.Ordinal));
+
     // ------------------------------------------------------------------ commandes
 
     /// <summary>Exécute une commande de la page. Ne lève jamais : une panne devient un message dans la page.</summary>

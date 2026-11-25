@@ -269,7 +269,7 @@ public class JacobEngineTests
     }
 
     [Fact]
-    public async Task L_indicateur_d_assistant_dit_lequel_repond_et_les_sites_sont_a_venir_jamais_selectionnables()
+    public async Task L_indicateur_d_assistant_dit_lequel_repond_quel_choix_est_retenu_et_propose_les_deux_sites()
     {
         using var rig = new EngineRig();
         var assistant = EngineRig.StateJson(rig.Engine).GetProperty("assistant");
@@ -277,7 +277,8 @@ public class JacobEngineTests
         Assert.Equal("native", assistant.GetProperty("kind").GetString());
         var sites = assistant.GetProperty("sites").EnumerateArray().ToList();
         Assert.Equal(["claude-site", "chatgpt-site"], sites.Select(s => s.GetProperty("id").GetString()));
-        Assert.All(sites, s => Assert.False(s.GetProperty("available").GetBoolean()));
+        Assert.Equal(["Claude", "ChatGPT"], sites.Select(s => s.GetProperty("name").GetString()));
+        Assert.Equal("auto", assistant.GetProperty("selected").GetString());
         await Task.CompletedTask;
     }
 
@@ -625,9 +626,11 @@ public class JacobBridgeTests
     [Fact]
     public void Les_reglages_de_Jacob_sont_ramenes_dans_des_valeurs_sures()
     {
-        var parsed = JacobPrefs.Parse("""{"shortcut":"n'importe quoi","assistant":"claude-site","defaultLayout":"plein","focusMinutes":9999,"memory":{"k":{"mode":"cinema"},"ok":{"mode":"moitie","widthDip":50}}}""");
+        var parsed = JacobPrefs.Parse("""{"shortcut":"n'importe quoi","assistant":"gemini-site","defaultLayout":"plein","focusMinutes":9999,"memory":{"k":{"mode":"cinema"},"ok":{"mode":"moitie","widthDip":50}}}""");
         Assert.Equal("Ctrl+Alt+J", parsed.Shortcut);
-        Assert.Equal("auto", parsed.Assistant);      // un site n'est pas un fournisseur sélectionnable
+        Assert.Equal("auto", parsed.Assistant);      // un identifiant inconnu revient à l'automatique
+        Assert.Equal("claude-site", JacobPrefs.Parse("""{"assistant":"claude-site"}""").Assistant);
+        Assert.Equal("chatgpt-site", JacobPrefs.Parse("""{"assistant":"chatgpt-site"}""").Assistant);
         Assert.Equal("auto", parsed.DefaultLayout);
         Assert.Equal(90, parsed.FocusMinutes);
         Assert.Equal(["ok"], parsed.Memory.Keys);

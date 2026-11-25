@@ -4,7 +4,9 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using NemoPc.Core.Ai;
 using NemoPc.Core.Api;
+using NemoPc.Core.Assistants;
 using NemoPc.Core.Homework;
+using NemoPc.Core.Homework.Bridge;
 using NemoPc.Core.Layout;
 using Forms = System.Windows.Forms;
 
@@ -45,6 +47,15 @@ internal sealed class JacobController : IJacobHost, IDisposable
     private DateTime _attemptsAt;
     private int? _dragWidthDip;
     private bool _disposed;
+    // Le pont vers les sites de Claude et de ChatGPT (plan §7) : ouvert seulement quand un site est choisi, que Jacob a servi depuis moins de deux heures et qu'aucun verrou n'est en cours.
+    private static readonly TimeSpan BridgeIdle = TimeSpan.FromHours(2);
+    private readonly SiteExchange _exchange = new();
+    private readonly JacobSiteWindow _siteWindow;
+    private readonly PcBridgeExecutor _executor;
+    private PcBridgeClient? _bridge;
+    private DateTime? _bridgeUsedAt;
+    private string? _bridgeHalt;
+    private DateTime _lastReadNotice;
 
     public JacobController(TrayController tray, Func<bool> isLocked, Func<bool> sessionOpen, Func<Task<string?>> studentName, Func<Task<NextExam?>> nextExam, Action<string> openSection)
     {
@@ -62,9 +73,15 @@ internal sealed class JacobController : IJacobHost, IDisposable
             return mcp;
         });
         var assistant = new NativeJacobAssistant(Attempts, () => JacobSettings.Current.Rights, _env, () => AiRuntime.Prefs.Phiby.CoursesFolder, () => _nemo);
-        _engine = new JacobEngine(new HomeworkService(new McpHomeworkSource(_nemo), _store), _store, () => assistant, () => JacobSettings.Current,
+        _siteWindow = new JacobSiteWindow(() => JacobSettings.Current.Assistant == JacobSites.ChatGpt ? AssistantSite.ChatGpt : AssistantSite.Claude);
+        var sites = JacobSites.All.ToDictionary(s => s.Id, s => (IJacobAssistant)new SiteJacobAssistant(s.Id, BridgeStatus, _siteWindow, _exchange, () => JacobSettings.Current.Rights,
+            () => !string.IsNullOrWhiteSpace(AiRuntime.Prefs.Phiby.CoursesFolder), question => _engine!.ItemOfPlanQuestion(question)));
+        _engine = new JacobEngine(new HomeworkService(new McpHomeworkSource(_nemo), _store), _store, () => sites.TryGetValue(JacobSettings.Current.Assistant, out var site) ? site : assistant, () => JacobSettings.Current,
             change => JacobSettings.Update(change, notify: false), this, () => DateTimeOffset.Now, AddNotionAsync, () => _exams, () => _name,
             LayoutInfo, () => new JacobLook(Charte.IsDark, "#2563EB", !Motion.Enabled), () => HotkeyText);
+        _executor = new PcBridgeExecutor(() => JacobSettings.Current.Rights, _isLocked,
+            permissions => new PhibyTools(permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env),
+            _exchange, rights => new { jacob = _engine.BridgeState(rights), demandes = _exchange.Describe() }, BridgeImage.Shrink, OnBridgeRead);
         _engine.Changed += () => Application.Current?.Dispatcher.BeginInvoke(MarkDirty);
         _engine.ChatChanged += id => Application.Current?.Dispatcher.BeginInvoke(() => { _chatDirty.Add(id); _pushTimer.Start(); });
         _pushTimer.Tick += (_, _) => FlushPush();
@@ -138,6 +155,83 @@ internal sealed class JacobController : IJacobHost, IDisposable
         }
     }
 
+    // ------------------------------------------------------------------ le pont vers les sites
+
+    private (bool Ready, string? Problem) BridgeStatus() =>
+        _bridge is { State: BridgeState.Connected } ? (true, null) : (false, _bridgeHalt ?? _bridge?.Problem);
+
+    /// <summary>Appelé deux fois par seconde et à chaque changement de réglage : ouvre ou ferme le pont selon ce que l'élève a choisi.</summary>
+    private void UpdateBridge()
+    {
+        if (_disposed) return;
+        if (_window is { IsVisible: true } || _exchange.Any) _bridgeUsedAt = DateTime.UtcNow;
+        var prefs = JacobSettings.Current;
+        var wanted = prefs.Enabled && JacobSites.IsSite(prefs.Assistant) && !_isLocked() && _bridgeHalt is null && _bridgeUsedAt is { } used && DateTime.UtcNow - used < BridgeIdle;
+        if (!wanted)
+        {
+            if (_bridge is null) return;
+            CloseBridge();
+            MarkDirty();
+            return;
+        }
+        if (_bridge is not null || AiRuntime.Config is not { } config) return;
+        var uri = PcBridgeProtocol.BridgeUri(config.ServerUrl);
+        var token = config.Token;
+        var client = new PcBridgeClient(ct => PcBridgeClient.ConnectAsync(uri, token, ct),
+            (call, ct) =>
+            {
+                _bridgeUsedAt = DateTime.UtcNow;
+                return _executor.ExecuteAsync(call, ct);
+            },
+            () => PcBridgeProtocol.Hello(JacobSettings.Current.Rights, _isLocked()));
+        client.Changed += () => Application.Current?.Dispatcher.BeginInvoke(() => OnBridgeChanged(client));
+        _bridge = client;
+        client.Start();
+    }
+
+    private void OnBridgeChanged(PcBridgeClient client)
+    {
+        if (!ReferenceEquals(client, _bridge)) return;
+        if (client.State is BridgeState.Refused or BridgeState.Replaced)
+        {
+            _bridgeHalt = client.Problem; // on n'insiste pas : l'élève rechoisit le site pour réessayer
+            Log.Warn("Jacob : pont fermé : " + client.Problem);
+            CloseBridge();
+        }
+        else if (client.State == BridgeState.Connected) Log.Info("Jacob : pont vers le site ouvert.");
+        MarkDirty();
+    }
+
+    private void CloseBridge()
+    {
+        var client = _bridge;
+        _bridge = null;
+        client?.Stop();
+    }
+
+    /// <summary>Chaque lecture du site est montrée à l'élève : dans la conversation et le journal du devoir, et par une notification si Jacob est caché.</summary>
+    private void OnBridgeRead(string who, string what) => Application.Current?.Dispatcher.BeginInvoke(() =>
+    {
+        _engine.BridgeActivity(who, what);
+        if (_window is { IsVisible: true } || DateTime.UtcNow - _lastReadNotice < TimeSpan.FromMinutes(1)) return;
+        _lastReadNotice = DateTime.UtcNow;
+        _tray.Notify("Jacob", who + " " + what + ".");
+    });
+
+    private void UseAssistant(string id)
+    {
+        _bridgeHalt = null;
+        _bridgeUsedAt = DateTime.UtcNow;
+        if (JacobSettings.Current.Assistant == id)
+        {
+            UpdateBridge();
+            MarkDirty();
+            return;
+        }
+        if (!JacobSites.IsSite(id)) _siteWindow.Close();
+        JacobSettings.Update(p => p with { Assistant = id }); // OnSettingsChanged ouvre ou ferme le pont
+    }
+
     // ------------------------------------------------------------------ IJacobHost
 
     public bool IsLocked => _isLocked();
@@ -199,6 +293,8 @@ internal sealed class JacobController : IJacobHost, IDisposable
             _tray.Notify("Jacob", UserMessage.Sentence("Impossible d'ouvrir Jacob", ex));
             return;
         }
+        _bridgeUsedAt = DateTime.UtcNow;
+        UpdateBridge();
         _name ??= await SafeNameAsync();
         PlaceNow(activate);
         MarkDirty();
@@ -341,6 +437,7 @@ internal sealed class JacobController : IJacobHost, IDisposable
             case JacobCommand.Hide: Hide(); break;
             case JacobCommand.OpenSettings: _openSection("Jacob"); break;
             case JacobCommand.SetLayout layout: SetLayout(layout.Mode); break;
+            case JacobCommand.UseAssistant choice: UseAssistant(choice.Id); break;
             default: _ = _engine.HandleAsync(command); break;
         }
     }
@@ -393,10 +490,15 @@ internal sealed class JacobController : IJacobHost, IDisposable
     private void Watch()
     {
         if (_disposed) return;
+        UpdateBridge(); // se ferme au début d'un verrou, après deux heures sans usage, et se rouvre ensuite
         var blocked = _isLocked() || _sessionOpen();
         if (blocked)
         {
-            if (_isLocked()) _engine.CancelAll(); // pas d'IA pendant un verrou
+            if (_isLocked())
+            {
+                _engine.CancelAll(); // pas d'IA pendant un verrou
+                _siteWindow.Close();
+            }
             if (_window is { IsVisible: true } window)
             {
                 _resumeAfterBlock = true;
@@ -419,6 +521,9 @@ internal sealed class JacobController : IJacobHost, IDisposable
     {
         ApplyHotkey(notify: false);
         _attempts = null;
+        UpdateBridge();
+        _ = _bridge?.SendHelloAsync();
+        if (!JacobSites.IsSite(JacobSettings.Current.Assistant)) _siteWindow.Close();
         if (!JacobSettings.Current.Enabled) Hide();
         else if (_window is { IsVisible: true }) Replan();
         MarkDirty();
@@ -453,6 +558,8 @@ internal sealed class JacobController : IJacobHost, IDisposable
         _watch.Stop();
         _hotkey.Dispose();
         _engine.CancelAll();
+        CloseBridge();
+        _siteWindow.Close();
         if (_window is { } window)
         {
             window.AllowClose = true;

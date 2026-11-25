@@ -297,14 +297,17 @@ internal static class ClaudeBuildPrompt
     /// Best-effort partout : si un élément n'apparaît jamais (page changée, pas connecté...), échoue
     /// silencieusement — l'utilisateur reprend la main lui-même, ce n'est jamais bloquant.
     /// </summary>
-    public static string FillComposerScript(string text, ModelPick? pick = null)
+    /// <param name="autoAllow">Faux pour Jacob : ni clic automatique sur « Autoriser », ni mode « Auto » (les outils du pont touchent au PC de l'élève : c'est lui qui dit oui).</param>
+    public static string FillComposerScript(string text, ModelPick? pick = null, bool autoAllow = true)
     {
+        var allow = autoAllow ? AutoAllowScript : "";
+        var autoMode = autoAllow ? ModelPicker.AutoModeScript : "function nemoSetAutoMode() { return Promise.resolve(); }";
         var picker = pick is { IsNone: false } ? ModelPicker.Script(pick) : "";
         var json = JsonSerializer.Serialize(text, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         return $$"""
         (function () {
             var text = {{json}};
-            {{AutoAllowScript}}
+            {{allow}}
             {{picker}}
             var tries = 0;
             function start() { timer = setInterval(tick, 250); }
@@ -347,7 +350,7 @@ internal static class ClaudeBuildPrompt
 
             // Le modele d'abord (menu de l'assistant), le message ensuite ; sans choix a faire, on ecrit tout de suite.
             // puis le mode « Auto » (sinon chaque outil attend un clic), puis le message
-            {{ModelPicker.AutoModeScript}}
+            {{autoMode}}
             function afterModel() { nemoSetAutoMode().then(start, start); }
             if (typeof nemoPickModel === 'function') nemoPickModel().then(afterModel, afterModel); else afterModel();
         })();

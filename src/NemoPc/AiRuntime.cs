@@ -203,7 +203,9 @@ internal static class AiRuntime
     public static McpClient CreateNemoMcp(Func<string, bool>? allow = null)
     {
         var config = Config ?? throw new InvalidOperationException("Pas de configuration Nemo.");
-        return new McpClient(Http, Core.Assistants.ChatGptConnector.McpUrl(config), allow);
+        // Les outils du pont (pc_*, publications de Jacob) sont réservés aux SITES de Claude et de ChatGPT : un modèle appelé par l'app a les outils locaux directs.
+        return new McpClient(Http, Core.Assistants.ChatGptConnector.McpUrl(config),
+            name => !Core.Homework.Bridge.PcBridgeProtocol.IsBridgeMcpTool(name) && (allow?.Invoke(name) ?? true));
     }
 }
 

@@ -42,7 +42,7 @@ public sealed record JacobPrefs
     public bool Enabled { get; init; } = true;
     /// <summary>Raccourci global (comme celui de Phiby) ; vide = aucun.</summary>
     public string Shortcut { get; init; } = DefaultShortcut;
-    /// <summary>« auto » (la chaîne de fournisseurs comme pour les séances) ou l'identifiant d'un fournisseur natif (« openai », « claude-api », « gemini »). Les sites de Claude et de ChatGPT viendront avec le pont MCP (plan, lots 4 et 5).</summary>
+    /// <summary>« auto » (la chaîne de fournisseurs comme pour les séances), l'identifiant d'un fournisseur natif (« openai », « claude-api », « gemini »), ou un site (<see cref="JacobSites"/> : le pont MCP vers le PC s'ouvre alors).</summary>
     public string Assistant { get; init; } = "auto";
     public JacobRights Rights { get; init; } = new();
     /// <summary>Faire relire le devoir par l'IA quand l'élève coche « J'ai fini » (activé par défaut, décision du 25/11/2026).</summary>
@@ -56,7 +56,7 @@ public sealed record JacobPrefs
     public static JacobPrefs Default { get; } = new();
 
     /// <summary>Les fournisseurs qu'on peut choisir pour Jacob (en plus de « auto »).</summary>
-    public static bool IsKnownAssistant(string? id) => id == "auto" || AiProviders.Find(id) is { IsNative: true };
+    public static bool IsKnownAssistant(string? id) => id == "auto" || JacobSites.IsSite(id) || AiProviders.Find(id) is { IsNative: true };
 
     public JacobPrefs Normalized() => this with
     {

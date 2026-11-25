@@ -42,6 +42,8 @@ public abstract record JacobCommand
     public sealed record Move(string Id, int Direction) : JacobCommand;
     public sealed record OpenReview(string Id) : JacobCommand;
     public sealed record Link(string Url) : JacobCommand;
+    /// <summary>L'assistant choisi dans la page : « auto » (natif) ou un site (le pont s'ouvre).</summary>
+    public sealed record UseAssistant(string Id) : JacobCommand;
 }
 
 public static class JacobBridge
@@ -52,7 +54,7 @@ public static class JacobBridge
     public static readonly IReadOnlyList<string> PageTypes =
     [
         "ready", "refresh", "hide", "settings", "stop", "resizeStart", "resizeEnd", "select", "layout", "status", "stepToggle", "stepAdd", "stepRemove", "stepRename", "planAsk", "ladder",
-        "tried", "chat", "finish", "review", "resolve", "submit", "blocked", "right", "autoReview", "focus", "move", "openReview", "link"
+        "tried", "chat", "finish", "review", "resolve", "submit", "blocked", "right", "autoReview", "focus", "move", "openReview", "link", "assistant"
     ];
 
     public const int MaxMessageChars = 8000;
@@ -101,6 +103,7 @@ public static class JacobBridge
                 "move" when Id() is { } id && Range("dir", -1, 1) is { } dir and not 0 => new JacobCommand.Move(id, dir),
                 "openReview" when Id() is { } id => new JacobCommand.OpenReview(id),
                 "link" when Str(r, "url") is { Length: > 0 and <= 600 } url => new JacobCommand.Link(url),
+                "assistant" when Str(r, "id") is { } choice && (choice == "auto" || JacobSites.IsSite(choice)) => new JacobCommand.UseAssistant(choice),
                 _ => null
             };
         }
@@ -187,12 +190,9 @@ public static class JacobStateBuilder
             assistant = new
             {
                 id = input.Assistant.Id, label = input.Assistant.Label, kind = input.Assistant.Kind.ToString().ToLowerInvariant(), ready = input.Assistant.Ready, reason = input.Assistant.Reason,
-                // Les deux sites arrivent avec le pont MCP (plan, lots 4 et 5) : affichés, jamais sélectionnables.
-                sites = new[]
-                {
-                    new { id = "claude-site", label = "Site de Claude", available = false, note = "avec le pont MCP vers ton PC (à venir)" },
-                    new { id = "chatgpt-site", label = "Site de ChatGPT", available = false, note = "avec le pont MCP vers ton PC (à venir)" }
-                }
+                // Le choix retenu (« auto », un fournisseur natif ou un site) et les deux sites, avec le pont MCP vers le PC.
+                selected = input.Prefs.Assistant,
+                sites = JacobSites.All.Select(s => new { id = s.Id, label = s.Label, name = s.Name }).ToList()
             },
             rights = new
             {

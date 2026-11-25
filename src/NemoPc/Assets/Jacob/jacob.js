@@ -3,7 +3,7 @@
  *
  * App -> page : state (l'état complet : liste, devoir choisi, droits, assistant, disposition, relecture…), chat (la conversation, au fil de la réponse), focusReview (aller sur la relecture)
  * Page -> app : ready, refresh, select, layout, status, stepToggle, stepAdd, stepRemove, stepRename, planAsk, ladder, tried, chat, stop, finish, review, resolve, submit, blocked,
- *               right, autoReview, focus, move, openReview, settings, hide, link, resizeStart, resizeEnd
+ *               right, autoReview, focus, move, openReview, settings, hide, link, resizeStart, resizeEnd, assistant
  * Tout message porte { v: 1, type }. Les textes reçus (consigne du prof, réponses de l'IA, extraits du devoir) sont des DONNÉES : toujours échappés ou rendus par Markdown sans HTML. */
 (function () {
   "use strict";
@@ -116,11 +116,16 @@
     } else if (S.asst) {
       const a = st.assistant;
       pop.hidden = false;
-      pop.innerHTML = "<h5>Assistant</h5><p><b>" + esc(a.label) + "</b> — " + (a.ready ? "prêt. Fournisseur natif : Jacob appelle l'IA depuis ton PC, sans fenêtre de site." : esc(a.reason || "pas prêt.")) + "</p>" +
-        '<h5>Bientôt</h5>' + a.sites.map((s) => '<div class="site"><span class="pill dim first">à venir</span><span>' + esc(s.label) + " : " + esc(s.note) + "</span></div>").join("") +
+      const site = siteOf(a);
+      const choices = [{ id: "auto", label: "Natif" }].concat(a.sites).map((s) => '<button type="button" class="chip" data-act="assistant" data-id="' + esc(s.id) + '" aria-pressed="' + (s.id === "auto" ? !site : a.selected === s.id) + '"><span class="led"></span>' + esc(s.label) + "</button>").join("");
+      pop.innerHTML = "<h5>Assistant</h5><div class=\"chips\">" + choices + "</div><p><b>" + esc(a.label) + "</b> — " + (a.ready ? (site ? "pont ouvert." : "prêt.") : esc(a.reason || "pas prêt.")) + "</p>" +
+        "<p>" + (site ? "Jacob dépose ta demande dans la fenêtre du site, avec ton compte. Le site ne lit sur ton PC que ce que tu as coché, chaque lecture est signalée ici, et il ne modifie rien." : "Natif : Jacob appelle l'IA depuis ton PC, sans fenêtre de site.") + "</p>" +
         '<div class="acts"><button type="button" class="btn small" data-act="settings">' + icon("gear", 14) + " Réglages de Jacob</button></div>";
     } else { pop.hidden = true; pop.innerHTML = ""; }
   }
+
+  /** Le site choisi (objet de a.sites), ou undefined pour la voie native. */
+  const siteOf = (a) => a.sites.find((s) => s.id === a.selected);
 
   function renderNotice() {
     const text = S.st.notice;
@@ -234,7 +239,7 @@
     const st = S.st, a = st.assistant, sel = st.selected;
     const on = RIGHTS.filter((r) => st.rights[r[0]]).map((r) => r[1]);
     $("chat-top").innerHTML = '<div class="mini"' + tintOf(sel && sel.tint) + "><div><b>" + esc(sel ? sel.title : "Jacob") + "</b><small>" + esc(sel ? sel.subject + " · pour " + sel.due : "") + '</small></div><span class="tm">' + fmtTimer(S.timer.id && sel && S.timer.id === sel.id ? S.timer.left : st.focusMinutes * 60) + "</span></div>" +
-      '<div class="stat"><b><span class="dot' + (a.ready ? "" : " off") + '"></span>' + esc(a.label) + "</b><small>" + (a.ready ? "Fournisseur natif : outils de ton PC directs, relecture en tâche de fond, aucune fenêtre de site." : esc(a.reason || "")) + "</small>" +
+      '<div class="stat"><b><span class="dot' + (a.ready ? "" : " off") + '"></span>' + esc(a.label) + "</b><small>" + (!a.ready ? esc(a.reason || "") : siteOf(a) ? "Pont ouvert : tes messages partent dans la fenêtre du site et les réponses s'affichent là-bas. La relecture et le plan reviennent ici." : "Fournisseur natif : outils de ton PC directs, relecture en tâche de fond, aucune fenêtre de site.") + "</small>" +
       "<small>Jacob peut utiliser : " + (on.length ? esc(on.join(", ")) : "rien (tous les droits sont décochés)") + ".</small></div>";
     S.chat = st.chat; S.chatBusy = st.busy.chat;
     renderMsgs();
@@ -245,7 +250,7 @@
     const near = id !== S.lastSel || box.scrollHeight - box.scrollTop - box.clientHeight < 80; // un autre devoir : on repart du bas
     S.lastSel = id;
     const msgs = S.chat;
-    $("msgs").innerHTML = msgs.length ? msgs.map((m) => '<div class="m ' + (m.me ? "me" : m.tag === "Jacob regarde" ? "ia look" : "ia") + '">' + (m.tag ? '<span class="tag">' + esc(m.tag) + "</span>" : "") + (m.me ? "<p>" + esc(m.text) + "</p>" : renderMarkdown(m.text)) + "</div>").join("")
+    $("msgs").innerHTML = msgs.length ? msgs.map((m) => '<div class="m ' + (m.me ? "me" : m.tag === "Jacob regarde" || m.tag === "Pont" ? "ia look" : "ia") + '">' + (m.tag ? '<span class="tag">' + esc(m.tag) + "</span>" : "") + (m.me ? "<p>" + esc(m.text) + "</p>" : renderMarkdown(m.text)) + "</div>").join("")
       : '<div class="m ia"><span class="tag">Jacob</span><p>Je suis là pour t\'aider à faire ce devoir toi-même : indice, méthode, vérification. Quand tu as fini, je relis ton travail et je te dis ce qu\'il faudrait changer.</p></div>';
     $("busy").innerHTML = S.chatBusy ? '<div class="busy"><span class="spin"></span> Jacob réfléchit… <button type="button" class="btn ghost small" data-act="stop">Arrêter</button></div>' : "";
     if (near) box.scrollTop = box.scrollHeight;
@@ -326,6 +331,7 @@
       case "bell": { const first = st.groups.flatMap((g) => g.items).find((h) => h.reviewState === "result" && h.reviewUnseen); if (first) send("openReview", { id: first.id }); break; }
       case "drb": S.droits = !S.droits; S.asst = false; render(); break;
       case "asst": S.asst = !S.asst; S.droits = false; render(); break;
+      case "assistant": send("assistant", { id: d.id }); break;
       case "settings": send("settings"); break;
       case "hide": send("hide"); break;
       case "dismiss": S.dismissed = st.notice; renderNotice(); break;

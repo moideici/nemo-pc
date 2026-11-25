@@ -3,7 +3,7 @@ using NemoPc.Core.Ai;
 
 namespace NemoPc.Core.Homework;
 
-/// <summary>Comment Jacob parle à une IA : le fournisseur natif (aujourd'hui) ; les sites de Claude et de ChatGPT par le pont MCP viendront plus tard (plan, lots 4 et 5).</summary>
+/// <summary>Comment Jacob parle à une IA : le fournisseur natif, ou le site de Claude ou de ChatGPT avec le pont MCP vers le PC (<see cref="SiteJacobAssistant"/>).</summary>
 public enum AssistantKind { Native, Site }
 
 /// <summary>Ce que la page montre dans l'indicateur d'assistant : lequel répond, s'il est prêt, et pourquoi sinon.</summary>
@@ -14,8 +14,8 @@ public sealed record JacobAsk(string TaskId, HomeworkItem Item, string Text, str
 
 /// <summary>
 /// La COUTURE de l'assistant (plan §7 : « un seul assistant par conversation, trois façons de le brancher »). Tout ce que Jacob demande à une IA passe par là : la conversation avec paliers,
-/// les demandes courtes à réponse JSON (plan, notion) et la relecture. <see cref="NativeJacobAssistant"/> est la voie « fournisseur natif » ; un futur assistant « site » (pont MCP) implémentera
-/// la même interface sans que la fenêtre, la page ni les tests de relecture changent.
+/// les demandes courtes à réponse JSON (plan, notion) et la relecture. <see cref="NativeJacobAssistant"/> est la voie « fournisseur natif » ; <see cref="SiteJacobAssistant"/> la voie « site »,
+/// avec la même interface : la fenêtre, la page et les relectures ne changent pas.
 /// </summary>
 public interface IJacobAssistant
 {
