@@ -259,6 +259,7 @@ internal sealed class HomeDashboard
         row.Children.Add(Secondary(due > 0 ? $"Revoir aujourd'hui ({due})" : "Revoir aujourd'hui", _actions.ReviewToday));
         row.Children.Add(Secondary("Approfondir", _actions.DeepDive));
         row.Children.Add(Secondary("Discuter avec l'assistant", _actions.OpenAssistant));
+        if (_actions.OpenJacob is { } openJacobRow) row.Children.Add(Secondary("Mes devoirs · Jacob", openJacobRow)); // même entrée que le bouton de la carte Phiby, mais au premier plan
         body.Children.Add(row);
         RefreshStart();
         return Charte.Card3(body, padding: 26, fill: Charte.Rose);
