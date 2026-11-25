@@ -63,6 +63,45 @@ internal static class JacobPreview
         }
         if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_JACOB_TAB") is { Length: > 0 } tab)
             await window.RunScriptAsync($"document.querySelector('[data-act=\"tab\"][data-t=\"{tab}\"]')?.click()");
+        // Essai du VRAI placement (Debug seulement) : NEMO_PREVIEW_JACOB_DOCK=secondes → plan réel de PanelLayout, vraie réservation du bord (barre d'application), rapport des zones de travail
+        // avant / pendant / après dans NEMO_PREVIEW_JACOB_REPORT et capture de l'écran principal dans NEMO_PREVIEW_JACOB_SCREEN ; le bord est TOUJOURS rendu à la fin (finally).
+        if (int.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_JACOB_DOCK"), out var dockSeconds))
+        {
+            var report = new System.Text.StringBuilder();
+            static string Areas() => string.Join(" | ", System.Windows.Forms.Screen.AllScreens.Select(s => $"{s.DeviceName} écran={s.Bounds} travail={s.WorkingArea}{(s.Primary ? " (principal)" : "")}"));
+            report.AppendLine("avant   : " + Areas());
+            try
+            {
+                var screens = JacobScreens.Current(null);
+                var plan = PanelLayout.Plan(screens, mode, null);
+                report.AppendLine("plan    : " + (plan is null ? "aucun" : $"{plan.Mode} écran={plan.ScreenId} rect={plan.Rect} réserve={plan.Reserve}"));
+                if (plan is not null)
+                {
+                    window.Place(plan, activate: false);
+                    await Task.Delay(1500);
+                    report.AppendLine("pendant : " + Areas());
+                    report.AppendLine($"fenêtre : réservé={window.Reserved?.ToString() ?? "non"} réserve={window.Reserving}");
+                    if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_JACOB_SCREEN") is { Length: > 0 } screenPath)
+                    {
+                        var b = (System.Windows.Forms.Screen.PrimaryScreen ?? System.Windows.Forms.Screen.AllScreens[0]).Bounds;
+                        using var bmp = new System.Drawing.Bitmap(b.Width, b.Height);
+                        using (var g = System.Drawing.Graphics.FromImage(bmp)) g.CopyFromScreen(b.Location, System.Drawing.Point.Empty, b.Size);
+                        bmp.Save(screenPath, System.Drawing.Imaging.ImageFormat.Png);
+                        report.AppendLine("capture : " + screenPath);
+                    }
+                    await Task.Delay(Math.Max(0, dockSeconds) * 1000);
+                }
+            }
+            finally
+            {
+                window.HideAndRelease();
+                await Task.Delay(800);
+                report.AppendLine("après   : " + Areas());
+                if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_JACOB_REPORT") is { Length: > 0 } reportPath) File.WriteAllText(reportPath, report.ToString());
+                Application.Current.Shutdown();
+            }
+            return;
+        }
         if (shotPath is null) return;
 
         await Task.Delay(900);
