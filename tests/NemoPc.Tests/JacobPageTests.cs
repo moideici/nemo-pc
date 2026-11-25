@@ -121,6 +121,20 @@ public class JacobPageTests
     }
 
     [Fact]
+    public void L_outil_serveur_appele_pour_je_suis_bloque_est_celui_de_nemo_https_et_n_est_jamais_donne_au_modele()
+    {
+        var controller = Read("Jacob/JacobController.cs");
+        Assert.Contains("\"devoirs_pistes_revision\"", controller);
+        Assert.Contains("[\"subject\"]", controller);
+        Assert.Contains("[\"notion\"]", controller);
+        // Le modèle ne voit que les outils de lecture : l'outil d'écriture n'est appelé que par le code de Jacob.
+        Assert.False(NemoPc.Core.Ai.PhibyPrompt.IsReadOnlyNemoTool("devoirs_pistes_revision"));
+        Assert.True(NemoPc.Core.Ai.PhibyPrompt.IsReadOnlyNemoTool("list_homework"));
+        var assistant = File.ReadAllText(Path.Combine(TestPaths.RepoRoot(), "src", "NemoPc.Core", "Homework", "JacobAssistant.cs"));
+        Assert.Contains("PhibyPrompt.IsReadOnlyNemoTool", assistant);
+    }
+
+    [Fact]
     public void Le_projet_embarque_la_page_et_les_fichiers_de_rendu_de_Phiby_sans_les_dupliquer()
     {
         var csproj = Read("NemoPc.csproj");

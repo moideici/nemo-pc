@@ -120,7 +120,11 @@ internal sealed class JacobController : IJacobHost, IDisposable
     {
         try
         {
-            var args = JsonSerializer.Serialize(new { subject, notion, note });
+            // Les bornes du schéma du serveur (matière 60, notion 80, note 200) ; « note » absente plutôt que nulle (le schéma refuserait null).
+            static string Cut(string text, int max) => text.Length <= max ? text : text[..max];
+            var fields = new Dictionary<string, string> { ["subject"] = Cut(subject, 60), ["notion"] = Cut(notion, 60) };
+            if (!string.IsNullOrWhiteSpace(note)) fields["note"] = Cut(note, 200);
+            var args = JsonSerializer.Serialize(fields);
             var outcome = await _nemo.CallAsync("devoirs_pistes_revision", args, ct);
             if (!outcome.IsError) return null;
             Log.Warn("Jacob : notion à revoir refusée par le serveur : " + (outcome.Text.Length > 160 ? outcome.Text[..160] : outcome.Text));
