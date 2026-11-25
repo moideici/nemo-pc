@@ -176,6 +176,19 @@ public class SessionBuildAgentRobustnessTests
     }
 
     [Fact]
+    public async Task Items_ecrits_en_texte_json_et_dryRun_en_texte_sont_corriges_avant_l_envoi()
+    {
+        var nemo = new Fakes.Nemo();
+        var args = new JsonObject { ["title"] = "x", ["items"] = "[{\"type\":\"qcm\"}]", ["dryRun"] = "true" }.ToJsonString();
+        await SessionBuildAgent.RunAsync(new Fakes.Script(Fakes.Call("publish_session", args), Fakes.Say("ok")), nemo, Choice, "d", null, CancellationToken.None);
+        var sent = JsonNode.Parse(nemo.Calls[0].Args)!;
+        Assert.IsType<JsonArray>(sent["items"]);
+        Assert.True(sent["dryRun"]!.GetValue<bool>());
+        Assert.Null(BuildToolGuard.NormalizeArguments("""{"items":[],"dryRun":false}"""));
+        Assert.Null(BuildToolGuard.NormalizeArguments("pas du json"));
+    }
+
+    [Fact]
     public async Task Un_creneau_refuse_par_le_serveur_n_est_plus_ajoute()
     {
         var calls = 0;

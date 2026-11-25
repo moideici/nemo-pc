@@ -210,6 +210,8 @@ public sealed class BuildToolGuard : IToolSource
     public async Task<ToolOutcome> CallAsync(string toolName, string argumentsJson, CancellationToken ct)
     {
         var isPublish = PublishDetector.IsPublishTool(toolName);
+        // Erreurs de forme courantes des petits modèles, corrigées ici plutôt que refusées : « items » écrit comme un texte JSON, « dryRun » comme le texte « true ».
+        if (isPublish && NormalizeArguments(argumentsJson) is { } fixedArguments) argumentsJson = fixedArguments;
         var dry = isPublish && PublishDetector.IsDryRun(argumentsJson);
         if (isPublish && !dry && Published)
             return new ToolOutcome($"Déjà publiée{(PublishedUrl is null ? "" : " : " + PublishedUrl)}. Ne republie pas : Nemo n'ouvre que la première séance publiée. Termine par une phrase.");
@@ -270,6 +272,31 @@ public sealed class BuildToolGuard : IToolSource
                 break;
         }
         return outcome;
+    }
+
+    /// <summary>Les arguments de publication avec <c>items</c> (texte JSON → tableau) et <c>dryRun</c> (« true »/« false » → booléen) corrigés, ou null si rien à corriger.</summary>
+    public static string? NormalizeArguments(string argumentsJson)
+    {
+        try
+        {
+            if (JsonNode.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson) is not JsonObject node) return null;
+            var changed = false;
+            if (node["items"] is JsonValue items && items.TryGetValue<string>(out var text) && text.TrimStart().StartsWith('[') && JsonNode.Parse(text) is JsonArray array)
+            {
+                node["items"] = array;
+                changed = true;
+            }
+            if (node["dryRun"] is JsonValue flag && flag.TryGetValue<string>(out var word) && (word.Equals("true", StringComparison.OrdinalIgnoreCase) || word.Equals("false", StringComparison.OrdinalIgnoreCase)))
+            {
+                node["dryRun"] = word.Equals("true", StringComparison.OrdinalIgnoreCase);
+                changed = true;
+            }
+            return changed ? node.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Les arguments avec « slot » ajouté, ou null s'il y est déjà (ou si le JSON est illisible : le modèle verra l'erreur du serveur).</summary>
