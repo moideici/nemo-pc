@@ -1,0 +1,458 @@
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using NemoPc.Core.Ai;
+using NemoPc.Core.Api;
+using NemoPc.Core.Homework;
+using NemoPc.Core.Layout;
+using Forms = System.Windows.Forms;
+
+namespace NemoPc.Jacob;
+
+/// <summary>
+/// Jacob, le mode Devoirs de Phiby : le raccourci global (Ctrl+Alt+J par défaut), le bouton « Devoirs » de l'accueil et le menu de la barre des tâches ouvrent (ou cachent) sa fenêtre ;
+/// ce contrôleur la pose selon les écrans (<see cref="PanelLayout"/>), la suit quand les écrans bougent (événement Windows regroupé 400 ms, comme le double écran de séance), relie la page
+/// au moteur (<see cref="JacobEngine"/>), prévient l'élève quand une relecture est prête (notification Windows, sans son voulu, jamais pendant un verrou) et se retire pendant un verrou de
+/// révision ou une séance ouverte (comme Phiby : l'élève est censé réviser). La logique est dans NemoPc.Core (testée) ; ici, seulement Windows.
+/// </summary>
+internal sealed class JacobController : IJacobHost, IDisposable
+{
+    private readonly TrayController _tray;
+    private readonly Func<bool> _isLocked;
+    private readonly Func<bool> _sessionOpen;
+    private readonly Func<Task<string?>> _studentName;
+    private readonly Func<Task<NextExam?>> _nextExam;
+    private readonly Action<string> _openSection;
+    private readonly GlobalHotkey _hotkey = new();
+    private readonly PhibyEnvironment _env = new();
+    private readonly HomeworkStore _store = new(AppPaths.JacobHomework);
+    private readonly ResilientToolSource _nemo;
+    private readonly JacobEngine _engine;
+    private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly DispatcherTimer _displayDebounce = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private readonly DispatcherTimer _pushTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    private readonly HashSet<string> _chatDirty = [];
+    private JacobWindow? _window;
+    private Task? _windowReady;
+    private PanelPlan? _plan;
+    private bool _stateDirty;
+    private bool _resumeAfterBlock;
+    private bool _unavailableNotified;
+    private IReadOnlyList<ExamHint> _exams = [];
+    private DateTime _examsAt;
+    private IReadOnlyList<BuildAttempt>? _attempts;
+    private DateTime _attemptsAt;
+    private int? _dragWidthDip;
+    private bool _disposed;
+
+    public JacobController(TrayController tray, Func<bool> isLocked, Func<bool> sessionOpen, Func<Task<string?>> studentName, Func<Task<NextExam?>> nextExam, Action<string> openSection)
+    {
+        _tray = tray;
+        _isLocked = isLocked;
+        _sessionOpen = sessionOpen;
+        _studentName = studentName;
+        _nextExam = nextExam;
+        _openSection = openSection;
+        // Les outils du serveur Nemo : la lecture des devoirs, les cours en lecture seule pour l'IA, et le seul outil d'écriture de Jacob (« je suis bloqué »), appelé par le code, jamais par le modèle.
+        _nemo = new ResilientToolSource(async ct =>
+        {
+            var mcp = AiRuntime.CreateNemoMcp(name => PhibyPrompt.IsReadOnlyNemoTool(name) || name == "devoirs_pistes_revision");
+            await mcp.ConnectAsync(ct).ConfigureAwait(false);
+            return mcp;
+        });
+        var assistant = new NativeJacobAssistant(Attempts, () => JacobSettings.Current.Rights, _env, () => AiRuntime.Prefs.Phiby.CoursesFolder, () => _nemo);
+        _engine = new JacobEngine(new HomeworkService(new McpHomeworkSource(_nemo), _store), _store, () => assistant, () => JacobSettings.Current,
+            change => JacobSettings.Update(change, notify: false), this, () => DateTimeOffset.Now, AddNotionAsync, () => _exams, () => _name,
+            LayoutInfo, () => new JacobLook(Charte.IsDark, "#2563EB", !Motion.Enabled), () => HotkeyText);
+        _engine.Changed += () => Application.Current?.Dispatcher.BeginInvoke(MarkDirty);
+        _engine.ChatChanged += id => Application.Current?.Dispatcher.BeginInvoke(() => { _chatDirty.Add(id); _pushTimer.Start(); });
+        _pushTimer.Tick += (_, _) => FlushPush();
+        _displayDebounce.Tick += (_, _) => { _displayDebounce.Stop(); Replan(); };
+        _hotkey.Pressed += () => Application.Current.Dispatcher.BeginInvoke(Toggle);
+        JacobSettings.Changed += () => Application.Current.Dispatcher.BeginInvoke(OnSettingsChanged);
+        AiRuntime.Changed += () => Application.Current.Dispatcher.BeginInvoke(MarkDirty);
+        Charte.ThemeChanged += () => Application.Current.Dispatcher.BeginInvoke(MarkDirty);
+        SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+    }
+
+    private string? _name;
+
+    /// <summary>Le raccourci en clair pour le menu (« Ctrl+Alt+J »), vide s'il n'y en a pas.</summary>
+    public string HotkeyText => Hotkey.TryParse(JacobSettings.Current.Shortcut, out var hotkey) ? hotkey.Display() : "";
+
+    public bool HotkeyActive { get; private set; }
+
+    public void Start()
+    {
+        ApplyHotkey(notify: true);
+        _watch.Tick += (_, _) => Watch();
+        _watch.Start();
+    }
+
+    // ------------------------------------------------------------------ l'IA : la chaîne de fournisseurs
+
+    /// <summary>
+    /// Les fournisseurs à essayer. « Automatique » : celui de Phiby d'abord, puis les autres déjà connectés (même chaîne que les séances en arrière-plan, <see cref="NativePolicy"/>).
+    /// Un fournisseur CHOISI dans les réglages de Jacob est le seul utilisé : le devoir de l'élève ne part jamais vers un autre modèle que celui qu'il a désigné.
+    /// </summary>
+    private IReadOnlyList<BuildAttempt> Attempts()
+    {
+        if (_attempts is not null && DateTime.UtcNow - _attemptsAt < TimeSpan.FromSeconds(4)) return _attempts;
+        var jacob = JacobSettings.Current;
+        var prefs = AiRuntime.Prefs;
+        var first = jacob.Assistant == "auto" ? prefs.Phiby.Provider : jacob.Assistant;
+        var chain = jacob.Assistant == "auto"
+            ? NativePolicy.Chain(prefs with { SiteOnly = false, SessionProvider = first }, AiRuntime.IsReady)
+            : AiRuntime.IsReady(first) ? [first] : [];
+        var attempts = new List<BuildAttempt>();
+        foreach (var id in chain)
+        {
+            if (AiProviders.Find(id) is not { } info || AiRuntime.CreateClient(id) is not { } client) continue;
+            attempts.Add(new BuildAttempt(id, info.Label.Split(' ')[0], client, AiRuntime.ChoiceFor(id)));
+        }
+        _attemptsAt = DateTime.UtcNow;
+        return _attempts = attempts;
+    }
+
+    /// <summary>« Je suis bloqué » : l'outil du serveur ajoute la notion au carnet d'erreurs. Renvoie null si c'est fait, sinon la phrase à montrer à l'élève.</summary>
+    private async Task<string?> AddNotionAsync(string subject, string notion, string? note, CancellationToken ct)
+    {
+        try
+        {
+            var args = JsonSerializer.Serialize(new { subject, notion, note });
+            var outcome = await _nemo.CallAsync("devoirs_pistes_revision", args, ct);
+            if (!outcome.IsError) return null;
+            Log.Warn("Jacob : notion à revoir refusée par le serveur : " + (outcome.Text.Length > 160 ? outcome.Text[..160] : outcome.Text));
+            return outcome.Text.Contains("Unknown tool", StringComparison.OrdinalIgnoreCase) || outcome.Text.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                ? "ton serveur Nemo n'a pas encore cette fonction (mise à jour du serveur en attente)."
+                : "le serveur Nemo a refusé.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return UserMessage.From(ex);
+        }
+    }
+
+    // ------------------------------------------------------------------ IJacobHost
+
+    public bool IsLocked => _isLocked();
+
+    public bool WindowFocused => Application.Current.Dispatcher.Invoke(() => _window?.ShownAndActive ?? false);
+
+    public void NotifyReview(ReviewNotice.Message message, string taskId) =>
+        Application.Current.Dispatcher.BeginInvoke(() => _tray.NotifyActionable(message.Title, message.Text, () => Application.Current.Dispatcher.BeginInvoke(() => OpenReview(taskId))));
+
+    public void FocusReview(string taskId) => Application.Current.Dispatcher.BeginInvoke(() => PushJson(JacobStateBuilder.Serialize(new { v = JacobBridge.Version, type = "focusReview", id = taskId })));
+
+    // ------------------------------------------------------------------ ouvrir, cacher
+
+    /// <summary>Le raccourci : cache Jacob s'il est affiché, sinon l'ouvre.</summary>
+    public void Toggle()
+    {
+        if (_window is { IsVisible: true }) { Hide(); return; }
+        Open();
+    }
+
+    public void Open() => _ = OpenAsync(activate: true);
+
+    /// <summary>La notification (ou la cloche) est cliquée : Jacob s'ouvre sur la relecture de ce devoir.</summary>
+    private async void OpenReview(string taskId)
+    {
+        await OpenAsync(activate: true);
+        await _engine.HandleAsync(new JacobCommand.OpenReview(taskId));
+    }
+
+    public void Hide()
+    {
+        _resumeAfterBlock = false;
+        _window?.HideAndRelease();
+    }
+
+    private async Task OpenAsync(bool activate)
+    {
+        if (_isLocked())
+        {
+            _tray.Notify("Jacob", "Pas pendant une séance verrouillée : finis ta révision d'abord.");
+            return;
+        }
+        if (!JacobSettings.Current.Enabled) return;
+        if (_sessionOpen())
+        {
+            _tray.Notify("Jacob", "Pas pendant une séance ouverte : Jacob reprend sa place quand elle est finie.");
+            _resumeAfterBlock = true;
+            return;
+        }
+        // La fenêtre que l'élève utilisait AVANT d'ouvrir Jacob : c'est elle (et son écran) que Jacob regardera, s'il en a le droit.
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (foreground != IntPtr.Zero && !IsOwnWindow(foreground)) _env.Target = foreground;
+        try
+        {
+            await EnsureWindowAsync();
+        }
+        catch (Exception ex)
+        {
+            _tray.Notify("Jacob", UserMessage.Sentence("Impossible d'ouvrir Jacob", ex));
+            return;
+        }
+        _name ??= await SafeNameAsync();
+        PlaceNow(activate);
+        MarkDirty();
+        _ = _engine.RefreshAsync(force: false);
+        _ = RefreshExamsAsync();
+    }
+
+    private async Task<string?> SafeNameAsync()
+    {
+        try { return await _studentName(); }
+        catch (Exception ex) { Log.Warn("Jacob : prénom non lu : " + ex.Message); return null; }
+    }
+
+    private async Task RefreshExamsAsync()
+    {
+        if (DateTime.UtcNow - _examsAt < TimeSpan.FromMinutes(10)) return;
+        _examsAt = DateTime.UtcNow;
+        try
+        {
+            if (await _nextExam() is { } exam && DateOnly.TryParse(exam.Date, out var date)) _exams = [new ExamHint(exam.Subject, date, exam.Label)];
+            else _exams = [];
+            MarkDirty();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Jacob : prochain contrôle non lu : " + ex.Message);
+        }
+    }
+
+    private Task EnsureWindowAsync()
+    {
+        if (_windowReady is not null) return _windowReady;
+        var window = new JacobWindow();
+        _window = window;
+        window.CommandReceived += OnCommand;
+        window.PlacementInvalidated += () => RequestReplan();
+        window.Resizing += OnResizing;
+        return _windowReady = InitializeAsync(window);
+    }
+
+    private async Task InitializeAsync(JacobWindow window)
+    {
+        try
+        {
+            window.Show(); // WebView2 ne démarre pas dans une fenêtre jamais affichée (hors écran, sans prendre le focus)
+            await window.InitializeAsync();
+            await window.Ready;
+            window.HideAndRelease();
+            Log.Info("Jacob : page prête.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Jacob : fenêtre impossible à préparer", ex);
+            _windowReady = null;
+            _window = null;
+            try { window.AllowClose = true; window.Close(); } catch (InvalidOperationException) { }
+            throw;
+        }
+    }
+
+    // ------------------------------------------------------------------ placement
+
+    private (IReadOnlyList<PanelScreen> Screens, string Key) Snapshot()
+    {
+        var screens = JacobScreens.Current(_window?.Reserved);
+        return (screens, PanelLayout.ConfigKey(screens));
+    }
+
+    /// <summary>La disposition à appliquer : celle retenue pour CETTE configuration d'écrans, sinon celle des réglages, sinon l'automatique ; la largeur tirée à la souris suit la même clé.</summary>
+    private PanelPlan? ComputePlan()
+    {
+        var (screens, key) = Snapshot();
+        var recalled = PanelLayout.Recall(JacobSettings.Current.Memory, key);
+        return PanelLayout.Plan(screens, recalled?.Mode ?? JacobSettings.Current.DefaultMode, _dragWidthDip ?? recalled?.WidthDip);
+    }
+
+    private JacobLayoutInfo LayoutInfo()
+    {
+        var (screens, _) = Snapshot();
+        var secondary = PanelLayout.Secondary(screens);
+        var mode = _plan?.Mode ?? PanelLayout.Automatic(screens);
+        var target = secondary ?? PanelLayout.Main(screens);
+        var note = _plan?.Note ?? (_window is { IsVisible: true, Reserving: false } && _plan?.Reserve == true ? "Windows n'a pas réservé le bord : les autres fenêtres peuvent passer dessous." : null);
+        return new JacobLayoutInfo(PanelModes.Id(mode), secondary is not null, target is { } t && PanelLayout.CanWorkshop(t), note);
+    }
+
+    private void PlaceNow(bool activate)
+    {
+        if (_window is null || ComputePlan() is not { } plan) return;
+        _plan = plan;
+        _window.Place(plan, activate);
+    }
+
+    private void RequestReplan()
+    {
+        _displayDebounce.Stop();
+        _displayDebounce.Start();
+    }
+
+    private void OnDisplayChanged(object? sender, EventArgs e) => Application.Current?.Dispatcher.BeginInvoke(RequestReplan);
+
+    /// <summary>Les écrans ont bougé (branchés, débranchés, résolution, échelle) ou Windows a déplacé la barre : Jacob change de rôle sans se fermer, sans voler le focus.</summary>
+    private void Replan()
+    {
+        if (_window is not { IsVisible: true } window || ComputePlan() is not { } plan) { MarkDirty(); return; }
+        var changed = _plan is null || _plan.Mode != plan.Mode || _plan.ScreenId != plan.ScreenId || _plan.Reserve != plan.Reserve || PanelLayout.Differs(_plan.Rect, plan.Rect) || !window.IsAt(window.Reserved ?? plan.Rect);
+        _plan = plan;
+        if (changed) window.Place(plan, activate: false);
+        MarkDirty();
+    }
+
+    /// <summary>La poignée de largeur : position du curseur (pixels physiques), ou null quand le geste finit (la largeur est alors retenue pour cette configuration d'écrans).</summary>
+    private void OnResizing(int? cursorX)
+    {
+        if (_plan is not { Mode: not PanelMode.Workshop } plan || _window is null) return;
+        var screens = JacobScreens.Current(_window.Reserved);
+        var key = PanelLayout.ConfigKey(screens);
+        if (cursorX is null)
+        {
+            if (_dragWidthDip is { } width) JacobSettings.Update(p => p with { Memory = PanelLayout.Remember(p.Memory, key, plan.Mode, width) }, notify: false);
+            return;
+        }
+        var scale = screens.FirstOrDefault(s => s.Id == plan.ScreenId).Scale;
+        var dip = (int)Math.Round((plan.Rect.Right - cursorX.Value) / Math.Max(1.0, scale <= 0 ? 1.0 : scale));
+        if (_dragWidthDip == dip) return;
+        _dragWidthDip = dip;
+        if (PanelLayout.Plan(screens, plan.Mode, dip) is { } next && PanelLayout.Differs(next.Rect, plan.Rect))
+        {
+            _plan = next;
+            _window.Place(next, activate: false);
+        }
+    }
+
+    // ------------------------------------------------------------------ commandes de la page
+
+    private void OnCommand(JacobCommand command)
+    {
+        switch (command)
+        {
+            case JacobCommand.Hide: Hide(); break;
+            case JacobCommand.OpenSettings: _openSection("Jacob"); break;
+            case JacobCommand.SetLayout layout: SetLayout(layout.Mode); break;
+            default: _ = _engine.HandleAsync(command); break;
+        }
+    }
+
+    private void SetLayout(string mode)
+    {
+        var (_, key) = Snapshot();
+        var parsed = PanelModes.Parse(mode);
+        _dragWidthDip = null;
+        JacobSettings.Update(p => p with { Memory = parsed is { } m ? PanelLayout.Remember(p.Memory, key, m, null) : p.Memory.Where(kv => kv.Key != key).ToDictionary(kv => kv.Key, kv => kv.Value) }, notify: false);
+        PlaceNow(activate: false);
+        MarkDirty();
+    }
+
+    // ------------------------------------------------------------------ la page : état et conversation
+
+    private void MarkDirty()
+    {
+        _stateDirty = true;
+        _pushTimer.Start();
+    }
+
+    private void FlushPush()
+    {
+        _pushTimer.Stop();
+        if (_window is not { PageReady: true } window) return;
+        if (_stateDirty)
+        {
+            _stateDirty = false;
+            _chatDirty.Clear(); // l'état complet porte déjà la conversation du devoir choisi
+            window.PushJson(JacobStateBuilder.Serialize(_engine.BuildState()));
+            return;
+        }
+        foreach (var id in _chatDirty.ToList())
+            window.PushJson(JacobStateBuilder.Serialize(new { v = JacobBridge.Version, type = "chat", id, busy = _engine.ChatBusy, messages = _engine.ChatOf(id).Select(m => new { me = m.Me, tag = m.Tag, text = m.Text }).ToList() }));
+        _chatDirty.Clear();
+    }
+
+    private void PushJson(string json) => _window?.PushJson(json);
+
+    // ------------------------------------------------------------------ verrou, séance, fenêtre d'avant
+
+    private static bool IsOwnWindow(IntPtr hwnd)
+    {
+        NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
+        return pid == (uint)Environment.ProcessId;
+    }
+
+    /// <summary>Deux fois par seconde (très léger) : Jacob se retire pendant un verrou ou une séance ouverte et revient ensuite ; la fenêtre que l'élève utilisait est retenue (celle que Jacob regardera).</summary>
+    private void Watch()
+    {
+        if (_disposed) return;
+        var blocked = _isLocked() || _sessionOpen();
+        if (blocked)
+        {
+            if (_isLocked()) _engine.CancelAll(); // pas d'IA pendant un verrou
+            if (_window is { IsVisible: true } window)
+            {
+                _resumeAfterBlock = true;
+                window.HideAndRelease();
+            }
+            return;
+        }
+        if (_resumeAfterBlock)
+        {
+            _resumeAfterBlock = false;
+            _ = OpenAsync(activate: false); // il reprend sa place sans voler le focus
+        }
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (foreground != IntPtr.Zero && !IsOwnWindow(foreground)) _env.Target = foreground;
+    }
+
+    // ------------------------------------------------------------------ réglages et raccourci
+
+    private void OnSettingsChanged()
+    {
+        ApplyHotkey(notify: false);
+        _attempts = null;
+        if (!JacobSettings.Current.Enabled) Hide();
+        else if (_window is { IsVisible: true }) Replan();
+        MarkDirty();
+    }
+
+    private void ApplyHotkey(bool notify)
+    {
+        var prefs = JacobSettings.Current;
+        _hotkey.Unregister();
+        HotkeyActive = false;
+        if (!prefs.Enabled || !Hotkey.TryParse(prefs.Shortcut, out var hotkey)) return;
+        if (Hotkey.TryParse(AiRuntime.Prefs.Phiby.Shortcut, out var phiby) && phiby == hotkey)
+        {
+            Log.Warn("Jacob : le raccourci est le même que celui de Phiby, il n'est pas enregistré.");
+            if (notify) _tray.Notify("Jacob : raccourci indisponible", $"{hotkey.Display()} est déjà celui de Phiby. Choisis-en un autre dans Réglages → Jacob.");
+            return;
+        }
+        HotkeyActive = _hotkey.Register(hotkey);
+        if (HotkeyActive) { Log.Info($"Jacob : raccourci {hotkey.Display()} actif."); _unavailableNotified = false; return; }
+        Log.Warn($"Jacob : raccourci {hotkey.Display()} refusé par Windows (déjà utilisé par une autre application).");
+        if (notify && !_unavailableNotified)
+        {
+            _unavailableNotified = true;
+            _tray.NotifyActionable("Jacob : raccourci indisponible", $"{hotkey.Display()} est déjà pris par une autre application. Clique pour en choisir un autre.", () => _openSection("Jacob"));
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        _watch.Stop();
+        _hotkey.Dispose();
+        _engine.CancelAll();
+        if (_window is { } window)
+        {
+            window.AllowClose = true;
+            try { window.Close(); } catch (InvalidOperationException) { }
+        }
+    }
+}

@@ -185,6 +185,21 @@ public class JacobLayoutTests
     }
 
     [Fact]
+    public void La_zone_utile_rendue_par_Windows_apres_la_reservation_ne_decale_pas_Jacob_a_chaque_calcul()
+    {
+        var ours = new PixelRect(1440, 0, 480, 1032);
+        var shrunk = new PixelRect(0, 0, 1440, 1032); // Windows : la zone utile s'arrête au bord de Jacob
+        Assert.Equal(new PixelRect(0, 0, 1920, 1032), PanelLayout.WithoutOwnBar(shrunk, ours));
+        Assert.Equal(shrunk, PanelLayout.WithoutOwnBar(shrunk, null));                              // pas réservé : rien à rendre
+        Assert.Equal(shrunk, PanelLayout.WithoutOwnBar(shrunk, new PixelRect(1800, 0, 120, 1032))); // une autre barre, pas la nôtre
+        // Rejouer le calcul sur la zone « rendue » donne le même plan, au pixel près, à chaque tour.
+        var screen = Screen("A", 0, 0, 1920, 1080, primary: true);
+        var first = PanelLayout.Plan([screen], null)!.Rect;
+        var again = PanelLayout.Plan([screen with { Work = PanelLayout.WithoutOwnBar(new PixelRect(0, 0, 1920 - first.Width, 1032), first) }], null)!.Rect;
+        Assert.Equal(first, again);
+    }
+
+    [Fact]
     public void Un_replacement_n_a_lieu_que_si_le_rectangle_a_vraiment_change()
     {
         var a = new PixelRect(1440, 0, 480, 1032);

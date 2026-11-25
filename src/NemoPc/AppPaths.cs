@@ -35,6 +35,13 @@ internal static class AppPaths
     /// <summary>Les réglages de la fenêtre de Phiby (côté, taille, écran, opacité…), voir PhibyWindowSettings.</summary>
     public static string PhibyWindowPrefs => Path.Combine(DataDir, "phiby-fenetre.json");
 
+    /// <summary>Les réglages de Jacob, le mode Devoirs (raccourci, assistant, droits, disposition retenue par configuration d'écrans) : voir JacobSettings.</summary>
+    public static string JacobPrefs => Path.Combine(DataDir, "jacob.json");
+    /// <summary>L'état local des devoirs (statuts, étapes, paliers, journal, dernière relecture) et la dernière liste lue : voir HomeworkStore.</summary>
+    public static string JacobHomework => Path.Combine(DataDir, "jacob-devoirs.json");
+    /// <summary>Profil WebView2 de la page de Jacob, à part de tous les autres (sa page locale n'a aucune raison de partager des cookies).</summary>
+    public static string JacobWebViewData => Path.Combine(DataDir, "webview-jacob");
+
     public static string ModelCatalog => Path.Combine(DataDir, "models-catalog.json");
     public static string Secrets => Path.Combine(DataDir, "secrets.json");
     public static string LogFile => Path.Combine(DataDir, "nemo-pc.log");

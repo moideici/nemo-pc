@@ -161,6 +161,15 @@ public static class PanelLayout
         return new PixelRect(queried.Right - width, queried.Y, width, queried.Height);
     }
 
+    /// <summary>
+    /// La zone utile d'un écran SANS la place que Jacob s'est déjà réservée : une fois la barre d'application posée, Windows rend une zone utile plus étroite (elle s'arrête au bord de Jacob) ;
+    /// calculer le plan suivant dessus décalerait Jacob de sa propre largeur à chaque événement d'écran. Si la zone utile s'arrête exactement là où commence <paramref name="ours"/>, on la rend.
+    /// </summary>
+    public static PixelRect WithoutOwnBar(PixelRect work, PixelRect? ours) =>
+        ours is { } bar && Math.Abs(work.Right - bar.X) <= 2 && bar.Y >= work.Y - 2 && bar.Bottom <= work.Bottom + 2
+            ? new PixelRect(work.X, work.Y, work.Width + bar.Width, work.Height)
+            : work;
+
     /// <summary>Le rectangle a-t-il changé de façon qui compte (plus d'un pixel d'écart sur un côté) ? Évite de replacer la fenêtre à chaque événement Windows.</summary>
     public static bool Differs(PixelRect a, PixelRect b) =>
         Math.Abs(a.X - b.X) > 1 || Math.Abs(a.Y - b.Y) > 1 || Math.Abs(a.Width - b.Width) > 1 || Math.Abs(a.Height - b.Height) > 1;

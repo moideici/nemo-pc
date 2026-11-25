@@ -40,6 +40,11 @@ internal static class UiPreview
             await RunPhibyWebAsync(shotPath);
             return;
         }
+        if (name == "jacob")
+        {
+            await Jacob.JacobPreview.RunAsync(shotPath);
+            return;
+        }
         if (name == "phiby")
         {
             await RunPhibyAsync(shotPath);

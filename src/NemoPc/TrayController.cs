@@ -38,6 +38,10 @@ internal sealed class TrayController : IDisposable
     public Action? OnOpenPhiby { get; set; }
     /// <summary>Une question tapée sur l'accueil : Phiby s'ouvre et la reçoit.</summary>
     public Action<string>? OnAskPhiby { get; set; }
+    /// <summary>Ouvre Jacob, le mode Devoirs de Phiby (même chose que son raccourci clavier).</summary>
+    public Action? OnOpenJacob { get; set; }
+    /// <summary>Le raccourci de Jacob en clair, pour le menu (« Ctrl+Alt+J »).</summary>
+    public Func<string> JacobHotkeyText { get; set; } = () => "";
     /// <summary>Ouvre la fenêtre principale sur une section (« Réglages:ia », « Phiby »…).</summary>
     public Action<string>? OnOpenSection { get; set; }
     /// <summary>Le raccourci de Phiby en clair, pour le menu (« Ctrl+Alt+Space »).</summary>
@@ -68,6 +72,8 @@ internal sealed class TrayController : IDisposable
         home.Click += (_, _) => OnOpenHome?.Invoke();
         var phiby = new Forms.ToolStripMenuItem("Ouvrir Phiby");
         phiby.Click += (_, _) => OnOpenPhiby?.Invoke();
+        var jacob = new Forms.ToolStripMenuItem("Ouvrir Jacob (devoirs)");
+        jacob.Click += (_, _) => OnOpenJacob?.Invoke();
         var openAssistant = new Forms.ToolStripMenuItem();
         openAssistant.Click += (_, _) => OnOpenAssistant?.Invoke();
         var free = new Forms.ToolStripMenuItem("Réviser");
@@ -131,7 +137,7 @@ internal sealed class TrayController : IDisposable
         settingsMenu.DropDownItems.AddRange(new Forms.ToolStripItem[] { settings, accounts, new Forms.ToolStripSeparator(), _autostart, _longPrompts });
         menu.Items.AddRange(new Forms.ToolStripItem[]
         {
-            home, phiby,
+            home, phiby, jacob,
             new Forms.ToolStripSeparator(),
             _next, _status, _generation, _focusStatus, _limitsStatus, _bypass,
             new Forms.ToolStripSeparator(),
@@ -143,6 +149,8 @@ internal sealed class TrayController : IDisposable
         {
             RefreshAssistant();
             phiby.Text = PhibyHotkeyText() is { Length: > 0 } hotkey ? $"Ouvrir Phiby   ({hotkey})" : "Ouvrir Phiby";
+            jacob.Text = JacobHotkeyText() is { Length: > 0 } jacobKey ? $"Ouvrir Jacob (devoirs)   ({jacobKey})" : "Ouvrir Jacob (devoirs)";
+            jacob.Enabled = !IsLocked(); // comme Phiby : pas de Jacob pendant un verrou de révision
             openAssistant.Text = $"Ouvrir {AssistantSite.Current.Label} sans modèle";
             accounts.Text = AiRuntimeStatusText().Length > 0 ? $"Comptes d'IA… ({AiRuntimeStatusText()})" : "Comptes d'IA…";
             openAssistant.Enabled = free.Enabled = !IsLocked();

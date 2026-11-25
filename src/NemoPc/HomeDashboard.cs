@@ -24,7 +24,7 @@ internal sealed class HomeState
 internal sealed record HomeActions(
     Action<int, string?, string?> StartSession, Action ReviewToday, Action DeepDive, Action OpenAssistant, Action LastExercise, Action<string> OpenSite,
     Action OpenPhiby, Action<string> OpenSettings, Action<string> AskPhiby, Action? UpdateNow = null,
-    Action<string>? OpenGenerated = null, Action? RetryGeneration = null);
+    Action<string>? OpenGenerated = null, Action? RetryGeneration = null, Action? OpenJacob = null);
 
 /// <summary>
 /// L'accueil « Mon espace » : un bandeau de bienvenue (avec l'état de l'IA et le raccourci de Phiby), la session en grand, les chiffres de la semaine en une
@@ -562,6 +562,18 @@ internal sealed class HomeDashboard
         field.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Ask(); } };
         Grid.SetRow(field, 2);
         box.Children.Add(field);
+        // « Devoirs » : Jacob, le mode Devoirs de Phiby (liste EcoleDirecte, aide par paliers, relecture).
+        if (_actions.OpenJacob is { } openJacob)
+        {
+            var homework = Charte.MakeButton("Devoirs · Jacob", ButtonKind.Secondary);
+            homework.HorizontalAlignment = HorizontalAlignment.Left;
+            homework.VerticalAlignment = VerticalAlignment.Top;
+            homework.Margin = new Thickness(0, 12, 0, 0);
+            homework.ToolTip = "Ouvre Jacob : ta liste de devoirs EcoleDirecte, un plan, de l'aide par paliers et une relecture quand tu as fini";
+            homework.Click += (_, _) => openJacob();
+            Grid.SetRow(homework, 3);
+            box.Children.Add(homework);
+        }
         var hotkey = _phibyHotkey();
         var hint = Ink(new TextBlock { Text = hotkey.Length > 0 ? hotkey : "Entrée pour demander", FontFamily = Charte.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 10, 0, 0) });
         Grid.SetRow(hint, 4);

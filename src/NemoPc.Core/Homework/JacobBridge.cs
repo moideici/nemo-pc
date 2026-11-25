@@ -47,6 +47,14 @@ public abstract record JacobCommand
 public static class JacobBridge
 {
     public const int Version = 1;
+
+    /// <summary>Les types de message que la page peut envoyer (la liste blanche de <see cref="Parse"/>) : un test vérifie que la page n'en envoie pas d'autres et n'en laisse aucun sans usage.</summary>
+    public static readonly IReadOnlyList<string> PageTypes =
+    [
+        "ready", "refresh", "hide", "settings", "stop", "resizeStart", "resizeEnd", "select", "layout", "status", "stepToggle", "stepAdd", "stepRemove", "stepRename", "planAsk", "ladder",
+        "tried", "chat", "finish", "review", "resolve", "submit", "blocked", "right", "autoReview", "focus", "move", "openReview", "link"
+    ];
+
     public const int MaxMessageChars = 8000;
     public const int MaxChatChars = 2000;
 
@@ -160,7 +168,7 @@ public static class JacobStateBuilder
             {
                 id = e.Item.Id, subject = e.Item.Subject, tint = SubjectTints.Classify(e.Item.Subject) ?? "autre", title = e.Item.Title,
                 due = HomeworkViews.DueText(e.Item.Due, today), minutes = e.Minutes, minutesText = DurationEstimator.Format(e.Minutes), status = JacobBridge.StatusId(e.Status),
-                exam = e.ExamLabel, reviewState = review?.State ?? stored?.State, reviewFix = fix, stepsDone = e.State.Steps.Count(s => s.Done), stepsTotal = e.State.Steps.Count,
+                exam = e.ExamLabel, reviewState = review?.State ?? stored?.State, reviewFix = fix, reviewUnseen = review is null && e.State.Review is { Result: not null, Seen: false }, stepsDone = e.State.Steps.Count(s => s.Done), stepsTotal = e.State.Steps.Count,
                 remoteDone = e.Item.RemoteDone
             };
         }

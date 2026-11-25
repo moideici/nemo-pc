@@ -24,6 +24,7 @@ internal sealed class HomeWindow : Window
         new("Accueil", "Réviser", Charte.Jaune, "⌂"),
         new("Ma séance", "Réviser", Charte.Corail, "▶"),
         new("Phiby", "Réviser", Charte.Rose, "✦"),
+        new("Jacob", "Réviser", Charte.Ciel, "✎"),
         new("Planning", "Organiser", Charte.Ciel, "▦"),
         new("Distractions", "Organiser", Charte.Vert, "◍"),
         new("Réglages", "", Charte.Jaune, "⚙")
@@ -249,6 +250,7 @@ internal sealed class HomeWindow : Window
             case "Accueil": Home(); break;
             case "Ma séance": Session(); break;
             case "Phiby": PhibySection(); break;
+            case "Jacob": JacobSection(); break;
             case "Planning": Planning(); break;
             case "Distractions": Protection(); break;
             case "Réglages": Settings(); break;
@@ -309,6 +311,7 @@ internal sealed class HomeWindow : Window
             LastExercise: () => _tray.OnLastExercise?.Invoke(),
             OpenSite: route => _tray.OnOpenSite?.Invoke(route),
             OpenPhiby: () => _tray.OnOpenPhiby?.Invoke(),
+            OpenJacob: () => _tray.OnOpenJacob?.Invoke(),
             OpenSettings: tab => OpenSection("Réglages:" + tab),
             AskPhiby: question => _tray.OnAskPhiby?.Invoke(question),
             UpdateNow: () => _tray.OnUpdateNow?.Invoke(),
@@ -334,6 +337,8 @@ internal sealed class HomeWindow : Window
         }
         grid.Children.Add(Tile("Conversation libre", "Ouvre ton assistant sans rien lui envoyer. Les liens et boutons vers tes exercices restent actifs, même après un retour à l'assistant.",
             Action("Ouvrir mon assistant", () => _tray.OnOpenAssistant?.Invoke(), launch: true, primary: true), Charte.Corail));
+        grid.Children.Add(Tile("Jacob, tes devoirs", "Ta liste de devoirs EcoleDirecte au bord de l'écran, un plan en étapes, de l'aide par paliers et une relecture par l'IA quand tu as fini. Il ne fait jamais le devoir à ta place.",
+            Action("Ouvrir mes devoirs", () => _tray.OnOpenJacob?.Invoke()), Charte.Ciel));
         grid.Children.Add(Tile("Phiby, ton compagnon", "Une question en travaillant ? Le raccourci ouvre un panneau sur le côté de l'écran : il regarde ce que tu autorises et t'aide étape par étape.",
             Action("Ouvrir Phiby", () => _tray.OnOpenPhiby?.Invoke()), Charte.Rose));
         grid.Children.Add(Tile("Préparer un contrôle", "Déclare ton contrôle (matière et date) : Nemo te prépare un plan, quelques minutes par jour, plus léger la veille.",
@@ -352,6 +357,13 @@ internal sealed class HomeWindow : Window
         _page.Margin = new Thickness(36, 28, 36, 32);
         Heading("Phiby", "Ton compagnon de révision : un raccourci, un panneau sur le côté de l'écran, et un prof qui t'aide sans que tu aies à rien recopier.");
         _page.Children.Add(AiSettingsUi.PhibyPage(() => _tray.OnOpenPhiby?.Invoke(), () => OpenSection("Réglages:ia")));
+    }
+
+    private void JacobSection()
+    {
+        _page.Margin = new Thickness(36, 28, 36, 32);
+        Heading("Jacob", "Ton mode Devoirs : ta liste EcoleDirecte au bord de l'écran, un plan, de l'aide par paliers et une relecture quand tu as fini.");
+        _page.Children.Add(Jacob.JacobSettingsUi.Page(() => _tray.OnOpenJacob?.Invoke()));
     }
 
     private void Planning()

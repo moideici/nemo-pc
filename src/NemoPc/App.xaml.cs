@@ -27,7 +27,7 @@ namespace NemoPc;
 ///                            l'envoi automatique du message (voir ClaudeBuildPrompt) marche bien SANS
 ///                            personne devant l'écran ; l'exercice obtenu est ensuite mis en réserve hors
 ///                            ligne (voir --cache-reserve), jamais jeté
-///   --preview NOM            aperçu d'une fenêtre à la charte (settings|resume|confirm|cover|lockbar), sans verrou ;
+///   --preview NOM            aperçu d'une fenêtre à la charte (settings|resume|confirm|cover|lockbar|jacob), sans verrou ;
 ///                            avec --theme dark|light et --shot fichier.png (capture puis quitte) — voir UiPreview
 ///   --cache-reserve URL      pré-visite URL (service worker de nemo-https) et l'enregistre comme réserve
 ///                            hors ligne — rejouable seul, sans reconstruire une session via --test-prewarm
@@ -59,6 +59,7 @@ public partial class App : System.Windows.Application
     private FocusRunner? _focus;
     private HomeWindow? _home;
     private PhibyController? _phiby;
+    private Jacob.JacobController? _jacob;
     private bool _ownsMutex;
     private string? _activationName;
     private EventWaitHandle? _activation;
@@ -185,6 +186,18 @@ public partial class App : System.Windows.Application
             openNemoLink: url => Dispatcher.BeginInvoke(() => _runner.OpenNemoLink(url)));
         _tray.OnOpenPhiby = _phiby.Open;
         _tray.OnAskPhiby = _phiby.Ask;
+        // Jacob, le mode Devoirs de Phiby : liste EcoleDirecte, aide à paliers, relecture par l'IA (voir Jacob/JacobController).
+        _jacob = new Jacob.JacobController(_tray, () => _runner.IsLocked, () => _runner.HasSessionWindow,
+            async () => (await _runner.GetOverviewAsync()).Name is { Length: > 0 } jacobName ? jacobName : null,
+            async () => (await _runner.GetOverviewAsync()).NextExam,
+            openSection: section => Dispatcher.BeginInvoke(() =>
+            {
+                _home ??= new HomeWindow(_tray, _runner);
+                _home.OpenSection(section);
+            }));
+        _tray.OnOpenJacob = _jacob.Open;
+        _tray.JacobHotkeyText = () => _jacob.HotkeyText;
+        _jacob.Start();
         _tray.OnOpenSection = section => Dispatcher.BeginInvoke(() =>
         {
             _home ??= new HomeWindow(_tray, _runner);
@@ -248,6 +261,7 @@ public partial class App : System.Windows.Application
             _runner.Stop();
             _focus.Stop();
             _phiby?.Dispose();
+            _jacob?.Dispose();
             _tray.Dispose();
             _home?.Exit();
             Shutdown();
