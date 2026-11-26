@@ -202,6 +202,19 @@ public class JacobSiteBridgeTests
             OnDeposit?.Invoke(prompt);
             return Task.CompletedTask;
         }
+
+        public SiteAnswer Answer = new("Voici un **indice**.", null);
+        public readonly List<(string Key, bool WantReply)> Followed = [];
+        public int Watching;
+        public async Task<SiteAnswer> FollowAsync(string key, bool wantReply, CancellationToken ct)
+        {
+            Followed.Add((key, wantReply));
+            if (wantReply) return Answer;
+            Watching++;
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            finally { Watching--; }
+            return new SiteAnswer(null, null);
+        }
     }
 
     private static string DemandeIn(string prompt) => System.Text.RegularExpressions.Regex.Match(prompt, "demande=\"([rp]-[0-9a-f]{8})\"").Groups[1].Value;
@@ -227,7 +240,12 @@ public class JacobSiteBridgeTests
         Assert.Contains(JacobData.Open, first);
         Assert.EndsWith("MON MESSAGE : Un indice ?", first);
         Assert.Equal("[Jacob] Et après ?", window.Sent[1].Prompt);
-        Assert.Contains("là-bas", text.ToString());
+        Assert.Equal("Voici un **indice**.", text.ToString()); // la réponse du site arrive dans Jacob
+        Assert.All(window.Followed, f => Assert.True(f.WantReply));
+        window.Answer = new SiteAnswer(null, SiteNeed.Unreadable);
+        text.Clear();
+        await assistant.AskAsync(new JacobAsk(item.Id, item, "?", null), e => { if (e is AgentText t) text.Append(t.Text); }, CancellationToken.None);
+        Assert.Contains("J'ai ouvert sa fenêtre", text.ToString());
     }
 
     [Fact]
@@ -257,6 +275,8 @@ public class JacobSiteBridgeTests
         Assert.Contains("pc_fichier_ouvert", window.Sent[0].Prompt);
         Assert.DoesNotContain("réponds UNIQUEMENT par un objet JSON", window.Sent[0].Prompt);
         Assert.False(exchange.Any);
+        Assert.False(Assert.Single(window.Followed).WantReply);
+        Assert.Equal(0, window.Watching);
     }
 
     [Fact]
@@ -305,6 +325,105 @@ public class JacobSiteBridgeTests
         Assert.Contains(rig.Engine.ChatOf(rig.MathsId), m => m.Tag == "Pont");
         var question = JacobPlan.PlanQuestion(HomeworkParser.Parse(HomeworkSamples.List()).Items[0], []);
         Assert.Equal(rig.MathsId, rig.Engine.ItemOfPlanQuestion(question)!.Id);
+    }
+
+    // ------------------------------------------------------------------ la page cachée du site : quand la montrer, quand la réponse est finie
+
+    private sealed class Stage : ISiteStage
+    {
+        public readonly List<string> Events = [];
+        public void Reveal(SiteNeed why) => Events.Add("montrer " + why);
+        public void Conceal() => Events.Add("cacher");
+    }
+
+    private static SitePageState Seen(string reply = "", bool busy = false, bool permission = false, bool login = false, bool composer = true, int users = 1, int assistants = 1) =>
+        new(composer, users, assistants, reply, busy, permission, login);
+
+    private static readonly SitePageState Before = new(true, 0, 0, "", false, false, false);
+
+    /// <summary>Fait défiler des états de page, un par tour (le dernier se répète), avec une horloge virtuelle.</summary>
+    private static async Task<(SiteAnswer? Answer, Stage Stage, TimeSpan Elapsed)> Follow(bool wantReply, int maxTurns, params SitePageState?[] pages)
+    {
+        var stage = new Stage();
+        var clock = TimeSpan.Zero;
+        var turn = 0;
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            var answer = await SiteFollower.RunAsync(_ => Task.FromResult(pages[Math.Min(turn, pages.Length - 1)]), Before, wantReply, stage, () => clock,
+                (span, _) =>
+                {
+                    clock += span;
+                    if (++turn > maxTurns) cts.Cancel();
+                    cts.Token.ThrowIfCancellationRequested();
+                    return Task.CompletedTask;
+                }, cts.Token);
+            return (answer, stage, clock);
+        }
+        catch (OperationCanceledException)
+        {
+            return (null, stage, clock);
+        }
+    }
+
+    [Fact]
+    public async Task La_reponse_est_rendue_quand_le_site_a_fini_et_que_le_texte_ne_bouge_plus_sans_jamais_montrer_la_fenetre()
+    {
+        var (answer, stage, elapsed) = await Follow(true, 200, Seen("", busy: true), Seen("Un", busy: true), Seen("Un indice", busy: true), Seen("Un indice complet", busy: true), Seen("Un indice complet."));
+        Assert.Equal("Un indice complet.", answer!.Reply);
+        Assert.Empty(stage.Events);
+        Assert.True(elapsed >= SiteFollower.Stable);
+        var (waiting, _, _) = await Follow(true, 60, Seen("texte figé mais le site travaille encore", busy: true));
+        Assert.Null(waiting);
+    }
+
+    [Fact]
+    public async Task Une_autorisation_montre_la_fenetre_puis_la_recache_et_l_attente_de_l_eleve_ne_compte_pas()
+    {
+        var pages = Enumerable.Repeat<SitePageState?>(Seen(busy: true), 2).Concat(Enumerable.Repeat<SitePageState?>(Seen(permission: true), 700)).Append(Seen("Voilà.")).ToArray();
+        var (answer, stage, elapsed) = await Follow(true, 800, pages);
+        Assert.Equal("Voilà.", answer!.Reply);
+        Assert.Equal(["montrer Permission", "cacher"], stage.Events);
+        Assert.True(elapsed > SiteFollower.GiveUpAfter); // 8 minutes à attendre l'élève, sans abandon
+    }
+
+    [Fact]
+    public async Task Sans_connexion_la_fenetre_se_montre_et_une_reponse_illisible_aussi()
+    {
+        var (_, signIn, _) = await Follow(true, 60, Seen(composer: false, users: 0, assistants: 0));
+        Assert.Equal(["montrer SignIn", "cacher"], signIn.Events); // l'annulation recache
+        var (_, early, _) = await Follow(true, 20, Seen(composer: false, users: 0, assistants: 0));
+        Assert.Empty(early.Events); // pas avant 20 secondes : la page charge peut-être encore
+
+        var (unreadable, stage, elapsed) = await Follow(true, 400, Seen(""));
+        Assert.Equal(SiteNeed.Unreadable, unreadable!.Problem);
+        Assert.Null(unreadable.Reply);
+        Assert.Equal(["montrer Unreadable"], stage.Events); // elle reste ouverte : la réponse est là-bas
+        Assert.True(elapsed >= SiteFollower.UnreadableAfter);
+    }
+
+    [Fact]
+    public async Task Pour_un_plan_ou_une_relecture_le_suivi_ne_rend_rien_et_ne_sert_qu_a_montrer_ce_qui_attend_l_eleve()
+    {
+        var (answer, stage, _) = await Follow(false, 300, Seen("un texte quelconque"), Seen(permission: true), Seen("fini"));
+        Assert.Null(answer);
+        Assert.Equal(["montrer Permission", "cacher"], stage.Events);
+    }
+
+    [Fact]
+    public void La_sonde_lit_seulement_et_ses_reponses_illisibles_sont_ignorees()
+    {
+        var script = SiteProbe.Script(3);
+        Assert.Contains("assistants.slice(3)", script);
+        foreach (var banned in new[] { ".click(", "execCommand", "dispatchEvent", ".submit(", ".value =", "fetch(", "XMLHttpRequest" }) Assert.DoesNotContain(banned, script);
+        Assert.Null(SitePageState.Parse("null"));
+        Assert.Null(SitePageState.Parse("pas du json"));
+        var state = SitePageState.Parse("""{"composer":true,"users":2,"assistants":1,"reply":"ok","busy":false,"permission":true,"login":false}""")!;
+        Assert.Equal((true, 2, 1, "ok", true), (state.Composer, state.Users, state.Assistants, state.Reply, state.Permission));
+        var window = File.ReadAllText(Path.Combine(TestPaths.RepoRoot(), "src", "NemoPc", "Jacob", "JacobSiteWindow.cs"));
+        Assert.Contains("ShowInTaskbar = false", window);
+        Assert.Contains("Left = Offscreen", window);
+        Assert.DoesNotContain(".click(", window);
     }
 
     // ------------------------------------------------------------------ la connexion sortante, contre un vrai serveur WebSocket local

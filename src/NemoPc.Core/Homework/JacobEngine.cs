@@ -151,6 +151,14 @@ public sealed class JacobEngine
         Raise();
     }
 
+    /// <summary>La page du site vient de se montrer : dire à l'élève, dans la conversation du devoir ouvert, ce qu'on attend de lui.</summary>
+    public void SiteNeedsStudent(string text)
+    {
+        if (SelectedId is not { } id || Entry(id) is null) { SetNotice(text); return; }
+        Say(id, new JacobChatMessage(false, "Pont", text));
+        Raise();
+    }
+
     /// <summary>Le devoir d'une demande de plan (voir <see cref="JacobPlan.PlanQuestion"/>).</summary>
     public HomeworkItem? ItemOfPlanQuestion(string question) => View().Entries.Select(e => e.Item)
         .FirstOrDefault(i => question.StartsWith($"Matière : {i.Subject}\n{JacobData.Wrap("consigne EcoleDirecte", i.Text)}\n", StringComparison.Ordinal));

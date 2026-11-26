@@ -63,6 +63,12 @@ internal static class JacobPreview
         }
         if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_JACOB_TAB") is { Length: > 0 } tab)
             await window.RunScriptAsync($"document.querySelector('[data-act=\"tab\"][data-t=\"{tab}\"]')?.click()");
+        // Pour capturer un menu ou une section repliée : NEMO_PREVIEW_JACOB_CLICK = la valeur d'un data-act à cliquer (« menu », « more »).
+        if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_JACOB_CLICK") is { Length: > 0 } act && act.All(char.IsAsciiLetter))
+        {
+            await Task.Delay(300);
+            await window.RunScriptAsync($"document.querySelector('[data-act=\"{act}\"]')?.click()");
+        }
         // Essai du VRAI placement (Debug seulement) : NEMO_PREVIEW_JACOB_DOCK=secondes → plan réel de PanelLayout, vraie réservation du bord (barre d'application), rapport des zones de travail
         // avant / pendant / après dans NEMO_PREVIEW_JACOB_REPORT et capture de l'écran principal dans NEMO_PREVIEW_JACOB_SCREEN ; le bord est TOUJOURS rendu à la fin (finally).
         if (int.TryParse(Environment.GetEnvironmentVariable("NEMO_PREVIEW_JACOB_DOCK"), out var dockSeconds))

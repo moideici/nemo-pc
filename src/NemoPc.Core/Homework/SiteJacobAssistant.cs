@@ -15,13 +15,15 @@ public static class JacobSites
     public static string Name(string id) => id == ChatGpt ? "ChatGPT" : "Claude";
 }
 
-/// <summary>La fenêtre du site où Jacob dépose ses demandes (Windows : la même que pour les séances, connectée au compte de l'élève).</summary>
+/// <summary>La page du site où Jacob dépose ses demandes (Windows : cachée, connectée au compte de l'élève ; voir SiteFollower).</summary>
 public interface IJacobSiteWindow
 {
     /// <summary>La fenêtre est ouverte sur la conversation de cette clé : un message suivant s'y ajoute.</summary>
     bool HasConversation(string key);
     /// <summary>Ouvre (au besoin une nouvelle conversation) et envoie le message.</summary>
     Task DepositAsync(string key, string prompt, CancellationToken ct);
+    /// <summary>Suit la demande envoyée : la réponse lue dans la page (<paramref name="wantReply"/>), ou seulement la fenêtre montrée quand l'élève doit agir, jusqu'à l'annulation.</summary>
+    Task<SiteAnswer> FollowAsync(string key, bool wantReply, CancellationToken ct);
 }
 
 /// <summary>Les messages déposés sur le site : la même consigne que la voie native (coach, paliers, données non fiables), avec les outils du pont.</summary>
@@ -78,8 +80,8 @@ public static class SiteJacobPrompt
 }
 
 /// <summary>
-/// La voie « site » : Jacob dépose la demande dans la conversation de Claude ou de ChatGPT (la réponse de la conversation s'affiche LÀ-BAS, l'app ne la lit pas) ;
-/// la relecture et le plan reviennent par les outils « publier » du pont. Rien ne part si le pont n'est pas ouvert.
+/// La voie « site » : Jacob dépose la demande dans la conversation de Claude ou de ChatGPT, dans une page cachée ; la réponse de la conversation est lue dans
+/// la page et affichée dans Jacob ; la relecture et le plan reviennent par les outils « publier » du pont. Rien ne part si le pont n'est pas ouvert.
 /// </summary>
 public sealed class SiteJacobAssistant : IJacobAssistant
 {
@@ -136,7 +138,25 @@ public sealed class SiteJacobAssistant : IJacobAssistant
         var follow = _window.HasConversation(ask.TaskId);
         var prompt = follow ? SiteJacobPrompt.FollowUp(ask) : SiteJacobPrompt.First(_rights(), _hasFolder(), ask, _now());
         await _window.DepositAsync(ask.TaskId, prompt, ct).ConfigureAwait(true);
-        report(new AgentText($"C'est parti dans la fenêtre de {Name} : la réponse s'affiche là-bas. Si {Name} demande d'autoriser un outil Nemo, c'est à toi de dire oui."));
+        var answer = await _window.FollowAsync(ask.TaskId, wantReply: true, ct).ConfigureAwait(true);
+        report(new AgentText(answer.Reply ?? $"Je n'arrive pas à lire la réponse de {Name} ici. J'ai ouvert sa fenêtre : elle est là-bas."));
+    }
+
+    /// <summary>Attend un résultat remis par le pont, en montrant la page si l'élève doit agir pendant ce temps.</summary>
+    private async Task<T> WatchWhileAsync<T>(string key, Task<T> result, TimeSpan timeout, CancellationToken ct)
+    {
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var watch = _window.FollowAsync(key, wantReply: false, watching.Token);
+        try
+        {
+            return await result.WaitAsync(timeout, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            watching.Cancel();
+            try { await watch.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+        }
     }
 
     public async Task<string> CompleteAsync(string system, string question, CancellationToken ct)
@@ -147,7 +167,7 @@ public sealed class SiteJacobAssistant : IJacobAssistant
         try
         {
             await _window.DepositAsync("plan:" + item.Id, SiteJacobPrompt.Plan(item, question, demande), ct).ConfigureAwait(true);
-            return await steps.WaitAsync(_planTimeout, ct).ConfigureAwait(true);
+            return await WatchWhileAsync("plan:" + item.Id, steps, _planTimeout, ct).ConfigureAwait(true);
         }
         catch (TimeoutException)
         {
@@ -168,13 +188,13 @@ public sealed class SiteJacobAssistant : IJacobAssistant
         var (demande, result) = _exchange.OpenReview(request.Item, request.Rights, label);
         try
         {
-            progress?.Invoke($"{Name} relit ton devoir dans sa fenêtre…");
+            progress?.Invoke($"{Name} relit ton devoir…");
             await _window.DepositAsync("relecture:" + request.Item.Id, SiteJacobPrompt.Review(request, demande), ct).ConfigureAwait(false);
-            return new ReviewOutcome(await result.WaitAsync(_reviewTimeout, ct).ConfigureAwait(false), null, null, label);
+            return new ReviewOutcome(await WatchWhileAsync("relecture:" + request.Item.Id, result, _reviewTimeout, ct).ConfigureAwait(false), null, null, label);
         }
         catch (TimeoutException)
         {
-            return new ReviewOutcome(null, null, $"{Name} n'a pas remis la relecture. Regarde sa fenêtre : une autorisation attend peut-être, ou le connecteur Nemo doit être actualisé. Tu peux relancer la relecture.", label);
+            return new ReviewOutcome(null, null, $"{Name} n'a pas remis la relecture : ouvre sa fenêtre (« Voir {Name} » dans l'onglet Aide) pour voir ce qui bloque, par exemple le connecteur Nemo à actualiser. Tu peux relancer la relecture.", label);
         }
         finally
         {
