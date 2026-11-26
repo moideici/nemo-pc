@@ -1209,6 +1209,6 @@ Depuis fin novembre 2026, EcoleDirecte refuse le serveur Nemo. L'app peut lire l
 
 - **Identifiants** : saisis par l'élève, chiffrés avec DPAPI dans `ecoledirecte.json`, gardés seulement après une connexion réussie, envoyés au seul service EcoleDirecte (aucune redirection suivie). « Oublier mes identifiants » supprime le fichier et efface les données du serveur.
 - **Identité** : Nemo se présente sous son nom (`NemoRevision/1.0`), sans faux navigateur ni fausse origine. **S'il est refusé, il s'arrête** (12 h de pause) et ne cherche pas à passer le filtre.
-- **Rythme** : toutes les 6 h, un appel à la fois, jamais de renouvellement de jeton. Mot de passe refusé, compte bloqué ou question de sécurité : arrêt jusqu'à une action de l'élève. La question de sécurité n'est jamais devinée (un seul essai).
+- **Rythme** : toutes les 6 h, un appel à la fois, jamais de renouvellement de jeton. Réseau coupé : nouvel essai après 10 min. Mot de passe refusé, compte bloqué ou question de sécurité : arrêt jusqu'à une action de l'élève. La question de sécurité n'est jamais devinée (un seul essai).
 - **Essayé** : avec un faux EcoleDirecte, de bout en bout jusqu'aux outils du serveur local. Contre le vrai service, seule la première requête anonyme est acceptée à ce jour : **la connexion avec un vrai compte reste à essayer**.
 - L'API n'est pas officielle : elle peut changer sans prévenir.
