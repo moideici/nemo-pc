@@ -24,6 +24,26 @@ public sealed record AssistantSite(string Id, string Label, string Host, string 
         uri is not null && uri.Scheme == Uri.UriSchemeHttps &&
         (string.Equals(uri.Host, Host, StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith("." + Host, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Domaines de connexion externes utilisés par ChatGPT. Le WebView reste limité pendant une séance, mais doit pouvoir
+    /// suivre la redirection de connexion (et les boutons Google/Microsoft/Apple) avant de revenir à chatgpt.com.
+    /// </summary>
+    public bool IsAuthenticationHost(string? host) => Id == ChatGpt.Id && host is not null &&
+        (string.Equals(host, "auth.openai.com", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(host, "accounts.google.com", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(host, "login.microsoftonline.com", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(host, "login.live.com", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(host, "appleid.apple.com", StringComparison.OrdinalIgnoreCase));
+
+    public bool IsAuthenticationUrl(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        uri.Scheme == Uri.UriSchemeHttps && IsAuthenticationHost(uri.Host);
+
+    public bool IsLoginPage(Uri? uri) => uri is not null &&
+        (IsAuthenticationHost(uri.Host) || Owns(uri) &&
+            (uri.AbsolutePath.StartsWith("/auth", StringComparison.OrdinalIgnoreCase) ||
+             uri.AbsolutePath.StartsWith("/login", StringComparison.OrdinalIgnoreCase) ||
+             uri.AbsolutePath.StartsWith("/log-in", StringComparison.OrdinalIgnoreCase)));
+
     /// <summary>L'adresse de la conversation affichée (« /chat/… » chez Claude, « /c/… » chez ChatGPT), sans requête, ou null.</summary>
     public string? ConversationUrl(string? currentUrl) =>
         Uri.TryCreate(currentUrl, UriKind.Absolute, out var uri) && Owns(uri) && uri.AbsolutePath.StartsWith(ConversationPrefix, StringComparison.Ordinal)
