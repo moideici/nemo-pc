@@ -472,9 +472,11 @@ internal sealed class LockWindow : Window
                 return;
             }
             // La fenêtre n'affiche QU'UN SEUL hôte à la fois (nemo, ou claude.ai pendant la construction) : un lien
-            // externe (ou une redirection) en ferait sinon un navigateur ordinaire. RestrictNavigation=false
-            // uniquement pour la connexion Claude hors verrou (le login passe souvent par un domaine tiers).
-            if (RestrictNavigation && Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && uri.Scheme != "about" && !string.Equals(uri.Host, _allowedHost, StringComparison.OrdinalIgnoreCase))
+            // externe (ou une redirection) en ferait sinon un navigateur ordinaire. Pendant une génération ChatGPT,
+            // seuls les domaines d'authentification connus sont aussi autorisés pour que la connexion puisse revenir au site.
+            if (RestrictNavigation && Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && uri.Scheme != "about" &&
+                !string.Equals(uri.Host, _allowedHost, StringComparison.OrdinalIgnoreCase) &&
+                !(uri.Scheme == Uri.UriSchemeHttps && string.Equals(_allowedHost, Assistant.Host, StringComparison.OrdinalIgnoreCase) && Assistant.IsAuthenticationHost(uri.Host)))
             {
                 Log.Warn($"Navigation bloquée vers {uri.Host}");
                 e.Cancel = true;

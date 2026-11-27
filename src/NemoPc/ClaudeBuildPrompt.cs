@@ -283,8 +283,8 @@ internal static class ClaudeBuildPrompt
         """;
 
     /// <summary>
-    /// Insère <paramref name="text"/> dans l'éditeur de message de la page (boucle courte : l'éditeur n'existe pas
-    /// encore juste après la navigation), PUIS envoie le message — indispensable pour une session VRAIMENT sans
+    /// Insère <paramref name="text"/> dans l'éditeur de message de la page (boucle d'attente : l'éditeur peut apparaître
+    /// après le chargement et l'hydratation de ChatGPT), PUIS envoie le message — indispensable pour une session VRAIMENT sans
     /// surveillance (verrou programmé, pré-construction en arrière-plan sans fenêtre visible, voir
     /// SessionRunner.StartBackgroundPreWarm) : avant, seul le remplissage était automatisé, ce qui ne faisait
     /// avancer la construction que si un humain était devant l'écran pour appuyer sur Entrée — jamais le cas
@@ -310,6 +310,7 @@ internal static class ClaudeBuildPrompt
             {{allow}}
             {{picker}}
             var tries = 0;
+            var sendTries = 0;
             function start() { timer = setInterval(tick, 250); }
             var timer = null;
             function tick() {
@@ -317,35 +318,75 @@ internal static class ClaudeBuildPrompt
                 var el = composer();
                 if (el) {
                     clearInterval(timer);
-                    el.focus();
-                    document.execCommand('insertText', false, text);
-                    // Marge le temps que React re-rende (bouton d'envoi desactive->active) avant de le chercher.
-                    setTimeout(sendMessage, 300);
-                } else if (tries > 40) {
+                    insert(el);
+                    // Marge le temps que React re-rende (bouton d'envoi désactivé->actif) avant de l'envoyer.
+                    setTimeout(sendMessage, 250);
+                } else if (tries > 240) {
                     clearInterval(timer);
+                    window.__nemoComposerStatus = 'no-composer';
                 }
             }
 
-            // ChatGPT (#prompt-textarea) d'abord, puis l'editeur de Claude (voir AssistantSite).
+            function usable(el) {
+                if (!el || el.getClientRects().length === 0 || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+                return el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.getAttribute('role') === 'textbox';
+            }
+
+            // ChatGPT a utilisé textarea et contenteditable sous le même id ; d'abord cet éditeur précis, puis un champ du formulaire de chat.
             function composer() {
-                return document.querySelector('#prompt-textarea[contenteditable="true"]') || document.querySelector('div[contenteditable="true"]');
+                var exact = document.querySelector('#prompt-textarea');
+                if (usable(exact)) return exact;
+                var formField = Array.prototype.find.call(document.querySelectorAll('main form textarea, main form [role="textbox"], main form [contenteditable="true"], form #prompt-textarea'), usable);
+                if (formField) return formField;
+                // Claude utilise un éditeur contenteditable sans id stable.
+                return Array.prototype.find.call(document.querySelectorAll('div[contenteditable="true"]'), usable) || null;
+            }
+
+            function insert(el) {
+                el.focus();
+                if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+                    var proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                    var setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+                    setter.call(el, text);
+                    el.setSelectionRange(text.length, text.length);
+                    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                    return;
+                }
+                var selection = window.getSelection();
+                var range = document.createRange();
+                range.selectNodeContents(el);
+                selection.removeAllRanges();
+                selection.addRange(range);
+                var inserted = document.execCommand('insertText', false, text);
+                if (!inserted || el.textContent !== text) {
+                    el.textContent = text;
+                    var end = document.createRange();
+                    end.selectNodeContents(el);
+                    end.collapse(false);
+                    selection.removeAllRanges();
+                    selection.addRange(end);
+                    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+                }
             }
 
             function sendMessage() {
                 var testId = document.querySelector('button[data-testid="send-button"]');
-                if (testId && !testId.disabled) { testId.click(); return; }
+                if (testId && !testId.disabled && testId.getAttribute('aria-disabled') !== 'true') { testId.click(); window.__nemoComposerStatus = 'sent'; return; }
                 var byLabel = Array.prototype.filter.call(document.querySelectorAll('button[aria-label]'), function (b) {
                     var label = b.getAttribute('aria-label').toLowerCase();
                     return label.indexOf('send') !== -1 || label.indexOf('envoyer') !== -1;
                 });
-                var btn = byLabel.find(function (b) { return !b.disabled; }) || byLabel[0];
-                if (btn) { btn.click(); return; }
+                var btn = byLabel.find(function (b) { return !b.disabled && b.getAttribute('aria-disabled') !== 'true'; });
+                if (btn) { btn.click(); window.__nemoComposerStatus = 'sent'; return; }
+                if (sendTries++ < 20) { setTimeout(sendMessage, 250); return; }
                 // Repli : simule Entree (beaucoup d'editeurs de chat envoient sur Entree sans Maj).
                 var box = composer();
                 if (!box) return;
                 ['keydown', 'keypress', 'keyup'].forEach(function (type) {
                     box.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
                 });
+                window.__nemoComposerStatus = 'sent-enter';
             }
 
             // Le modele d'abord (menu de l'assistant), le message ensuite ; sans choix a faire, on ecrit tout de suite.

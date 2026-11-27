@@ -1738,6 +1738,23 @@ internal sealed class SessionRunner
             _freeWindows--;
         }
         var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
+        string? pendingSitePrompt = null;
+        ModelPick? pendingSitePick = null;
+        var promptInjected = false;
+        void InjectSitePromptWhenReady()
+        {
+            if (promptInjected || pendingSitePrompt is null || !Uri.TryCreate(window.CurrentUrl, UriKind.Absolute, out var page) || !assistant.Owns(page) || assistant.IsLoginPage(page)) return;
+            promptInjected = true;
+            _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(pendingSitePrompt, pendingSitePick));
+            if (pendingSitePick is { } pick) ModelSettings.ReportLater(window, pick, "session");
+        }
+        window.PageLoaded += InjectSitePromptWhenReady;
+        window.DocumentStarted += url =>
+        {
+            // Si la connexion traverse auth.openai.com (ou un fournisseur SSO), le premier document est remplacé.
+            // Réarmer le remplissage pour la page ChatGPT à laquelle le login revient.
+            if (assistant.IsAuthenticationUrl(url)) promptInjected = false;
+        };
         // La conversation Claude qui a construit la session (voir LockController.RememberConversation) : on y revient à la
         // fin, comme le fait déjà le flux verrouillé — jusqu'ici seule la session libre ("Réviser maintenant") ne le faisait
         // pas, l'élève restait sur la page d'exercice terminée sans repasser par Claude.
@@ -1790,6 +1807,9 @@ internal sealed class SessionRunner
             watchingWithoutPrompt = !fillComposer;
             var since = DateTimeOffset.Now;
             hasExercise = false;
+            pendingSitePrompt = null;
+            pendingSitePick = null;
+            promptInjected = false;
             onRestart = () => _ = EnterBuildAsync(r); // "ça n'avance pas, relancer" pendant CETTE construction
             window.SetAllowedHost(assistant.Host);
             var prompt = ClaudeBuildPrompt.BuildPromptText(r, minutes, DateTimeOffset.Now.AddMinutes(minutes), subject, seen);
@@ -1853,19 +1873,14 @@ internal sealed class SessionRunner
                 window.RestrictNavigation = true;
                 window.ShowGenerationWaiting();
                 window.ShowNotice($"{(native?.Failure is { } nativeFailure ? $"{native.ProviderLabel} : {nativeFailure.Brief}. " : "")}Ouverture de {assistant.Label} pour préparer ta séance…", null, false);
+                pendingSitePrompt = assistant.Adapt(prompt);
+                pendingSitePick = ModelSettings.PickFor(assistant, background: false);
                 window.Navigate(assistant.NewChatUrl);
             }
             else
             {
                 window.GoToClaude(conversationUrl ?? assistant.NewChatUrl);
                 window.ShowNotice("Décris ta séance à l'assistant. Nemo ouvrira le test dès sa publication.", null, false);
-            }
-
-            if (fillComposer)
-            {
-                var pick = ModelSettings.PickFor(assistant, background: false);
-                _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt), pick));
-                ModelSettings.ReportLater(window, pick, "session");
             }
 
             using var progress = fillComposer ? new BuildProgressNotice((text, retry) => window.ShowNotice(text, retry, false), assistant) : null;
