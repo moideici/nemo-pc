@@ -58,7 +58,8 @@
   const fmtTimer = (s) => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
 
   const RIGHTS = [["screen", "Mon écran", "Jacob regarde la fenêtre que tu utilisais (jamais un mot de passe ni un paiement)"], ["openFile", "Le fichier ouvert", "Jacob lit le fichier ouvert dans Word, Excel, PowerPoint ou un PDF : c'est ce qu'il relit"],
-    ["folder", "Mon dossier de cours", "Jacob lit le dossier de cours choisi dans les réglages de Phiby"], ["clipboard", "Mon presse-papiers", "Jacob lit ce que tu as copié"], ["courses", "Mes cours Nemo", "Jacob lit tes cours, notes, devoirs et agenda Nemo"]];
+    ["folder", "Mon dossier de cours", "Jacob lit le dossier de cours choisi dans les réglages de Phiby"], ["clipboard", "Mon presse-papiers", "Jacob lit ce que tu as copié"], ["courses", "Mes cours Nemo", "Jacob lit tes cours, notes, devoirs et agenda Nemo"],
+    ["edit", "Modifier mes fichiers texte", "Chaque changement demande ton accord et garde une sauvegarde"]];
   /** Le site choisi (objet de a.sites), ou undefined pour la voie native. */
   const siteOf = (a) => a.sites.find((s) => s.id === a.selected);
 
@@ -114,7 +115,7 @@
     pop.hidden = false;
     pop.innerHTML = '<h5>Qui t\'aide</h5><div class="seg" role="group">' + who + "</div>" +
       "<p>" + esc(a.ready ? a.label : a.reason || "Pas prêt.") + (site && a.ready ? " · le site ne lit que ce que tu coches" : "") + "</p>" +
-      "<h5>Jacob peut lire</h5>" + rights + "<p>Il ne modifie jamais tes fichiers.</p>" +
+      "<h5>Autorisations de Jacob</h5>" + rights + "<p>Chaque écriture demande ton accord et garde une sauvegarde. Jacob ne contrôle pas ton PC.</p>" +
       '<h5>Disposition</h5><div class="seg" role="group">' + layouts + "</div>" + (st.layout.note ? "<p>" + esc(st.layout.note) + "</p>" : "") +
       '<p><button type="button" class="link" data-act="settings">Tous les réglages</button></p>';
   }

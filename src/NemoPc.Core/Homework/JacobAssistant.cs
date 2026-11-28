@@ -44,12 +44,14 @@ public sealed class NativeJacobAssistant : IJacobAssistant
     private readonly Func<IReadOnlyList<string>>? _sensitiveTitles;
     private readonly Func<DateTimeOffset> _now;
     private readonly Func<TimeSpan, CancellationToken, Task>? _delay;
+    private readonly IPhibyApprover? _approver;
+    private readonly Func<string>? _backupFolder;
     private readonly ConcurrentDictionary<string, PhibyChat> _chats = new();
 
     /// <param name="attempts">La chaîne de fournisseurs, évaluée à chaque appel (un compte ajouté ou épuisé change la liste).</param>
     /// <param name="nemo">Les outils du serveur Nemo en LECTURE (cours, notes, devoirs, agenda), ou null tant qu'ils ne sont pas connectés ; coupés quand « Cours Nemo » est décoché.</param>
     public NativeJacobAssistant(Func<IReadOnlyList<BuildAttempt>> attempts, Func<JacobRights> rights, IPhibyEnvironment env, Func<string> coursesFolder, Func<IToolSource?>? nemo = null,
-        Func<IReadOnlyList<string>>? sensitiveTitles = null, Func<DateTimeOffset>? now = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<IReadOnlyList<string>>? sensitiveTitles = null, Func<DateTimeOffset>? now = null, Func<TimeSpan, CancellationToken, Task>? delay = null, IPhibyApprover? approver = null, Func<string>? backupFolder = null)
     {
         _attempts = attempts;
         _rights = rights;
@@ -59,6 +61,8 @@ public sealed class NativeJacobAssistant : IJacobAssistant
         _sensitiveTitles = sensitiveTitles;
         _now = now ?? (() => DateTimeOffset.Now);
         _delay = delay;
+        _approver = approver;
+        _backupFolder = backupFolder;
     }
 
     public AssistantStatus Status()
@@ -69,12 +73,12 @@ public sealed class NativeJacobAssistant : IJacobAssistant
             : new AssistantStatus("native", "Phiby · " + first.Label, AssistantKind.Native, true, null);
     }
 
-    private PhibyTools LocalTools(Func<PhibyPermissions> permissions) => new(permissions, _coursesFolder, _env, _sensitiveTitles);
+    private PhibyTools LocalTools(Func<PhibyPermissions> permissions) => new(permissions, _coursesFolder, _env, _sensitiveTitles, approver: _approver, backupFolder: _backupFolder);
 
     private IToolSource ConversationTools()
     {
         // Relus à chaque appel : une case cochée ou décochée en cours de conversation compte tout de suite.
-        var local = new FilteredToolSource(LocalTools(() => _rights().ToPhiby()), FilteredToolSource.JacobReadTools);
+        var local = new FilteredToolSource(LocalTools(() => _rights().ToPhiby()), FilteredToolSource.JacobTools);
         return local;
     }
 

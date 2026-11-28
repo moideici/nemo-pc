@@ -6,20 +6,20 @@ using NemoPc.Core.Layout;
 namespace NemoPc.Core.Homework;
 
 /// <summary>
-/// Ce que Jacob a le droit d'utiliser (plan §5 et §7.4). TOUT est décoché par défaut sauf la lecture des cours et devoirs Nemo (comme Phiby) : l'élève coche,
-/// dans l'en-tête de Jacob, ce dont il a besoin. Jacob n'a JAMAIS les droits « Contrôler mon PC » ni « Modifier mes fichiers » (aucun outil d'écriture ni de pilotage).
+/// Ce que Jacob a le droit d'utiliser : TOUT est décoché par défaut sauf la lecture des cours et devoirs Nemo (comme Phiby) : l'élève coche,
+/// dans l'en-tête de Jacob, ce dont il a besoin. Les modifications de fichiers texte restent soumises à une confirmation séparée pour chaque action.
 /// <see cref="WordComments"/> (commentaires dans la marge d'un document Word) est un droit à part, décoché : la couture existe, l'écriture n'est pas implémentée dans cette version.
 /// </summary>
-public sealed record JacobRights(bool Screen = false, bool Clipboard = false, bool Folder = false, bool OpenFile = false, bool Courses = true, bool WordComments = false)
+public sealed record JacobRights(bool Screen = false, bool Clipboard = false, bool Folder = false, bool OpenFile = false, bool Courses = true, bool WordComments = false, bool Edit = false)
 {
-    public static JacobRights None { get; } = new(false, false, false, false, false, false);
+    public static JacobRights None { get; } = new(false, false, false, false, false, false, false);
 
     /// <summary>Les noms des droits tels que la page les envoie et les lit.</summary>
-    public static readonly string[] Keys = ["screen", "clipboard", "folder", "openFile", "courses", "wordComments"];
+    public static readonly string[] Keys = ["screen", "clipboard", "folder", "openFile", "courses", "wordComments", "edit"];
 
     public bool Get(string key) => key switch
     {
-        "screen" => Screen, "clipboard" => Clipboard, "folder" => Folder, "openFile" => OpenFile, "courses" => Courses, "wordComments" => WordComments, _ => false
+        "screen" => Screen, "clipboard" => Clipboard, "folder" => Folder, "openFile" => OpenFile, "courses" => Courses, "wordComments" => WordComments, "edit" => Edit, _ => false
     };
 
     /// <summary>Un droit changé (clé inconnue = aucun changement).</summary>
@@ -27,11 +27,11 @@ public sealed record JacobRights(bool Screen = false, bool Clipboard = false, bo
     {
         "screen" => this with { Screen = value }, "clipboard" => this with { Clipboard = value }, "folder" => this with { Folder = value },
         "openFile" => this with { OpenFile = value }, "courses" => this with { Courses = value },
-        "wordComments" => this with { WordComments = value }, _ => this
+        "wordComments" => this with { WordComments = value }, "edit" => this with { Edit = value }, _ => this
     };
 
     /// <summary>Les droits au sens des outils locaux de Phiby (réutilisés tels quels) : jamais Control, Edit ni Web (la visionneuse web de Phiby n'est pas reprise dans Jacob).</summary>
-    public PhibyPermissions ToPhiby() => new(Screen, Folder, Clipboard, Courses, OpenFile, Control: false, Edit: false, Web: false, WebControl: false);
+    public PhibyPermissions ToPhiby() => new(Screen, Folder, Clipboard, Courses, OpenFile, Control: false, Edit: Edit, Web: false, WebControl: false);
 }
 
 /// <summary>Réglages de Jacob, le mode Devoirs : fichier à part (<c>jacob.json</c>), toujours ramenés dans des valeurs sûres par <see cref="Normalized"/>.</summary>

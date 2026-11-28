@@ -6,11 +6,12 @@ using NemoPc.Core.Ai;
 namespace NemoPc.Core.Homework;
 
 /// <summary>
-/// Les outils de Phiby que Jacob garde : de la LECTURE seulement (écran, fenêtre active, presse-papiers, dossier de cours, fichier ouvert). Les outils d'action de Phiby
-/// (<c>controle_pc</c>, <c>modifier_fichier</c>) et ses boutons de suite ne sont jamais exposés à Jacob, même si les droits correspondants existaient : ils ne sont pas dans la liste.
+/// Les outils de Phiby que Jacob garde : lecture et édition de fichiers texte explicitement autorisée. Le contrôle général du PC et les boutons de suite restent exclus.
 /// </summary>
 public sealed class FilteredToolSource : IToolSource
 {
+    public static readonly IReadOnlySet<string> JacobTools = new HashSet<string>(
+        ["capture_ecran", "fenetre_active", "presse_papiers", "lister_dossier", "chercher_dans_dossier", "lire_fichier", "lire_fichier_ouvert", "modifier_fichier"]);
     public static readonly IReadOnlySet<string> JacobReadTools = new HashSet<string>(
         ["capture_ecran", "fenetre_active", "presse_papiers", "lister_dossier", "chercher_dans_dossier", "lire_fichier", "lire_fichier_ouvert"]);
 
@@ -94,8 +95,9 @@ public static class JacobPrompt
         if (rights.Folder) allowed.Add(hasFolder ? "lire son dossier de cours (lister_dossier, chercher_dans_dossier, lire_fichier)" : "lire un dossier de cours (mais aucun n'est choisi dans les réglages de Phiby)");
         if (rights.OpenFile) allowed.Add("lire le fichier qu'il a ouvert dans Word, Excel, PowerPoint ou un lecteur de PDF (lire_fichier_ouvert)");
         if (rights.Courses) allowed.Add("consulter ses cours, notes, devoirs et agenda Nemo (outils en lecture)");
+        if (rights.Edit) allowed.Add("proposer une création ou une modification de fichier texte (modifier_fichier) ; chaque changement exige sa confirmation, garde une sauvegarde, et peut être refusé");
         text.Append("\n\nAUTORISATIONS À CET INSTANT : ").Append(allowed.Count == 0 ? "aucune : réponds avec ce qu'il écrit et la consigne." : string.Join(" ; ", allowed) + ".");
-        text.Append(" Tu ne peux ni écrire dans ses fichiers, ni contrôler son PC. Si un outil est refusé, dis-lui en une phrase quelle case cocher dans l'en-tête de Jacob, puis aide quand même.");
+        text.Append(" Tu ne peux pas contrôler son PC. Si un outil est refusé, dis-lui en une phrase quelle case cocher dans l'en-tête de Jacob, puis aide quand même. Pour modifier un fichier, lis-le d'abord, ne change que la partie demandée, et si l'élève refuse, demande ce qu'il veut corriger et propose un autre patch sans insister.");
         return text.ToString();
     }
 }

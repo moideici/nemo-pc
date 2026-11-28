@@ -435,6 +435,7 @@ public partial class App : System.Windows.Application
         var config = store.Load() ?? throw new InvalidOperationException("Pas de configuration enregistrée.");
         AiRuntime.Config = config; // sans ça, le fournisseur natif choisi n'était jamais utilisé par cet outil (repli direct sur le site)
         var prefsState = new StateStore(AppPaths.State); // lecture seule : le fournisseur et le modèle choisis vivent dans l'état, comme dans SessionRunner
+        AiRuntime.DeviceId = prefsState.DeviceId;
         ModelSettings.Load(prefsState.ModelPrefs);
         AiRuntime.Load(prefsState.AiPrefs);
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };

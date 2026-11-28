@@ -16,7 +16,7 @@ public sealed class NemoApiException : Exception
 }
 
 /// <summary>Le client de l'API de nemo-https (planning et démarrage de session).</summary>
-public sealed class NemoApiClient
+public sealed class NemoApiClient : IGenerationLeaseClient
 {
     private readonly HttpClient _http;
     private readonly AppConfig _config;
@@ -29,6 +29,20 @@ public sealed class NemoApiClient
 
     public Task<Plan> GetPlanAsync(int days, CancellationToken ct = default) =>
         SendAsync<Plan>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/plan?days={days}"), Plan.Json, ct);
+
+    /// <summary>Réclame ou renouvelle le seul bail qui autorise un appel IA pour ce profil sur ses appareils.</summary>
+    public Task<GenerationLeaseResponse> ClaimOrRenewGenerationLeaseAsync(string deviceId, string leaseId, CancellationToken ct = default) =>
+        SendAsync<GenerationLeaseResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/generate/lease")
+        {
+            Content = JsonContent.Create(new { device = "pc", deviceId, leaseId })
+        }, Plan.Json, ct);
+
+    /// <summary>Libère le bail sans affecter celui d'un autre appel ou appareil.</summary>
+    public async Task<bool> ReleaseGenerationLeaseAsync(string deviceId, string leaseId, CancellationToken ct = default) =>
+        (await SendAsync<ReleaseResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/generate/lease/release")
+        {
+            Content = JsonContent.Create(new { device = "pc", deviceId, leaseId })
+        }, Plan.Json, ct).ConfigureAwait(false)).Released;
 
     // ---- EcoleDirecte lu par ce PC (nemo-https, src/ecoledirecte/pcRoutes.js) : réservé au compte administrateur ; les identifiants n'y passent jamais ----
 

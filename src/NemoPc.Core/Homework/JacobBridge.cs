@@ -199,7 +199,7 @@ public static class JacobStateBuilder
             },
             rights = new
             {
-                screen = input.Prefs.Rights.Screen, clipboard = input.Prefs.Rights.Clipboard, folder = input.Prefs.Rights.Folder, openFile = input.Prefs.Rights.OpenFile,
+                screen = input.Prefs.Rights.Screen, clipboard = input.Prefs.Rights.Clipboard, folder = input.Prefs.Rights.Folder, openFile = input.Prefs.Rights.OpenFile, edit = input.Prefs.Rights.Edit,
                 courses = input.Prefs.Rights.Courses, wordComments = input.Prefs.Rights.WordComments, wordCommentsAvailable = false
             },
             autoReview = input.Prefs.AutoReview,

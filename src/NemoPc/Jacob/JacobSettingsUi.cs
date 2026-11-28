@@ -55,12 +55,14 @@ internal static class JacobSettingsUi
 
         // Droits par défaut
         var rights = new StackPanel();
-        rights.Children.Add(Ui.Hint("Chaque droit est décoché tant que tu ne l'as pas coché (sauf la lecture de tes cours Nemo, comme dans Phiby). Tu les changes aussi d'un clic en haut de Jacob. Jacob ne voit rien de plus que ce qui est coché, et n'a jamais le droit d'écrire dans tes fichiers ni de piloter ton PC.", 0));
+        rights.Children.Add(Ui.Hint("Chaque droit est décoché tant que tu ne l'as pas coché (sauf la lecture de tes cours Nemo, comme dans Phiby). Tu les changes aussi d'un clic en haut de Jacob. Pour chaque écriture autorisée, Jacob te montre l'aperçu et demande ton accord ; une sauvegarde est conservée. Il ne contrôle pas ton PC.", 0));
         rights.Children.Add(Check("Voir mon écran (capture de la fenêtre que j'utilisais ; jamais un champ de mot de passe ou de paiement)", Prefs.Rights.Screen, v => JacobSettings.Update(p => p with { Rights = p.Rights with { Screen = v } })));
         rights.Children.Add(Check("Lire le fichier ouvert (Word, Excel, PowerPoint, PDF) : c'est ce que Jacob relit quand tu as fini", Prefs.Rights.OpenFile, v => JacobSettings.Update(p => p with { Rights = p.Rights with { OpenFile = v } })));
         rights.Children.Add(Check("Lire mon dossier de cours (celui des réglages de Phiby)", Prefs.Rights.Folder, v => JacobSettings.Update(p => p with { Rights = p.Rights with { Folder = v } })));
         rights.Children.Add(Check("Lire mon presse-papiers", Prefs.Rights.Clipboard, v => JacobSettings.Update(p => p with { Rights = p.Rights with { Clipboard = v } })));
         rights.Children.Add(Check("Consulter mes cours, notes, devoirs et agenda Nemo", Prefs.Rights.Courses, v => JacobSettings.Update(p => p with { Rights = p.Rights with { Courses = v } })));
+        rights.Children.Add(Check("Créer ou modifier mes fichiers texte (Markdown, notes, code) après confirmation à chaque fois", Prefs.Rights.Edit, v => JacobSettings.Update(p => p with { Rights = p.Rights with { Edit = v } })));
+        rights.Children.Add(Ui.Hint("Tu peux refuser une proposition. Jacob reçoit le refus et peut proposer un correctif plus ciblé ; aucune écriture ne se fait sans un nouvel accord.", 2));
         rights.Children.Add(Check("Poser les remarques en commentaires dans la marge de mon document Word (jamais mon texte) : pas encore disponible", false, _ => { }, enabled: false));
         page.Children.Add(Ui.Panel("Ce que Jacob peut utiliser", null, rights));
 

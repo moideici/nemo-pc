@@ -26,7 +26,7 @@ public sealed class PcBridgeExecutor
     {
         _rights = rights;
         _locked = locked;
-        _tools = new FilteredToolSource(localTools(() => _rights().ToPhiby()), FilteredToolSource.JacobReadTools);
+        _tools = new FilteredToolSource(localTools(() => _rights().ToPhiby()), FilteredToolSource.JacobTools);
         _exchange = exchange;
         _state = state;
         _shrink = shrink;
@@ -60,6 +60,26 @@ public sealed class PcBridgeExecutor
             case "presse_papiers":
                 if (!rights.Clipboard) return Unchecked("Presse-papiers");
                 return await ReadAsync("presse_papiers", "{}", who, "a lu ton presse-papiers", null, ct).ConfigureAwait(false);
+            case "modifier_fichier":
+                if (!rights.Edit) return Unchecked("Modifier mes fichiers texte");
+                if (Text(call.Args, "chemin") is not { Length: > 0 and <= 400 } path)
+                    return BridgeResult.Refuse("« chemin » est obligatoire (400 caractères au plus).");
+                var editArgs = new Dictionary<string, object?> { ["chemin"] = path };
+                foreach (var key in new[] { "remplacer", "par", "contenu" })
+                    if (Text(call.Args, key) is { } value)
+                    {
+                        if (value.Length > 500_000) return BridgeResult.Refuse("Le texte proposé dépasse 500 000 caractères.");
+                        editArgs[key] = value;
+                    }
+                ToolOutcome edit;
+                try { edit = await _tools.CallAsync("modifier_fichier", JsonSerializer.Serialize(editArgs), ct).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    return BridgeResult.Refuse("La modification proposée a échoué : " + (ex.Message.Length > 160 ? ex.Message[..160] + "…" : ex.Message));
+                }
+                if (edit.IsError) return BridgeResult.Refuse(edit.Text);
+                _activity(who, "a modifié un fichier après ton autorisation");
+                return new BridgeResult(true, edit.Text);
             case "fichier_ouvert":
                 if (!rights.OpenFile) return Unchecked("Fichier ouvert");
                 return await ReadAsync("lire_fichier_ouvert", Arguments(("debut", Number(call.Args, "debut"))), who, "a lu ton fichier ouvert", "fichier", ct).ConfigureAwait(false);

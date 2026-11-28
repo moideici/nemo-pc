@@ -23,9 +23,10 @@ public class JacobSiteBridgeTests
         Assert.Equal(("abc", "dossier", "chatgpt"), (call.Id, call.Tool, call.Assistant));
         Assert.Null(PcBridgeProtocol.Parse("""{"v":1,"type":"call","id":"a","tool":"etat","assistant":"autre"}""")!.Assistant);
         foreach (var bad in new[] { "", "ping", "pong", "[]", """{"v":2,"type":"call","id":"a","tool":"etat"}""", """{"v":1,"type":"call","id":"a","tool":"controle_pc"}""",
-                     """{"v":1,"type":"call","id":"a","tool":"modifier_fichier"}""", """{"v":1,"type":"state","id":"a","tool":"etat"}""", """{"v":1,"type":"call","tool":"etat"}""", new string('x', 100_000) })
+                     """{"v":1,"type":"call","id":"a","tool":"controle_pc"}""", """{"v":1,"type":"state","id":"a","tool":"etat"}""", """{"v":1,"type":"call","tool":"etat"}""", new string('x', 100_000) })
             Assert.Null(PcBridgeProtocol.Parse(bad));
-        Assert.DoesNotContain(PcBridgeProtocol.Tools, t => t.Contains("modif") || t.Contains("controle") || t.Contains("ecrire") || t.Contains("web"));
+        Assert.Contains("modifier_fichier", PcBridgeProtocol.Tools);
+        Assert.DoesNotContain(PcBridgeProtocol.Tools, t => t.Contains("controle") || t.Contains("ecrire") || t.Contains("web"));
     }
 
     [Fact]
@@ -62,6 +63,10 @@ public class JacobSiteBridgeTests
 
     private sealed class Rig : IDisposable
     {
+        private sealed class Approver : IPhibyApprover
+        {
+            public Task<bool> ApproveAsync(FileEditRequest request, CancellationToken ct) => Task.FromResult(true);
+        }
         public readonly FakeJacobEnv Env = new();
         public JacobRights Rights = new();
         public bool Locked;
@@ -71,11 +76,28 @@ public class JacobSiteBridgeTests
         public ImagePart? Shrunk = new("image/jpeg", "QUJD");
         public readonly PcBridgeExecutor Executor;
 
-        public Rig() => Executor = new PcBridgeExecutor(() => Rights, () => Locked, permissions => new PhibyTools(permissions, () => Folder, Env), Exchange,
+        public Rig() => Executor = new PcBridgeExecutor(() => Rights, () => Locked, permissions => new PhibyTools(permissions, () => Folder, Env, approver: new Approver()), Exchange,
             rights => new { droitCours = rights.Courses }, _ => Shrunk, (who, what) => Seen.Add(who + " " + what));
 
         public Task<BridgeResult> Call(string tool, string args = "{}", string? assistant = "claude") => Executor.ExecuteAsync(new BridgeCall("1", tool, Args(args), assistant), CancellationToken.None);
         public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task L_ecriture_site_est_bloquee_sans_droit_et_approuvee_avant_modification()
+    {
+        var root = Directory.CreateTempSubdirectory("nemo-pont-edit-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "notes.md"), "Avant. Après.");
+            using var rig = new Rig { Folder = root };
+            Assert.Contains("Modifier mes fichiers texte", (await rig.Call("modifier_fichier", """{"chemin":"notes.md","remplacer":"Avant.","par":"Corrigé."}""")).Text);
+            rig.Rights = new JacobRights(Edit: true);
+            var result = await rig.Call("modifier_fichier", """{"chemin":"notes.md","remplacer":"Avant.","par":"Corrigé."}""");
+            Assert.True(result.Ok, result.Text);
+            Assert.Equal("Corrigé. Après.", File.ReadAllText(Path.Combine(root, "notes.md")));
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]

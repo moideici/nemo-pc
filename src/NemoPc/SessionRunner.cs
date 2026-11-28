@@ -164,6 +164,7 @@ internal sealed class SessionRunner
         ModelSettings.Load(_state.ModelPrefs);
         ModelSettings.Persist = prefs => _state.SetModelPrefs(prefs);
         AiRuntime.Config = config;
+        AiRuntime.DeviceId = _state.DeviceId;
         AiRuntime.Load(_state.AiPrefs);
         AiRuntime.Persist = prefs => _state.SetAiPrefs(prefs);
         _tray.LongPromptsState = () => ClaudeBuildPrompt.LongPrompts;
