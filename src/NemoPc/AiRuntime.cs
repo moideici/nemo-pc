@@ -19,6 +19,9 @@ internal static class AiRuntime
     /// <summary>Adresse et jeton de Nemo (le serveur que lisent aussi les outils MCP).</summary>
     public static AppConfig? Config { get; set; }
 
+    /// <summary>Identifiant stable du PC : le serveur partage le bail IA entre ses appareils sans recevoir le jeton OpenAI.</summary>
+    public static string? DeviceId { get; set; }
+
     public static event Action? Changed;
 
     public static void Load(AiPrefs prefs)
@@ -147,11 +150,12 @@ internal static class AiRuntime
             accounts.RemoveAt(i);
             accounts.Insert(0, chosen);
         }
-        return new FailoverClient(accounts.Select(a => (a, CreateAccountClient(a))).ToList(), Cooldowns, (account, why) =>
+        var failover = new FailoverClient(accounts.Select(a => (a, CreateAccountClient(a))).ToList(), Cooldowns, (account, why) =>
         {
             Log.Warn($"IA : compte « {account.Label} » ({account.Provider}) indisponible ({why}) — relais sur le suivant.");
             AccountSwitched?.Invoke(account, why);
         });
+        return WithSharedGenerationLease(failover);
     }
 
     /// <summary>
@@ -172,7 +176,12 @@ internal static class AiRuntime
     }
 
     /// <summary>Un client pour UN compte précis (le test d'un compte, la migration) : pas de relais sur un autre.</summary>
-    public static ILlmClient CreateSingleClient(AiAccount account) => CreateAccountClient(account);
+    public static ILlmClient CreateSingleClient(AiAccount account) => WithSharedGenerationLease(CreateAccountClient(account));
+
+    private static ILlmClient WithSharedGenerationLease(ILlmClient client) =>
+        Config is { } config && !string.IsNullOrWhiteSpace(DeviceId)
+            ? new SharedGenerationClient(client, new NemoApiClient(Http, config), DeviceId)
+            : client;
 
     /// <summary>Pourquoi ce fournisseur ne peut pas servir maintenant (aucun compte connecté…), ou null si au moins un compte est prêt.</summary>
     public static string? NotReadyReason(string providerId)

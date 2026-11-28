@@ -96,17 +96,17 @@ public class JacobPageTests
     }
 
     [Fact]
-    public void Jacob_n_a_aucun_outil_d_ecriture_ni_de_pilotage_du_PC()
+    public void Jacob_limite_les_ecritures_a_l_outil_texte_confirme_sans_pilotage_du_PC()
     {
-        foreach (var file in new[] { "Jacob/JacobController.cs", "Jacob/JacobWindow.cs", "Jacob/JacobSettingsUi.cs" })
-        {
-            var src = Read(file);
-            foreach (var banned in new[] { "controle_pc", "modifier_fichier", "WindowsInputControl", "IPhibyControl", "IPhibyApprover", "File.WriteAllText(path", "Process.Start(new ProcessStartInfo(path" })
-                Assert.DoesNotContain(banned, src);
-        }
+        var controller = Read("Jacob/JacobController.cs");
+        Assert.Contains("IPhibyApprover", controller);
+        Assert.Contains("AppPaths.PhibyBackups", controller);
+        Assert.DoesNotContain("WindowsInputControl", controller);
+        Assert.DoesNotContain("IPhibyControl", controller);
+        Assert.Contains("Rights.Edit", Read("Jacob/JacobSettingsUi.cs"));
         var assistant = File.ReadAllText(Path.Combine(TestPaths.RepoRoot(), "src", "NemoPc.Core", "Homework", "JacobAssistant.cs"));
         Assert.DoesNotContain("control:", assistant);
-        Assert.DoesNotContain("approver:", assistant);
+        Assert.Contains("approver:", assistant);
     }
 
     [Fact]

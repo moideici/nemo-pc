@@ -28,6 +28,7 @@ internal sealed class JacobController : IJacobHost, IDisposable
     private readonly Action<string> _openSection;
     private readonly GlobalHotkey _hotkey = new();
     private readonly PhibyEnvironment _env = new();
+    private readonly IPhibyApprover _editApprover = new JacobEditApprover();
     private readonly HomeworkStore _store = new(AppPaths.JacobHomework);
     private readonly ResilientToolSource _nemo;
     private readonly JacobEngine _engine;
@@ -72,7 +73,8 @@ internal sealed class JacobController : IJacobHost, IDisposable
             await mcp.ConnectAsync(ct).ConfigureAwait(false);
             return mcp;
         });
-        var assistant = new NativeJacobAssistant(Attempts, () => JacobSettings.Current.Rights, _env, () => AiRuntime.Prefs.Phiby.CoursesFolder, () => _nemo);
+        var assistant = new NativeJacobAssistant(Attempts, () => JacobSettings.Current.Rights, _env, () => AiRuntime.Prefs.Phiby.CoursesFolder, () => _nemo,
+            approver: _editApprover, backupFolder: () => AppPaths.PhibyBackups);
         _siteWindow = new JacobSiteWindow(() => JacobSettings.Current.Assistant == JacobSites.ChatGpt ? AssistantSite.ChatGpt : AssistantSite.Claude);
         _siteWindow.NeedsStudent += OnSiteNeedsStudent;
         var sites = JacobSites.All.ToDictionary(s => s.Id, s => (IJacobAssistant)new SiteJacobAssistant(s.Id, BridgeStatus, _siteWindow, _exchange, () => JacobSettings.Current.Rights,
@@ -81,7 +83,8 @@ internal sealed class JacobController : IJacobHost, IDisposable
             change => JacobSettings.Update(change, notify: false), this, () => DateTimeOffset.Now, AddNotionAsync, () => _exams, () => _name,
             LayoutInfo, () => new JacobLook(Charte.IsDark, "#2563EB", !Motion.Enabled), () => HotkeyText);
         _executor = new PcBridgeExecutor(() => JacobSettings.Current.Rights, _isLocked,
-            permissions => new PhibyTools(permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env),
+            permissions => new PhibyTools(permissions, () => AiRuntime.Prefs.Phiby.CoursesFolder, _env,
+                approver: _editApprover, backupFolder: () => AppPaths.PhibyBackups),
             _exchange, rights => new { jacob = _engine.BridgeState(rights), demandes = _exchange.Describe() }, BridgeImage.Shrink, OnBridgeRead);
         _engine.Changed += () => Application.Current?.Dispatcher.BeginInvoke(MarkDirty);
         _engine.ChatChanged += id => Application.Current?.Dispatcher.BeginInvoke(() => { _chatDirty.Add(id); _pushTimer.Start(); });
@@ -563,6 +566,19 @@ internal sealed class JacobController : IJacobHost, IDisposable
         {
             _unavailableNotified = true;
             _tray.NotifyActionable("Jacob : raccourci indisponible", $"{hotkey.Display()} est déjà pris par une autre application. Clique pour en choisir un autre.", () => _openSection("Jacob"));
+        }
+    }
+
+    /// <summary>Confirmation séparée à chaque écriture proposée par l'IA, même si le droit d'édition est activé.</summary>
+    private sealed class JacobEditApprover : IPhibyApprover
+    {
+        public Task<bool> ApproveAsync(FileEditRequest request, CancellationToken ct)
+        {
+            var preview = request.Preview.Length <= 2200 ? request.Preview : request.Preview[..2200] + "\n[… aperçu tronqué]";
+            var message = $"Jacob propose de {request.Kind} :\n{request.Path}\n\nAperçu :\n{preview}\n\nUne sauvegarde sera gardée. Autoriser cette modification ?";
+            return Application.Current.Dispatcher.InvokeAsync(
+                () => MessageBox.Show(message, "Autoriser la modification", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
+                System.Windows.Threading.DispatcherPriority.Normal, ct).Task;
         }
     }
 

@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 25/11/2026 (Jacob, le mode Devoirs : liste EcoleDirecte, aide à paliers, relecture par l'IA, dispositions d'écran)
+Dernière mise à jour: 28/11/2026 (génération limitée à une requête par profil entre appareils ; Jacob peut modifier un fichier texte sur confirmation)
 
 ## Sommaire
 
@@ -241,7 +241,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
     chaque fournisseur passe d'abord tous ses comptes (`FailoverClient`). Le site de l'assistant ne sert qu'après l'échec de tous, et c'est **toujours le site de Claude**
     (le connecteur Nemo y marche ; sur ChatGPT gratuit il est « indisponible » et rien ne peut être publié).
   - **Modèle relancé** s'il s'arrête sans publier (jusqu'à 2 relances : `SessionBuildAgent.PublishNudge`) ; en arrière-plan le plus petit modèle tourne à l'effort **moyen**, plus bas.
-  - **OAuth ChatGPT** : les requêtes Responses annoncent le numéro de client déjà utilisé pour le catalogue des modèles ; un 401 de jeton déclenche un renouvellement forcé puis un nouvel essai, tandis qu'un refus `invalid_api_key` garde le jeton OAuth intact (un refresh ne corrige pas ce refus). Les renouvellements simultanés d'un même compte sont regroupés. Le journal masque les clés `sk-…` renvoyées par le serveur et conserve son identifiant de requête pour le diagnostic.
+  - **OAuth ChatGPT** : les requêtes Responses annoncent le numéro de client déjà utilisé pour le catalogue des modèles ; un 401 de jeton déclenche un renouvellement forcé puis un nouvel essai, tandis qu'un refus `invalid_api_key` garde le jeton OAuth intact (un refresh ne corrige pas ce refus). Les renouvellements simultanés d'un même compte sont regroupés. Une seule requête de génération par profil peut appeler un modèle à la fois, quel que soit le PC ; le bail est renouvelé pendant le flux et l'appel échoue si le serveur Nemo ne peut pas le garantir. Le journal masque les clés `sk-…` renvoyées par le serveur et conserve son identifiant de requête pour le diagnostic.
   - **Lecteur de génération** (`GenerationFeed` + `GenerationView`) : à gauche tout ce que fait l'assistant, ligne par ligne et en couleur — fournisseur, modèle, effort, chaque outil
     et son résultat (✓ / ✗ avec le message du serveur), bascules de compte ou de fournisseur (⇄), texte écrit en direct ; « Copier le journal » pour le partager.
   - **« Connecter un autre compte »** : accueil (page « Ma séance »), réglages (IA et comptes) et écran d'attente hors verrou (`AiSettingsUi.ConnectAnotherAccount`).
@@ -483,6 +483,8 @@ Conception, garde-fous et suites : [docs/phiby-competences.md](docs/phiby-compet
 Jacob est le mode **Devoirs** de Phiby : pas pour réviser, pour **faire ses devoirs**. Il se pose au **bord droit** de l'écran, lit la **liste de devoirs EcoleDirecte**, propose un **plan en étapes**, aide **par paliers**
 (indice → méthode → vérifier ma réponse → voir une correction après un essai) et, quand tu cliques **« J'ai fini »**, **fait relire le devoir par l'IA** puis te **notifie** de ce qu'il faudrait changer. Il ne fait jamais le devoir à ta place.
 Plan et décisions : `docs/plan-mode-devoirs-2026-11.md` dans nemo-https ; maquette jouable : `docs/maquettes/devoirs/` (nom, bord droit, identité bleue avec le fond de caractères de Nemo, relecture à « J'ai fini » : décidés le 25/11/2026).
+
+Quand le droit « Modifier mes fichiers texte » est coché, Jacob peut créer ou corriger du Markdown et d'autres fichiers texte dans le dossier de cours. Chaque action affiche un aperçu et demande une confirmation Windows ; une sauvegarde est gardée. Un refus annule l'écriture, et Jacob peut proposer un correctif plus ciblé. Le contrôle général de la souris et du clavier reste désactivé.
 
 **Entrées** : raccourci global **Ctrl+Alt+J** (modifiable dans Réglages → Jacob, vérifié comme celui de Phiby), bouton **Devoirs · Jacob** de l'accueil, tuile de « Ma séance », menu de la barre des tâches. Jamais pendant un verrou de révision ni une séance ouverte
 (comme Phiby : il se retire, les IA en cours sont arrêtées, et il reprend sa place sans voler le focus à la fin) ; il ne prend jamais le focus tout seul.

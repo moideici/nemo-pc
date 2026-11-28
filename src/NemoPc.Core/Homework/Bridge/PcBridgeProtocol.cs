@@ -5,7 +5,7 @@ namespace NemoPc.Core.Homework.Bridge;
 
 // Le pont MCP vers les sites de Claude et de ChatGPT (plan, §7) : l'app ouvre une connexion SORTANTE (WebSocket) vers le serveur Nemo ; les outils MCP
 // pc_* du serveur lui transmettent les demandes ; l'app vérifie les droits, exécute localement et répond. Contrat VERSIONNÉ et FILTRÉ, le même que
-// côté serveur (nemo-https, src/pcBridge.js). Aucune demande ne peut écrire un fichier ni piloter le PC : il n'y a tout simplement pas d'outil pour cela.
+// côté serveur (nemo-https, src/pcBridge.js). Une écriture texte bornée exige le droit et une confirmation locale ; le contrôle du PC reste absent.
 
 /// <summary>Une demande du serveur : l'outil (liste blanche), ses arguments, et l'assistant qui appelle (« claude », « chatgpt » ou inconnu).</summary>
 public sealed record BridgeCall(string Id, string Tool, JsonElement Args, string? Assistant);
@@ -19,13 +19,13 @@ public sealed record BridgeResult(bool Ok, string Text, ImagePart? Image = null)
 public static class PcBridgeProtocol
 {
     public const int Version = 1;
-    public const int MaxIncomingChars = 64 * 1024;
+    public const int MaxIncomingChars = 600_000;
     /// <summary>Les bornes du serveur (pcBridge.js MAX_TEXT_CHARS, MAX_IMAGE_CHARS).</summary>
     public const int MaxTextChars = 60_000;
     public const int MaxImageChars = 900_000;
 
     public static readonly IReadOnlySet<string> Tools = new HashSet<string>(
-        ["etat", "voir_ecran", "fenetre_active", "presse_papiers", "dossier", "fichier_ouvert", "relecture_publier", "plan_publier"]);
+        ["etat", "voir_ecran", "fenetre_active", "presse_papiers", "dossier", "fichier_ouvert", "modifier_fichier", "relecture_publier", "plan_publier"]);
 
     /// <summary>Les outils MCP du pont : réservés aux sites de Claude et de ChatGPT, jamais donnés à un modèle appelé par l'app (il a les outils locaux directs).</summary>
     public static bool IsBridgeMcpTool(string name) => name.StartsWith("pc_", StringComparison.Ordinal) || name is "devoirs_relecture_publier" or "devoirs_plan_publier";
@@ -57,7 +57,7 @@ public static class PcBridgeProtocol
     {
         v = Version,
         type = "hello",
-        rights = new { screen = rights.Screen, clipboard = rights.Clipboard, folder = rights.Folder, openFile = rights.OpenFile, courses = rights.Courses },
+        rights = new { screen = rights.Screen, clipboard = rights.Clipboard, folder = rights.Folder, openFile = rights.OpenFile, courses = rights.Courses, edit = rights.Edit },
         locked
     });
 

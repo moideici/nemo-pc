@@ -606,7 +606,7 @@ public class JacobBridgeTests
     {
         Assert.IsType<JacobCommand.Right>(Parse("""{"v":1,"type":"right","key":"screen","value":true}"""));
         Assert.Null(Parse("""{"v":1,"type":"right","key":"control","value":true}"""));
-        Assert.Null(Parse("""{"v":1,"type":"right","key":"edit","value":true}"""));
+        Assert.IsType<JacobCommand.Right>(Parse("""{"v":1,"type":"right","key":"edit","value":true}"""));
         Assert.Null(Parse("""{"v":1,"type":"right","value":true}"""));
         Assert.IsType<JacobCommand.Link>(Parse("""{"v":1,"type":"link","url":"https://example.org/x"}"""));
         Assert.True(JacobBridge.IsSafeLink("https://example.org"));

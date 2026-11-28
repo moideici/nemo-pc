@@ -18,7 +18,7 @@ public class JacobAssistantTests
     private static JacobAsk Ask(string text = "Aide-moi", string id = "t1") => new(id, Item, text, "Léa");
 
     [Fact]
-    public async Task La_conversation_ne_voit_que_des_outils_de_lecture_jamais_de_pilotage_ni_d_ecriture()
+    public async Task La_conversation_ne_voit_que_lecture_et_edition_bornee_jamais_de_pilotage()
     {
         using var temp = new TempFile();
         var model = new Fakes.Script(JS.Say("Voici un indice."));
@@ -26,9 +26,9 @@ public class JacobAssistantTests
         var assistant = Assistant([Attempt("OpenAI", model)], () => rights, new FakeJacobEnv(), temp.Dir);
         await assistant.AskAsync(Ask(), _ => { }, default);
         var names = model.Requests[0].Tools.Select(t => t.Name).ToList();
-        Assert.Equal(["capture_ecran", "fenetre_active", "presse_papiers", "lister_dossier", "chercher_dans_dossier", "lire_fichier", "lire_fichier_ouvert"], names);
+        Assert.Equal(["capture_ecran", "fenetre_active", "presse_papiers", "lister_dossier", "chercher_dans_dossier", "lire_fichier", "lire_fichier_ouvert", "modifier_fichier"], names);
         Assert.DoesNotContain("controle_pc", names);
-        Assert.DoesNotContain("modifier_fichier", names);
+        Assert.Contains("modifier_fichier", names);
         Assert.DoesNotContain("proposer_test", names);
         Assert.DoesNotContain("suggestions", names);
     }
@@ -73,7 +73,7 @@ public class JacobAssistantTests
         Assert.Contains("lire le fichier qu'il a ouvert", system);
         Assert.DoesNotContain("presse-papiers (presse_papiers)", system);
         Assert.DoesNotContain("consulter ses cours", system);                        // « Cours Nemo » décoché
-        Assert.Contains("Tu ne peux ni écrire dans ses fichiers, ni contrôler son PC", system);
+        Assert.Contains("Tu ne peux pas contrôler son PC", system);
         Assert.Contains("Léa", system);
         // La consigne EcoleDirecte (qui contient un ordre piégé) arrive comme DONNÉE entre marqueurs, jamais dans les messages de l'élève.
         var open = system.IndexOf(JacobData.Open + " consigne EcoleDirecte", StringComparison.Ordinal);
