@@ -1,4 +1,5 @@
 using NemoPc.Core.Ai;
+using NemoPc.Core.Api;
 using NemoPc.Core.Models;
 using NemoPc.Core.Storage;
 
