@@ -7,6 +7,8 @@ public static class EdSyncPolicy
 {
     public static readonly TimeSpan Every = TimeSpan.FromHours(6);
     public static readonly TimeSpan AfterFailure = TimeSpan.FromHours(3);
+    /// <summary>Réseau coupé (réveil du PC, Wi-Fi pas encore là) : rien n'a atteint le service, on réessaie vite.</summary>
+    public static readonly TimeSpan AfterNetwork = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan AfterRefusal = TimeSpan.FromHours(12);
     public static readonly TimeSpan AfterStaleVersion = TimeSpan.FromHours(24);
     /// <summary>Même « Lire maintenant » ne repart pas plus vite.</summary>
@@ -36,7 +38,7 @@ public static class EdSyncPolicy
         _ => state with
         {
             LastAttempt = now,
-            NextAllowed = now + (failure.Kind switch { EdFailureKind.Refused => AfterRefusal, EdFailureKind.StaleVersion => AfterStaleVersion, _ => AfterFailure }),
+            NextAllowed = now + (failure.Kind switch { EdFailureKind.Refused => AfterRefusal, EdFailureKind.StaleVersion => AfterStaleVersion, EdFailureKind.Network => AfterNetwork, _ => AfterFailure }),
             Message = failure.Message
         }
     };

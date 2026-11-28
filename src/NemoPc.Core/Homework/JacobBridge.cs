@@ -44,6 +44,8 @@ public abstract record JacobCommand
     public sealed record Link(string Url) : JacobCommand;
     /// <summary>L'assistant choisi dans la page : « auto » (natif) ou un site (le pont s'ouvre).</summary>
     public sealed record UseAssistant(string Id) : JacobCommand;
+    /// <summary>« Voir ChatGPT / Claude » : montrer la page cachée du site.</summary>
+    public sealed record ShowSite : JacobCommand;
 }
 
 public static class JacobBridge
@@ -54,7 +56,7 @@ public static class JacobBridge
     public static readonly IReadOnlyList<string> PageTypes =
     [
         "ready", "refresh", "hide", "settings", "stop", "resizeStart", "resizeEnd", "select", "layout", "status", "stepToggle", "stepAdd", "stepRemove", "stepRename", "planAsk", "ladder",
-        "tried", "chat", "finish", "review", "resolve", "submit", "blocked", "right", "autoReview", "focus", "move", "openReview", "link", "assistant"
+        "tried", "chat", "finish", "review", "resolve", "submit", "blocked", "right", "autoReview", "focus", "move", "openReview", "link", "assistant", "showSite"
     ];
 
     public const int MaxMessageChars = 8000;
@@ -103,6 +105,7 @@ public static class JacobBridge
                 "move" when Id() is { } id && Range("dir", -1, 1) is { } dir and not 0 => new JacobCommand.Move(id, dir),
                 "openReview" when Id() is { } id => new JacobCommand.OpenReview(id),
                 "link" when Str(r, "url") is { Length: > 0 and <= 600 } url => new JacobCommand.Link(url),
+                "showSite" => new JacobCommand.ShowSite(),
                 "assistant" when Str(r, "id") is { } choice && (choice == "auto" || JacobSites.IsSite(choice)) => new JacobCommand.UseAssistant(choice),
                 _ => null
             };

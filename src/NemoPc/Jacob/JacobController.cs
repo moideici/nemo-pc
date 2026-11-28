@@ -74,6 +74,7 @@ internal sealed class JacobController : IJacobHost, IDisposable
         });
         var assistant = new NativeJacobAssistant(Attempts, () => JacobSettings.Current.Rights, _env, () => AiRuntime.Prefs.Phiby.CoursesFolder, () => _nemo);
         _siteWindow = new JacobSiteWindow(() => JacobSettings.Current.Assistant == JacobSites.ChatGpt ? AssistantSite.ChatGpt : AssistantSite.Claude);
+        _siteWindow.NeedsStudent += OnSiteNeedsStudent;
         var sites = JacobSites.All.ToDictionary(s => s.Id, s => (IJacobAssistant)new SiteJacobAssistant(s.Id, BridgeStatus, _siteWindow, _exchange, () => JacobSettings.Current.Rights,
             () => !string.IsNullOrWhiteSpace(AiRuntime.Prefs.Phiby.CoursesFolder), question => _engine!.ItemOfPlanQuestion(question)));
         _engine = new JacobEngine(new HomeworkService(new McpHomeworkSource(_nemo), _store), _store, () => sites.TryGetValue(JacobSettings.Current.Assistant, out var site) ? site : assistant, () => JacobSettings.Current,
@@ -217,6 +218,19 @@ internal sealed class JacobController : IJacobHost, IDisposable
         _lastReadNotice = DateTime.UtcNow;
         _tray.Notify("Jacob", who + " " + what + ".");
     });
+
+    /// <summary>La page du site s'est montrée : l'élève doit savoir pourquoi, même si Jacob est rangé.</summary>
+    private void OnSiteNeedsStudent(SiteNeed why, string site)
+    {
+        var text = why switch
+        {
+            SiteNeed.Permission => site + " demande ton autorisation : réponds dans sa fenêtre, que je viens d'ouvrir.",
+            SiteNeed.SignIn => "Connecte-toi à " + site + " dans la fenêtre que je viens d'ouvrir, puis renvoie ta demande si rien ne part.",
+            _ => "Je n'arrive pas à lire la réponse de " + site + " : j'ai ouvert sa fenêtre."
+        };
+        _engine.SiteNeedsStudent(text);
+        if (_window is not { IsVisible: true }) _tray.Notify("Jacob", text);
+    }
 
     private void UseAssistant(string id)
     {
@@ -438,6 +452,7 @@ internal sealed class JacobController : IJacobHost, IDisposable
             case JacobCommand.OpenSettings: _openSection("Jacob"); break;
             case JacobCommand.SetLayout layout: SetLayout(layout.Mode); break;
             case JacobCommand.UseAssistant choice: UseAssistant(choice.Id); break;
+            case JacobCommand.ShowSite: _siteWindow.RevealForStudent(); break;
             default: _ = _engine.HandleAsync(command); break;
         }
     }

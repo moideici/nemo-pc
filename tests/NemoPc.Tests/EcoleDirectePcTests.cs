@@ -321,6 +321,16 @@ public class EcoleDirectePcTests
     }
 
     [Fact]
+    public void Un_reseau_coupe_se_retente_au_bout_de_dix_minutes_les_autres_pauses_ne_changent_pas()
+    {
+        var now = new DateTimeOffset(2026, 11, 26, 8, 0, 0, TimeSpan.Zero);
+        TimeSpan Pause(EdFailureKind kind) => EdSyncPolicy.Failed(new EdState(), now, new EdException(kind, "x")).NextAllowed!.Value - now;
+        Assert.Equal(TimeSpan.FromMinutes(10), Pause(EdFailureKind.Network));
+        Assert.Equal(TimeSpan.FromHours(3), Pause(EdFailureKind.Protocol));
+        Assert.Equal(TimeSpan.FromHours(12), Pause(EdFailureKind.Refused));
+    }
+
+    [Fact]
     public async Task Sans_connexion_de_l_eleve_rien_n_est_jamais_lu()
     {
         using var rig = new Rig();

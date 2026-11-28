@@ -49,8 +49,8 @@ internal static class JacobSettingsUi
         assistantBox.Children.Add(Ui.Segmented(assistants.Select(a => a.Label).ToList(), Math.Max(0, assistants.FindIndex(a => a.Id == Prefs.Assistant)),
             i => JacobSettings.Update(p => p with { Assistant = assistants[i].Id }), Charte.Ciel));
         assistantBox.Children.Add(Ui.Hint("Automatique : le fournisseur de Phiby, puis les autres comptes déjà connectés si le premier est épuisé. Un fournisseur choisi ici est le SEUL qui reçoit ton devoir. ✕ = pas de compte connecté (Réglages → IA et comptes).", 8));
-        assistantBox.Children.Add(Ui.Hint("Site de Claude ou de ChatGPT : Jacob dépose ta demande dans la fenêtre du site (ton compte, avec le connecteur Nemo), et un pont s'ouvre pour que le site lise sur ton PC SEULEMENT ce que tu as coché plus bas. " +
-                                          "La conversation s'affiche sur le site ; la relecture et le plan reviennent dans Jacob. Le pont se ferme pendant un verrou, après deux heures sans usage, ou quand tu reviens sur un fournisseur ci-dessus. Aucun outil ne modifie tes fichiers.", 4));
+        assistantBox.Children.Add(Ui.Hint("Site de Claude ou de ChatGPT : Jacob envoie ta demande à ton compte (avec le connecteur Nemo) dans une fenêtre cachée, et la réponse s'affiche dans Jacob. La fenêtre ne s'ouvre que si tu dois autoriser un outil ou te connecter, ou si la réponse est illisible. " +
+                                          "Un pont permet au site de lire sur ton PC SEULEMENT ce que tu as coché plus bas ; il se ferme pendant un verrou, après deux heures sans usage, ou quand tu reviens sur un fournisseur ci-dessus. Aucun outil ne modifie tes fichiers.", 4));
         page.Children.Add(Ui.Panel("Assistant", "Qui répond dans Jacob : toujours un compte que tu as connecté toi-même, jamais un autre.", assistantBox));
 
         // Droits par défaut
