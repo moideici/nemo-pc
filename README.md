@@ -241,7 +241,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
     chaque fournisseur passe d'abord tous ses comptes (`FailoverClient`). Le site de l'assistant ne sert qu'après l'échec de tous, et c'est **toujours le site de Claude**
     (le connecteur Nemo y marche ; sur ChatGPT gratuit il est « indisponible » et rien ne peut être publié).
   - **Modèle relancé** s'il s'arrête sans publier (jusqu'à 2 relances : `SessionBuildAgent.PublishNudge`) ; en arrière-plan le plus petit modèle tourne à l'effort **moyen**, plus bas.
-  - **Jeton OpenAI « expired »** : un 401 déclenche un renouvellement forcé puis un nouvel essai (la date lue dans le jeton paraissait valide, `OpenAiCodexClient.IsExpiredToken`).
+  - **OAuth ChatGPT** : les requêtes Responses annoncent le numéro de client déjà utilisé pour le catalogue des modèles ; un 401 de jeton déclenche un renouvellement forcé puis un nouvel essai, tandis qu'un refus `invalid_api_key` garde le jeton OAuth intact (un refresh ne corrige pas ce refus). Les renouvellements simultanés d'un même compte sont regroupés. Le journal masque les clés `sk-…` renvoyées par le serveur et conserve son identifiant de requête pour le diagnostic.
   - **Lecteur de génération** (`GenerationFeed` + `GenerationView`) : à gauche tout ce que fait l'assistant, ligne par ligne et en couleur — fournisseur, modèle, effort, chaque outil
     et son résultat (✓ / ✗ avec le message du serveur), bascules de compte ou de fournisseur (⇄), texte écrit en direct ; « Copier le journal » pour le partager.
   - **« Connecter un autre compte »** : accueil (page « Ma séance »), réglages (IA et comptes) et écran d'attente hors verrou (`AiSettingsUi.ConnectAnotherAccount`).

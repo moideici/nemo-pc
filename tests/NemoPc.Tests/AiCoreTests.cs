@@ -11,9 +11,14 @@ internal sealed class FakeHandler : HttpMessageHandler
     public readonly List<(HttpRequestMessage Request, string Body)> Seen = [];
     private readonly Queue<Func<HttpRequestMessage, HttpResponseMessage>> _replies = new();
 
-    public FakeHandler Reply(HttpStatusCode status, string body, string contentType = "application/json")
+    public FakeHandler Reply(HttpStatusCode status, string body, string contentType = "application/json", string? requestId = null)
     {
-        _replies.Enqueue(_ => new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, contentType) });
+        _replies.Enqueue(_ =>
+        {
+            var response = new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, contentType) };
+            if (requestId is not null) response.Headers.Add("x-request-id", requestId);
+            return response;
+        });
         return this;
     }
 
@@ -243,6 +248,33 @@ public class SseTests
 
 public class LlmClientTests
 {
+    private sealed class ConcurrentRefreshHandler : HttpMessageHandler
+    {
+        private int _refreshCount;
+        private int _responseCount;
+        public int RefreshCount => Volatile.Read(ref _refreshCount);
+        public int ResponseCount => Volatile.Read(ref _responseCount);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/oauth/token", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref _refreshCount);
+                await Task.Delay(80, cancellationToken);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"access_token\":\"fresh.token.x\",\"refresh_token\":\"r2\"}", Encoding.UTF8, "application/json")
+                };
+            }
+
+            Interlocked.Increment(ref _responseCount);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("data: {\"type\":\"response.completed\",\"response\":{}}\n\n", Encoding.UTF8, "text/event-stream")
+            };
+        }
+    }
+
     private static LlmRequest Request(params LlmMessage[] messages) =>
         new("m", "high", "Tu es Phiby.", messages, [new LlmTool("lire", "Lit un fichier", """{"type":"object","properties":{"chemin":{"type":"string"}}}""")]);
 
@@ -290,6 +322,9 @@ public class LlmClientTests
         Assert.Equal("https://chatgpt.com/backend-api/codex/responses", sent.RequestUri!.ToString());
         Assert.Equal("Bearer tok", sent.Headers.Authorization!.ToString());
         Assert.Equal("acc-9", sent.Headers.GetValues("chatgpt-account-id").Single());
+        Assert.Equal("nemo-pc", sent.Headers.GetValues("originator").Single());
+        Assert.Equal(OpenAiCodexClient.CatalogClientVersion, sent.Headers.GetValues("version").Single());
+        Assert.Equal($"nemo-pc/{OpenAiCodexClient.CatalogClientVersion}", sent.Headers.UserAgent.ToString());
         var json = JsonNode.Parse(body)!;
         Assert.True(json["stream"]!.GetValue<bool>());
         Assert.False(json["store"]!.GetValue<bool>());
@@ -369,6 +404,43 @@ public class LlmClientTests
         await Collect(client, Request(LlmMessage.User("x")));
         Assert.Equal("Bearer fresh.tok.x", handler.Seen[2].Request.Headers.Authorization!.ToString());
         Assert.Equal("r2", OpenAiTokens.Parse(vault.Get(SecretVault.OpenAiTokens))!.RefreshToken);
+    }
+
+    [Fact]
+    public async Task OpenAi_refus_invalid_api_key_ne_consomme_pas_le_refresh_token()
+    {
+        const string leakedKey = "sk-svcac-test-secret-abcdef";
+        var handler = new FakeHandler().Reply(HttpStatusCode.Unauthorized,
+            $$$"""{"error":{"code":"invalid_api_key","message":"Incorrect API key provided: {{{leakedKey}}}"}}""",
+            requestId: "req-test-123");
+
+        var ex = await Assert.ThrowsAsync<LlmException>(() => Collect(OpenAi(handler, out _), Request(LlmMessage.User("x"))));
+
+        Assert.True(ex.AuthProblem);
+        Assert.Contains("invalid_api_key", ex.Message);
+        Assert.Contains("référence req-test-123", ex.Message);
+        Assert.DoesNotContain(leakedKey, ex.Message);
+        Assert.Single(handler.Seen); // aucune tentative de refresh ne part à auth.openai.com
+        Assert.False(OpenAiCodexClient.IsExpiredToken(ex));
+    }
+
+    [Fact]
+    public async Task OpenAi_renouvellements_concurrents_du_meme_compte_sont_coalesces()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "nemo-vault-" + Guid.NewGuid().ToString("N") + ".json");
+        var vault = new SecretVault(path, new XorProtector());
+        vault.Set("shared-oauth-test", new OpenAiTokens("old", "r1", null, "acc-9", DateTimeOffset.Now.AddSeconds(30)).Serialize());
+        var handler = new ConcurrentRefreshHandler();
+        using var http = new HttpClient(handler);
+        var auth = new OpenAiDeviceAuth(http);
+        var first = new OpenAiCodexClient(http, auth, vault, secretName: "shared-oauth-test");
+        var second = new OpenAiCodexClient(http, auth, vault, secretName: "shared-oauth-test");
+
+        await Task.WhenAll(Collect(first, Request(LlmMessage.User("un"))), Collect(second, Request(LlmMessage.User("deux"))));
+
+        Assert.Equal(1, handler.RefreshCount);
+        Assert.Equal(2, handler.ResponseCount);
+        Assert.Equal("r2", OpenAiTokens.Parse(vault.Get("shared-oauth-test"))!.RefreshToken);
     }
 
     // ---- Gemini ----

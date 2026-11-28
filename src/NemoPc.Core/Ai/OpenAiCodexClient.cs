@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -15,6 +16,7 @@ namespace NemoPc.Core.Ai;
 public sealed class OpenAiCodexClient : ILlmClient, IModelLister
 {
     public const string BaseUrl = "https://chatgpt.com/backend-api/codex";
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> RefreshGates = new(StringComparer.Ordinal);
 
     private readonly HttpClient _http;
     private readonly OpenAiDeviceAuth _auth;
@@ -37,21 +39,39 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
     public bool IsSignedIn => OpenAiTokens.Parse(_vault.Get(_secretName)) is not null;
 
     /// <summary>Les jetons valides (renouvelés si besoin et enregistrés), ou une erreur de connexion lisible.</summary>
-    private async Task<OpenAiTokens> TokensAsync(CancellationToken ct, bool force = false)
+    private async Task<OpenAiTokens> TokensAsync(CancellationToken ct, string? rejectedAccessToken = null)
     {
         var tokens = OpenAiTokens.Parse(_vault.Get(_secretName))
             ?? throw new LlmException("Pas connecté à OpenAI : connecte ton compte ChatGPT dans les réglages.", authProblem: true);
-        if (!force && !tokens.NeedsRefresh(_clock())) return tokens;
+        if (rejectedAccessToken is null && !tokens.NeedsRefresh(_clock())) return tokens;
+
+        // Un compte peut être appelé en même temps par la génération, le test du compte et le rafraîchissement du catalogue.
+        // Les refresh tokens OAuth tournent : sérialiser leur renouvellement évite que deux requêtes consomment le même jeton.
+        var gate = RefreshGates.GetOrAdd(_secretName, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            tokens = await _auth.RefreshAsync(tokens, _clock(), ct).ConfigureAwait(false);
+            tokens = OpenAiTokens.Parse(_vault.Get(_secretName))
+                ?? throw new LlmException("Pas connecté à OpenAI : connecte ton compte ChatGPT dans les réglages.", authProblem: true);
+            // Une autre requête a déjà remplacé le jeton qui vient d'être refusé : réutiliser sa paire fraîche.
+            if (rejectedAccessToken is not null && !string.Equals(tokens.AccessToken, rejectedAccessToken, StringComparison.Ordinal)) return tokens;
+            // Une autre requête a peut-être renouvelé le jeton pendant qu'on attendait le verrou.
+            if (rejectedAccessToken is null && !tokens.NeedsRefresh(_clock())) return tokens;
+            try
+            {
+                tokens = await _auth.RefreshAsync(tokens, _clock(), ct).ConfigureAwait(false);
+            }
+            catch (AiAuthException ex)
+            {
+                throw new LlmException(ex.Message, authProblem: true);
+            }
+            _vault.Set(_secretName, tokens.Serialize());
+            return tokens;
         }
-        catch (AiAuthException ex)
+        finally
         {
-            throw new LlmException(ex.Message, authProblem: true);
+            gate.Release();
         }
-        _vault.Set(_secretName, tokens.Serialize());
-        return tokens;
     }
 
     /// <summary>
@@ -67,15 +87,19 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
             if (tokens.AccountId is { Length: > 0 } account) request.Headers.Add("chatgpt-account-id", account);
             request.Headers.Add("originator", "nemo-pc");
+            request.Headers.Add("version", CatalogClientVersion);
+            request.Headers.UserAgent.ParseAdd($"nemo-pc/{CatalogClientVersion}");
             using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (response.IsSuccessStatusCode) return OpenAiUsage.Summarize(body, _clock());
-            if ((int)response.StatusCode == 401 && attempt == 0)
+            var status = (int)response.StatusCode;
+            var error = LlmHttp.ErrorText(body, status);
+            if (attempt == 0 && IsExpiredToken(new LlmException(error, status, authProblem: true)))
             {
-                tokens = await TokensAsync(ct, force: true).ConfigureAwait(false);
+                tokens = await TokensAsync(ct, rejectedAccessToken: tokens.AccessToken).ConfigureAwait(false);
                 continue;
             }
-            throw new LlmException($"OpenAI : lecture du forfait impossible ({LlmHttp.ErrorText(body, (int)response.StatusCode)}).", (int)response.StatusCode, authProblem: (int)response.StatusCode is 401 or 403);
+            throw new LlmException($"OpenAI : lecture du forfait impossible ({error}).", status, authProblem: status is 401 or 403);
         }
     }
 
@@ -93,13 +117,21 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
         if (tokens.AccountId is { Length: > 0 } account) request.Headers.Add("chatgpt-account-id", account);
         request.Headers.Add("originator", "nemo-pc");
+        request.Headers.Add("version", CatalogClientVersion);
+        request.Headers.UserAgent.ParseAdd($"nemo-pc/{CatalogClientVersion}");
         using var response = await LlmHttp.SendStreamAsync(_http, request, "OpenAI", ct).ConfigureAwait(false);
         return ModelCatalogParser.OpenAi(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
     }
 
     /// <summary>Le serveur dit « jeton expiré » alors que la date lue dans le jeton paraît valide (constaté le 18/11/2026) : il faut le renouveler de force.</summary>
     internal static bool IsExpiredToken(LlmException ex) =>
-        ex.Status == 401 || ex.Message.Contains("expired", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("refresh", StringComparison.OrdinalIgnoreCase);
+        !IsApiKeyRejection(ex.Message) &&
+        (ex.Status == 401 || ex.Message.Contains("expired", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("refresh", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsApiKeyRejection(string message) =>
+        message.Contains("invalid_api_key", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("api_key_invalid", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("incorrect api key", StringComparison.OrdinalIgnoreCase);
 
     public async IAsyncEnumerable<LlmEvent> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken ct = default)
     {
@@ -110,6 +142,8 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
             m.Headers.Authorization = new AuthenticationHeaderValue("Bearer", t.AccessToken);
             if (t.AccountId is { Length: > 0 } account) m.Headers.Add("chatgpt-account-id", account);
             m.Headers.Add("originator", "nemo-pc");
+            m.Headers.Add("version", CatalogClientVersion);
+            m.Headers.UserAgent.ParseAdd($"nemo-pc/{CatalogClientVersion}");
             m.Headers.Add("OpenAI-Beta", "responses=experimental");
             m.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
             return m;
@@ -125,7 +159,7 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
         catch (LlmException ex) when (IsExpiredToken(ex))
         {
             // Un seul renouvellement forcé, puis un nouvel essai : sans lui, le compte restait « token expired » à chaque appel.
-            tokens = await TokensAsync(ct, force: true).ConfigureAwait(false);
+            tokens = await TokensAsync(ct, rejectedAccessToken: tokens.AccessToken).ConfigureAwait(false);
             using var second = MakeMessage(tokens);
             response = await LlmHttp.SendStreamAsync(_http, second, "OpenAI", ct).ConfigureAwait(false);
         }
