@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace NemoPc.Core.Ai;
 
@@ -106,6 +107,7 @@ public static class Sse
 internal static class LlmHttp
 {
     public static readonly JsonSerializerOptions Json = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly Regex ApiKey = new(@"\bsk-[A-Za-z0-9_-]{8,}\b", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>Envoie la requête en flux ; une réponse d'erreur devient une <see cref="LlmException"/> lisible (401/403 = problème de connexion).</summary>
     public static async Task<HttpResponseMessage> SendStreamAsync(HttpClient http, HttpRequestMessage request, string who, CancellationToken ct)
@@ -122,12 +124,16 @@ internal static class LlmHttp
         if (response.IsSuccessStatusCode) return response;
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         var status = (int)response.StatusCode;
+        var detail = ErrorText(body, status);
+        var requestId = response.Headers.TryGetValues("x-request-id", out var requestIds) ? requestIds.FirstOrDefault() : null;
+        if (requestId is null && response.Headers.TryGetValues("x-openai-request-id", out requestIds)) requestId = requestIds.FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(requestId)) detail += $" (référence {requestId})";
         response.Dispose();
         // Gemini répond 400 (et non 401) pour une clé invalide : on reconnaît aussi son code d'erreur.
         var badKey = status is 401 or 403 || body.Contains("API_KEY_INVALID", StringComparison.Ordinal);
         var usage = UsageLimit.Parse(body);
         if (usage is not null) throw new LlmException($"{who} : {usage.Message}", status, authProblem: false, usage.ResetsIn);
-        throw new LlmException($"{who} : {ErrorText(body, status)}", status, authProblem: badKey);
+        throw new LlmException($"{who} : {detail}", status, authProblem: badKey);
     }
 
     /// <summary>Le message d'erreur d'un corps JSON ({"error":{"message":…}} ou {"detail":…}), sinon le code HTTP.</summary>
@@ -141,15 +147,22 @@ internal static class LlmHttp
             {
                 if (root.TryGetProperty("error", out var error))
                 {
-                    if (error.ValueKind == JsonValueKind.String) return error.GetString()!;
-                    if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String) return m.GetString()!;
+                    if (error.ValueKind == JsonValueKind.String) return Redact(error.GetString()!);
+                    if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String)
+                    {
+                        var message = m.GetString()!;
+                        var code = error.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+                        return Redact(string.IsNullOrWhiteSpace(code) ? message : $"{message} (code {code})");
+                    }
                 }
-                if (root.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String) return detail.GetString()!;
+                if (root.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String) return Redact(detail.GetString()!);
             }
         }
         catch (JsonException)
         {
         }
-        return $"erreur HTTP {status}";
+        return Redact($"erreur HTTP {status}");
     }
+
+    private static string Redact(string text) => ApiKey.Replace(text, "sk-[masqué]");
 }
