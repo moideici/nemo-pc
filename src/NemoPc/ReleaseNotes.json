@@ -6,7 +6,7 @@
     "highlights": [
       { "icon": "●", "title": "Moins d'attente quand Nemo est indisponible", "text": "Une seule courte reprise réseau avant de signaler le problème." },
       { "icon": "●", "title": "Corrections ciblées", "text": "Si le contrôle refuse un brouillon, l'IA ne renvoie que les champs à corriger au lieu de réécrire toute la séance." },
-      { "icon": "●", "title": "Un écran plus lisible", "text": "Tu vois les étapes et les résultats sans le long texte JSON qui défile. Les journaux masquent les jetons d'accès." }
+      { "icon": "●", "title": "Un écran plus lisible", "text": "Tu vois les étapes et les résultats sans le long texte JSON qui défile. Les journaux masquent les jetons d'accès et nettoient l'historique local au premier lancement." }
     ]
   },
   {
