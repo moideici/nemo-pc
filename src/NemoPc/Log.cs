@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace NemoPc;
 
 /// <summary>Journal minimal dans un fichier (l'app n'a pas de console) — la seule façon de comprendre après coup ce qui s'est passé pendant un créneau.</summary>
@@ -17,6 +19,7 @@ internal static class Log
 
     private static void Write(string level, string message)
     {
+        message = RedactSecrets(message);
         try
         {
             lock (Gate)
@@ -44,5 +47,22 @@ internal static class Log
             }
             catch { /* plus rien à faire */ }
         }
+    }
+
+    private static readonly Regex QuerySecret = new(
+        "(?i)([?&](?:key|token|api[_-]?key|access[_-]?token|authorization)=)[^&#\\s]+",
+        RegexOptions.Compiled);
+    private static readonly Regex BearerSecret = new(
+        "(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*",
+        RegexOptions.Compiled);
+    private static readonly Regex NamedSecret = new(
+        "(?i)\\b(?:token|api[_-]?key|access[_-]?token)\\s*[:=]\\s*['\"]?[^&\\s,;'\"<>]+",
+        RegexOptions.Compiled);
+
+    internal static string RedactSecrets(string message)
+    {
+        var redacted = QuerySecret.Replace(message, "$1[redacted]");
+        redacted = BearerSecret.Replace(redacted, "Bearer [redacted]");
+        return NamedSecret.Replace(redacted, "token=[redacted]");
     }
 }

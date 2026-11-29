@@ -58,9 +58,15 @@ public sealed class StreamPreview
         {
             if (text.Length > 0) text.Append("\n\n");
             if (segment.Tool is null) { text.Append(segment.Raw.ToString().Trim()); continue; }
-            var body = ReadableStrings(segment.Raw.ToString());
             text.Append("▸ ").Append(Label(segment.Tool));
-            if (body.Length > 0) text.Append('\n').Append(body);
+            // The publish payload is the entire session JSON. Showing it live makes it look like the
+            // student must rewrite or type the session, and causes the preview to redraw thousands of
+            // characters repeatedly. The feed already reports validation and publication outcomes.
+            if (segment.Tool is not ("publish_session" or "publish_exercise"))
+            {
+                var body = ReadableStrings(segment.Raw.ToString());
+                if (body.Length > 0) text.Append('\n').Append(body);
+            }
         }
         var all = text.ToString();
         return all.Length <= maxChars ? all : "…" + all[^maxChars..];
@@ -68,7 +74,8 @@ public sealed class StreamPreview
 
     public static string Label(string tool) => tool switch
     {
-        "publish_session" or "publish_exercise" => "Écriture de ta séance",
+        "publish_session" or "publish_exercise" => "Préparation du brouillon de séance",
+        "edit_session_draft" => "Correction ciblée du brouillon",
         "create_followup_exercise" => "Écriture d'un exercice de rattrapage",
         "wait_for_result" => "Attente de ton résultat",
         "suggest_focus" or "suggest_daily_review" or "get_stats" or "get_grades" or "list_homework" or "get_agenda" or "get_profile" => "Lecture de ton suivi",

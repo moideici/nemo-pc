@@ -12,8 +12,10 @@ public static class SessionBuildAgent
         "Tu es l'assistant de révision de Nemo, l'application d'un élève. Tu disposes des outils du serveur Nemo (cours, agenda, devoirs, notes, publication de séances). " +
         "Suis à la lettre la demande de l'élève et les consignes que renvoient les outils : elles décident du contenu, de la forme et de la durée de la séance. " +
         "Personne ne répond à tes questions : travaille seul jusqu'au bout, sans demander de confirmation. " +
-        "Méthode : 1) appelle le brief prepare_… demandé ; 2) rédige toute la séance ; 3) appelle publish_session avec dryRun:true : si la réponse liste des problèmes, corrige-les TOUS d'un coup puis refais la vérification ; " +
-        "4) quand la vérification passe, fais UN SEUL appel publish_session sans dryRun, avec exactement la même séance. " +
+        "Méthode : 1) appelle le brief prepare_… demandé ; 2) rédige toute la séance ; 3) appelle publish_session avec dryRun:true. " +
+        "Si la vérification refuse le brouillon, appelle edit_session_draft avec seulement les corrections utiles (JSON Pointer vers les champs concernés), puis vérifie à nouveau ; ne renvoie pas toute la séance. " +
+        "Quand une vérification passe, appelle edit_session_draft avec changes:[] et dryRun:false pour publier le brouillon déjà vérifié. " +
+        "Si aucun brouillon n'est disponible, utilise publish_session normalement. " +
         "Nemo ne voit que le TOUT PREMIER contenu publié : ne publie jamais deux fois. " +
         "N'écris pas la séance dans ta réponse : publie-la. Réponds en français, en une ou deux phrases quand tu as fini.";
 
@@ -36,9 +38,9 @@ public static class SessionBuildAgent
     /// <summary>Le modèle s'arrête parfois en « attendant une confirmation » sans avoir publié (constaté : « s'est arrêté sans terminer sa tâche ») : on le relance.</summary>
     public const string PublishNudge = "Tu n'as rien publié. Ne pose pas de question : termine maintenant. Si besoin, appelle publish_session avec dryRun:true pour vérifier, puis fais UN SEUL appel de publication avec la séance complète. N'écris pas la séance dans ta réponse.";
     /// <summary>La vérification (dryRun) a PASSÉ mais rien n'est publié : il ne reste qu'à publier.</summary>
-    public const string PublishAfterDryRunNudge = "La vérification (dryRun) est passée mais rien n'est publié : publie maintenant, avec UN SEUL appel publish_session SANS dryRun et exactement la même séance. Ne pose pas de question.";
+    public const string PublishAfterDryRunNudge = "La vérification (dryRun) est passée mais rien n'est publié : appelle edit_session_draft avec changes:[] et dryRun:false pour publier le brouillon déjà vérifié. Ne renvoie pas la séance entière.";
     /// <summary>La vérification a REFUSÉ la séance : corriger tout, puis publier.</summary>
-    public const string FixRefusalNudge = "La vérification a refusé ta séance et rien n'est publié. Relis la liste des problèmes (une ligne par problème, numérotés dans l'ordre où tu as envoyé les étapes), corrige-les TOUS d'un coup, puis appelle publish_session (avec dryRun:true une fois si tu veux, puis sans dryRun) avec la séance complète corrigée. Ne pose pas de question.";
+    public const string FixRefusalNudge = "La vérification a refusé ta séance et rien n'est publié. Relis la liste des problèmes, corrige-les TOUS d'un coup avec edit_session_draft et des JSON Pointers ciblés (pas besoin de renvoyer les autres étapes), puis vérifie à nouveau. Quand c'est accepté, publie avec edit_session_draft changes:[] dryRun:false. Ne pose pas de question.";
     /// <summary>La réponse du modèle a été coupée (trop longue) : une séance plus courte.</summary>
     public const string TruncatedNudge = "Ta dernière réponse a été coupée parce qu'elle était trop longue et rien n'est publié. Écris une séance plus compacte (moins d'étapes, énoncés plus courts) et publie-la maintenant avec UN SEUL appel publish_session.";
     public const string ScanNudge = "Tu n'as pas terminé la tâche. Termine maintenant en appelant finish_exam_scan avec ce que tu as trouvé.";

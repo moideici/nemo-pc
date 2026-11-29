@@ -62,6 +62,7 @@ public sealed class GenerationFeed
         "prepare_restart" => "Prépare la reprise",
         "get_format_doc" => "Lit les règles d'un format d'exercice",
         "publish_session" => "Publie la séance",
+        "edit_session_draft" => "Corrige les champs refusés",
         "publish_exercise" => "Publie l'exercice",
         "finish_exam_scan" => "Termine la recherche de contrôles",
         _ when tool.StartsWith("read_", StringComparison.Ordinal) => "Lit tes cours",

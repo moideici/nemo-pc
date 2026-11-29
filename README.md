@@ -1,6 +1,6 @@
 # nemo-pc
 
-Dernière mise à jour: 28/11/2026 (génération limitée à une requête par profil entre appareils ; Jacob peut modifier un fichier texte sur confirmation)
+Dernière mise à jour: 29/11/2026 (reprises Nemo plus courtes, correction ciblée des brouillons, secrets masqués dans les journaux)
 
 ## Sommaire
 
@@ -581,6 +581,8 @@ Depuis les changements du 25/10, **un seul appareil prépare la session du crén
 Une séance se prépare **toute seule, sans fenêtre**, par l'IA connectée à l'app, pendant que tu utilises ton PC. Origine : séances précédentes où la génération passait par le
 site de Claude (« commande absente, j'utilise le repli », brief lu par tranches, `publish_session` refusé par les réglages de permissions de Claude → séance écrite mais jamais
 publiée, corrections IA « l'IA n'a pas répondu »). Le chemin natif n'ouvre aucune page et n'a pas ces refus ; il est maintenant le chemin par défaut.
+
+Pendant la génération, l'écran indique les étapes et les résultats de vérification sans faire défiler tout le JSON du brouillon. Après un refus, l'IA corrige seulement les champs concernés avec `edit_session_draft`, puis publie le brouillon vérifié sans le renvoyer en entier. Si Nemo ne répond pas, l'app ne fait qu'une courte reprise (3 s), puis affiche l'échec au lieu d'attendre près d'une minute. Le journal donne aussi la durée totale et le temps passé dans chaque étape. Les nouveaux messages masquent les jetons trouvés dans les URL, les en-têtes et les erreurs.
 
 ```
 déclencheur                                   qui construit                       résultat

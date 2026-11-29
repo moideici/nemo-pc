@@ -142,7 +142,7 @@ public sealed record RetryDecision(RetryAction Action, TimeSpan Delay = default,
 /// <summary>
 /// La règle des reprises, écrite une fois et testée : pannes passagères (3 essais, 6 s puis 15 s), limite de débit (on attend le délai annoncé,
 /// 2 minutes au plus), brief trop gros (UN essai en version réduite), modèle arrêté sans publier (UN nouvel essai à neuf), serveur Nemo injoignable
-/// (3 essais espacés : changer de modèle n'y change rien), connexion refusée (on passe au fournisseur suivant, ou on s'arrête si c'est Nemo qui refuse).
+/// (une reprise après 3 s : changer de modèle n'y change rien), connexion refusée (on passe au fournisseur suivant, ou on s'arrête si c'est Nemo qui refuse).
 /// </summary>
 public static class BuildRetryPolicy
 {
@@ -177,8 +177,8 @@ public static class BuildRetryPolicy
                     ? new RetryDecision(RetryAction.RetrySame, TimeSpan.FromSeconds(2), Why: "le modèle n'a pas publié : nouvel essai à neuf")
                     : new RetryDecision(RetryAction.NextProvider, Why: "le modèle n'a pas publié");
             case BuildFailureKind.NemoUnreachable:
-                return triesAtProvider < 4
-                    ? new RetryDecision(RetryAction.RetrySame, TimeSpan.FromSeconds(triesAtProvider switch { 1 => 5, 2 => 15, _ => 30 }), Why: "serveur Nemo injoignable")
+                return triesAtProvider < 2
+                    ? new RetryDecision(RetryAction.RetrySame, TimeSpan.FromSeconds(3), Why: "serveur Nemo injoignable")
                     : new RetryDecision(RetryAction.Abort, Why: "serveur Nemo toujours injoignable");
             case BuildFailureKind.NemoAuth:
                 return new RetryDecision(RetryAction.Abort, Why: "connexion à Nemo refusée");

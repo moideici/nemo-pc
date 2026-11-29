@@ -11,6 +11,8 @@ public static class GenerationStages
 
     public static (GenerationStage Stage, string Text) FromTool(string tool, string? argumentsJson)
     {
+        if (tool == "edit_session_draft")
+            return PublishDetector.IsDryRun(argumentsJson) ? (GenerationStage.Checking, "vérification des corrections…") : (GenerationStage.Publishing, "publication de la séance vérifiée…");
         if (PublishDetector.IsPublishTool(tool))
             return PublishDetector.IsDryRun(argumentsJson) ? (GenerationStage.Checking, "vérification de la séance…") : (GenerationStage.Publishing, "publication…");
         if (tool.StartsWith("prepare_", StringComparison.Ordinal)) return (GenerationStage.Reading, "lecture de tes cours et de tes erreurs…");

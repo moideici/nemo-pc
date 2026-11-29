@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-11-29-generation-plus-rapide",
+    "date": "2026-11-29",
+    "title": "La génération est plus claire et plus rapide",
+    "highlights": [
+      { "icon": "●", "title": "Moins d'attente quand Nemo est indisponible", "text": "Une seule courte reprise réseau avant de signaler le problème." },
+      { "icon": "●", "title": "Corrections ciblées", "text": "Si le contrôle refuse un brouillon, l'IA ne renvoie que les champs à corriger au lieu de réécrire toute la séance." },
+      { "icon": "●", "title": "Un écran plus lisible", "text": "Tu vois les étapes et les résultats sans le long texte JSON qui défile. Les journaux masquent les jetons d'accès." }
+    ]
+  },
+  {
     "id": "2026-11-25-jacob-devoirs",
     "date": "2026-11-25",
     "title": "Jacob, ton mode Devoirs",

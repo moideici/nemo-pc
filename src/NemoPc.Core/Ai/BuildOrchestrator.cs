@@ -95,7 +95,7 @@ public sealed class BuildOrchestrator
                         _changed?.Invoke();
                     }, ct,
                     scan ? SessionBuildAgent.ScanSystemPrompt : null, scan ? SessionBuildAgent.IsScanDoneTool : null,
-                    scan ? SessionBuildAgent.ScanNudge : null, new BuildGuardOptions(scan ? null : slot, Compact: compact)).ConfigureAwait(false);
+                    scan ? SessionBuildAgent.ScanNudge : null, new BuildGuardOptions(scan ? null : slot, Compact: compact, EnableDraftEdits: !scan)).ConfigureAwait(false);
 
                 if (result.Published)
                 {
