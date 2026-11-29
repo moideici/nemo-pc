@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace NemoPc;
 
 /// <summary>Journal minimal dans un fichier (l'app n'a pas de console) — la seule façon de comprendre après coup ce qui s'est passé pendant un créneau.</summary>
@@ -8,6 +10,7 @@ internal static class Log
 
     /// <summary>Les dernières erreurs et avertissements (en mémoire, 40 au plus) : la page Diagnostic des réglages les montre sans ouvrir le fichier.</summary>
     private static readonly Queue<string> RecentLines = new();
+    private static bool ExistingLogsSanitized;
 
     public static IReadOnlyList<string> Recent { get { lock (Gate) return RecentLines.ToList(); } }
 
@@ -17,10 +20,16 @@ internal static class Log
 
     private static void Write(string level, string message)
     {
+        message = RedactSecrets(message);
         try
         {
             lock (Gate)
             {
+                if (!ExistingLogsSanitized)
+                {
+                    SanitizeExistingLogs();
+                    ExistingLogsSanitized = true;
+                }
                 if (level != "INFO")
                 {
                     var first = message.Split('\n')[0];
@@ -43,6 +52,38 @@ internal static class Log
                     $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {level} {message} [journal principal illisible : {ex.GetType().Name} {ex.Message}]{Environment.NewLine}");
             }
             catch { /* plus rien à faire */ }
+        }
+    }
+
+    private static readonly Regex QuerySecret = new(
+        "(?i)([?&](?:key|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret|auth|authorization)=)[^&#\\s]+",
+        RegexOptions.Compiled);
+    private static readonly Regex BearerSecret = new(
+        "(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*",
+        RegexOptions.Compiled);
+    private static readonly Regex NamedSecret = new(
+        "(?i)\\b(?:token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret)\\s*[:=]\\s*['\"]?[^&\\s,;'\"<>]+",
+        RegexOptions.Compiled);
+
+    internal static string RedactSecrets(string message)
+    {
+        var redacted = QuerySecret.Replace(message, "$1[redacted]");
+        redacted = BearerSecret.Replace(redacted, "Bearer [redacted]");
+        return NamedSecret.Replace(redacted, "token=[redacted]");
+    }
+
+    private static void SanitizeExistingLogs()
+    {
+        foreach (var path in new[] { AppPaths.LogFile, AppPaths.LogFile + ".old", Path.Combine(Path.GetTempPath(), "nemo-pc-secours.log") })
+        {
+            try
+            {
+                if (!File.Exists(path)) continue;
+                var content = File.ReadAllText(path);
+                var sanitized = RedactSecrets(content);
+                if (!string.Equals(content, sanitized, StringComparison.Ordinal)) File.WriteAllText(path, sanitized);
+            }
+            catch { /* Le nettoyage de l'historique ne doit pas empêcher le journal courant de fonctionner. */ }
         }
     }
 }

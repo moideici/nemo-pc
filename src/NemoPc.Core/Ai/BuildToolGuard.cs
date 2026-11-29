@@ -166,7 +166,7 @@ public static class JsonShrinker
 /// <param name="MaxResultChars">Au-delà, un résultat est réduit (un brief fait au plus ~120 000 caractères côté serveur).</param>
 /// <param name="TotalBudgetChars">Cumul des résultats lus : au-delà, les résultats suivants sont réduits à <paramref name="LateResultChars"/>.</param>
 /// <param name="Compact">Version réduite (après un « trop volumineux ») : plafonds divisés.</param>
-public sealed record BuildGuardOptions(string? Slot = null, int MaxResultChars = 130_000, int TotalBudgetChars = 420_000, int LateResultChars = 14_000, bool Compact = false)
+public sealed record BuildGuardOptions(string? Slot = null, int MaxResultChars = 130_000, int TotalBudgetChars = 420_000, int LateResultChars = 14_000, bool Compact = false, bool EnableDraftEdits = true)
 {
     public int EffectiveMaxResult => Compact ? Math.Min(MaxResultChars, 55_000) : MaxResultChars;
     public int EffectiveTotal => Compact ? Math.Min(TotalBudgetChars, 200_000) : TotalBudgetChars;
@@ -183,12 +183,18 @@ public sealed record BuildGuardOptions(string? Slot = null, int MaxResultChars =
 /// </summary>
 public sealed class BuildToolGuard : IToolSource
 {
+    private const string EditDraftToolName = "edit_session_draft";
+    private static readonly LlmTool EditDraftTool = new(EditDraftToolName,
+        "Après un refus de vérification, modifie seulement les champs concernés du brouillon déjà envoyé. `changes` contient des opérations JSON Pointer : `set` remplace/crée un champ, `remove` le supprime, `append` ajoute à un tableau. Par exemple {\"op\":\"set\",\"path\":\"/items/2/title\",\"value\":\"Titre corrigé\"}. Pour une valeur non textuelle, passe sa représentation JSON en texte (ex. \"30\" pour un nombre, ou `{\\\"a\\\":1}` pour un objet). Laisse `dryRun` à true pour vérifier (défaut) ; après une vérification acceptée, rappelle cet outil avec `changes:[]` et `dryRun:false` pour publier le brouillon corrigé sans le renvoyer.",
+        """{"type":"object","properties":{"changes":{"type":"array","items":{"type":"object","properties":{"op":{"type":"string","enum":["set","remove","append"]},"path":{"type":"string"},"value":{"type":"string","description":"Valeur texte ; pour un nombre ou un objet, écrire sa représentation JSON."}},"required":["op","path"]}},"dryRun":{"type":"boolean"}},"required":["changes"]}""");
+
     private readonly IToolSource _inner;
     private readonly BuildGuardOptions _options;
     private readonly Action<string>? _note;
     private int _totalChars;
     private bool _slotRejected;
     private int _consecutiveTransportFailures;
+    private JsonObject? _sessionDraft;
 
     public BuildToolGuard(IToolSource inner, BuildGuardOptions options, Action<string>? note = null)
     {
@@ -204,11 +210,13 @@ public sealed class BuildToolGuard : IToolSource
     public bool LastDryRunOk { get; private set; }
     /// <summary>Le serveur Nemo est injoignable (ou refuse l'app) au point d'arrêter la construction : la cause, classée.</summary>
     public BuildFailure? FatalFailure { get; private set; }
-    public IReadOnlyList<LlmTool> Tools => _inner.Tools;
-    public bool Owns(string toolName) => _inner.Owns(toolName);
+    public IReadOnlyList<LlmTool> Tools => _options.EnableDraftEdits ? [.. _inner.Tools, EditDraftTool] : _inner.Tools;
+    public bool Owns(string toolName) => toolName == EditDraftToolName || _inner.Owns(toolName);
 
     public async Task<ToolOutcome> CallAsync(string toolName, string argumentsJson, CancellationToken ct)
     {
+        if (toolName == EditDraftToolName) return await EditDraftAsync(argumentsJson, ct).ConfigureAwait(false);
+
         var isPublish = PublishDetector.IsPublishTool(toolName);
         // Erreurs de forme courantes des petits modèles, corrigées ici plutôt que refusées : « items » écrit comme un texte JSON, « dryRun » comme le texte « true ».
         if (isPublish && NormalizeArguments(argumentsJson) is { } fixedArguments) argumentsJson = fixedArguments;
@@ -222,6 +230,8 @@ public sealed class BuildToolGuard : IToolSource
             argumentsJson = withSlot;
             injected = true;
         }
+
+        if (toolName == "publish_session" && dry) _sessionDraft = ParseObjectClone(argumentsJson);
 
         ToolOutcome outcome;
         try
@@ -272,6 +282,158 @@ public sealed class BuildToolGuard : IToolSource
                 break;
         }
         return outcome;
+    }
+
+    private async Task<ToolOutcome> EditDraftAsync(string argumentsJson, CancellationToken ct)
+    {
+        if (_sessionDraft is null)
+            return new ToolOutcome("Aucun brouillon de séance vérifié n'est disponible. Appelle d'abord publish_session avec dryRun:true.", IsError: true);
+
+        JsonObject request;
+        try { request = JsonNode.Parse(argumentsJson) as JsonObject ?? throw new JsonException(); }
+        catch (JsonException) { return new ToolOutcome("Les corrections doivent être un objet JSON valide.", IsError: true); }
+
+        if (request["changes"] is not JsonArray changes)
+            return new ToolOutcome("Il faut fournir changes sous forme de tableau.", IsError: true);
+
+        var draft = (JsonObject)_sessionDraft.DeepClone();
+        try
+        {
+            foreach (var change in changes)
+            {
+                if (change is not JsonObject operation) throw new InvalidOperationException("Chaque correction doit être un objet.");
+                ApplyDraftChange(draft, operation);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or JsonException or FormatException or IndexOutOfRangeException)
+        {
+            return new ToolOutcome("Correction non appliquée : " + ex.Message, IsError: true);
+        }
+
+        var dry = request["dryRun"]?.GetValue<bool>() ?? true;
+        if (!dry && Published)
+            return new ToolOutcome("La séance est déjà publiée ; aucune autre publication n'a été lancée.", IsError: true);
+
+        draft["dryRun"] = dry;
+        var injected = false;
+        if (_options.Slot is { Length: > 0 } slot && !_slotRejected && TryAddSlot(draft.ToJsonString(), slot) is { } withSlot)
+        {
+            draft = ParseObjectClone(withSlot)!;
+            injected = true;
+        }
+
+        ToolOutcome outcome;
+        try
+        {
+            outcome = await _inner.CallAsync("publish_session", draft.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), ct).ConfigureAwait(false);
+            _consecutiveTransportFailures = 0;
+        }
+        catch (LlmException ex) when (BuildFailure.IsNemoMessage(ex.Message))
+        {
+            var failure = BuildFailure.FromLlm(ex);
+            if (failure.Kind == BuildFailureKind.NemoAuth || ++_consecutiveTransportFailures >= 2)
+            {
+                FatalFailure = failure;
+                throw new FatalToolException(ex.Message, ex);
+            }
+            return new ToolOutcome(dry ? $"{ex.Message}. Réessaie cette vérification." : $"{ex.Message}. La séance a peut-être été publiée malgré tout : vérifie list_recent_exercises avant toute nouvelle publication.", IsError: true);
+        }
+
+        _sessionDraft = (JsonObject)draft.DeepClone();
+        switch (PublishDetector.Classify("publish_session", draft.ToJsonString(), !outcome.IsError, outcome.Text))
+        {
+            case PublishKind.DryRunOk:
+                LastDryRunOk = true;
+                break;
+            case PublishKind.DryRunRefused:
+                LastDryRunOk = false;
+                DryRunsRefused++;
+                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+                break;
+            case PublishKind.Published:
+                Published = true;
+                PublishedUrl = PublishDetector.UrlOf(outcome.Text) ?? PublishedUrl;
+                break;
+            case PublishKind.Refused:
+                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+                break;
+        }
+        return outcome;
+    }
+
+    private static JsonObject? ParseObjectClone(string json)
+    {
+        try { return JsonNode.Parse(json) is JsonObject node ? (JsonObject)node.DeepClone() : null; }
+        catch (JsonException) { return null; }
+    }
+
+    private static void ApplyDraftChange(JsonObject draft, JsonObject operation)
+    {
+        var op = operation["op"]?.GetValue<string>();
+        var path = operation["path"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/') || path == "/") throw new InvalidOperationException("path doit être un JSON Pointer vers un champ ou un élément existant.");
+        var parts = path[1..].Split('/').Select(part => part.Replace("~1", "/").Replace("~0", "~")).ToArray();
+        JsonNode current = draft;
+        for (var i = 0; i < parts.Length - 1; i++)
+            current = current switch
+            {
+                JsonObject obj when obj[parts[i]] is { } child => child,
+                JsonArray array when int.TryParse(parts[i], out var index) && index >= 0 && index < array.Count && array[index] is { } child => child,
+                _ => throw new InvalidOperationException($"Chemin introuvable : {path}")
+            };
+
+        var key = parts[^1];
+        switch (op)
+        {
+            case "set":
+                if (!operation.ContainsKey("value")) throw new InvalidOperationException("set exige value.");
+                SetAt(current, key, PrepareValue(operation["value"], GetAt(current, key)));
+                break;
+            case "remove":
+                RemoveAt(current, key);
+                break;
+            case "append":
+                if (current is not JsonObject parent || parent[key] is not JsonArray target || !operation.ContainsKey("value")) throw new InvalidOperationException("append exige un chemin vers un tableau et value.");
+                target.Add(PrepareValue(operation["value"], target.Count > 0 ? target[0] : null));
+                break;
+            default:
+                throw new InvalidOperationException("op doit être set, remove ou append.");
+        }
+    }
+
+    private static void SetAt(JsonNode parent, string key, JsonNode? value)
+    {
+        if (parent is JsonObject obj) { obj[key] = value; return; }
+        if (parent is JsonArray array && int.TryParse(key, out var index) && index >= 0 && index < array.Count) { array[index] = value; return; }
+        throw new InvalidOperationException("Le chemin set doit viser un champ ou un élément existant.");
+    }
+
+    private static JsonNode? GetAt(JsonNode parent, string key) => parent switch
+    {
+        JsonObject obj => obj[key],
+        JsonArray array when int.TryParse(key, out var index) && index >= 0 && index < array.Count => array[index],
+        _ => null
+    };
+
+    private static JsonNode? PrepareValue(JsonNode? value, JsonNode? template)
+    {
+        if (value is JsonValue scalar && scalar.TryGetValue<string>(out var text))
+        {
+            var templateIsString = template is JsonValue templateScalar && templateScalar.TryGetValue<string>(out _);
+            if (!templateIsString)
+            {
+                try { return JsonNode.Parse(text); }
+                catch (JsonException) { /* texte ordinaire : on le garde tel quel */ }
+            }
+        }
+        return value?.DeepClone();
+    }
+
+    private static void RemoveAt(JsonNode parent, string key)
+    {
+        if (parent is JsonObject obj && obj.Remove(key)) return;
+        if (parent is JsonArray array && int.TryParse(key, out var index) && index >= 0 && index < array.Count) { array.RemoveAt(index); return; }
+        throw new InvalidOperationException("Le chemin remove n'existe pas.");
     }
 
     /// <summary>Les arguments de publication avec <c>items</c> (texte JSON → tableau) et <c>dryRun</c> (« true »/« false » → booléen) corrigés, ou null si rien à corriger.</summary>

@@ -142,7 +142,7 @@ public sealed record RetryDecision(RetryAction Action, TimeSpan Delay = default,
 /// <summary>
 /// La règle des reprises, écrite une fois et testée : pannes passagères (3 essais, 6 s puis 15 s), limite de débit (on attend le délai annoncé,
 /// 2 minutes au plus), brief trop gros (UN essai en version réduite), modèle arrêté sans publier (UN nouvel essai à neuf), serveur Nemo injoignable
-/// (3 essais espacés : changer de modèle n'y change rien), connexion refusée (on passe au fournisseur suivant, ou on s'arrête si c'est Nemo qui refuse).
+/// (DNS invalide : arrêt immédiat ; autre panne réseau : 3 reprises espacées), connexion refusée (on passe au fournisseur suivant, ou on s'arrête si c'est Nemo qui refuse).
 /// </summary>
 public static class BuildRetryPolicy
 {
@@ -177,6 +177,7 @@ public static class BuildRetryPolicy
                     ? new RetryDecision(RetryAction.RetrySame, TimeSpan.FromSeconds(2), Why: "le modèle n'a pas publié : nouvel essai à neuf")
                     : new RetryDecision(RetryAction.NextProvider, Why: "le modèle n'a pas publié");
             case BuildFailureKind.NemoUnreachable:
+                if (IsDnsFailure(failure.Detail)) return new RetryDecision(RetryAction.Abort, Why: "adresse du serveur Nemo introuvable");
                 return triesAtProvider < 4
                     ? new RetryDecision(RetryAction.RetrySame, TimeSpan.FromSeconds(triesAtProvider switch { 1 => 5, 2 => 15, _ => 30 }), Why: "serveur Nemo injoignable")
                     : new RetryDecision(RetryAction.Abort, Why: "serveur Nemo toujours injoignable");
@@ -186,4 +187,11 @@ public static class BuildRetryPolicy
                 return new RetryDecision(RetryAction.NextProvider, Why: failure.Kind.ToString());
         }
     }
+
+    private static bool IsDnsFailure(string detail) =>
+        detail.Contains("Hôte inconnu", StringComparison.OrdinalIgnoreCase) ||
+        detail.Contains("No such host is known", StringComparison.OrdinalIgnoreCase) ||
+        detail.Contains("Name or service not known", StringComparison.OrdinalIgnoreCase) ||
+        detail.Contains("NameResolutionFailure", StringComparison.OrdinalIgnoreCase) ||
+        detail.Contains("getaddrinfo failed", StringComparison.OrdinalIgnoreCase);
 }

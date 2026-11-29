@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using NemoPc.Core.Ai;
 using NemoPc.Core.Api;
 using NemoPc.Core.Models;
@@ -229,6 +230,7 @@ internal static class AiRuntime
 internal sealed class NativeBuildRun : IDisposable
 {
     private readonly CancellationTokenSource _cts = new();
+    private readonly Stopwatch _duration = Stopwatch.StartNew();
     private readonly TaskCompletionSource<string> _failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<BuildOutcome> _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string _runId = "";
@@ -330,6 +332,8 @@ internal sealed class NativeBuildRun : IDisposable
     private async Task RunAsync(IReadOnlyList<BuildAttempt> attempts, string prompt, bool scan, string? slot)
     {
         var hub = GenerationStatusHub.Shared;
+        var stageDuration = Stopwatch.StartNew();
+        var lastStage = GenerationStage.Connecting;
         void OnSwitch(AiAccount account, string why)
         {
             Feed.Note(FeedKind.Switch, $"Compte « {account.Label} » ({account.Provider}) indisponible : {why} → compte suivant");
@@ -347,13 +351,19 @@ internal sealed class NativeBuildRun : IDisposable
                 changed: Changed,
                 progress: (stage, text, provider) =>
                 {
+                    if (!scan && stage != lastStage)
+                    {
+                        Log.Info($"Génération : étape {StageLabel(lastStage)} terminée en {stageDuration.Elapsed.TotalSeconds:0}s.");
+                        lastStage = stage;
+                        stageDuration.Restart();
+                    }
                     ProviderLabel = provider;
                     hub.Update(_runId, stage, text, provider);
                 });
             var outcome = await orchestrator.RunAsync(prompt, slot, scan, _cts.Token).ConfigureAwait(false);
             if (outcome.Published)
             {
-                Log.Info(scan ? "Tâche native terminée." : $"Construction native : séance publiée ({outcome.ProviderLabel}){(outcome.Url is null ? "" : ", " + outcome.Url)}.");
+                Log.Info(scan ? "Tâche native terminée." : $"Construction native : séance publiée ({outcome.ProviderLabel}){(outcome.Url is null ? "" : ", " + outcome.Url)}, durée {_duration.Elapsed:mm\\:ss}.");
                 if (scan) hub.Dismiss(_runId); else hub.Complete(_runId, outcome.Url);
                 _completed.TrySetResult(outcome);
                 return;
@@ -387,13 +397,23 @@ internal sealed class NativeBuildRun : IDisposable
     {
         var failure = outcome.Failure ?? new BuildFailure(BuildFailureKind.Unknown, "Le modèle n'a rien publié.");
         Failure = failure;
-        Log.Warn($"Construction native en échec ({ProviderLabel}) : {failure.Kind} — {failure.Detail}");
+        Log.Warn($"Construction native en échec ({ProviderLabel}) après {_duration.Elapsed:mm\\:ss} : {failure.Kind} — {failure.Detail}");
         Feed.Note(FeedKind.Fail, failure.UserMessage);
         Changed();
         GenerationStatusHub.Shared.Fail(_runId, failure);
         _completed.TrySetResult(outcome);
         _failed.TrySetResult(failure.Detail.Length > 0 ? failure.Detail : failure.UserMessage);
     }
+
+    private static string StageLabel(GenerationStage stage) => stage switch
+    {
+        GenerationStage.Connecting => "connexion",
+        GenerationStage.Reading => "lecture des cours",
+        GenerationStage.Writing => "rédaction",
+        GenerationStage.Checking => "vérification",
+        GenerationStage.Publishing => "publication",
+        _ => stage.ToString()
+    };
 
     public void Cancel()
     {
