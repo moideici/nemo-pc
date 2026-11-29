@@ -95,7 +95,7 @@ public sealed class GenerationFeed
         lock (_gate)
         {
             entries = _entries.ToList();
-            live = _live.Render(maxLiveChars).Trim();
+            live = _live.RenderForScreen(maxLiveChars).Trim();
         }
         var text = new StringBuilder();
         foreach (var entry in entries)

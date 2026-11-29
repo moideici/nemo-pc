@@ -51,18 +51,21 @@ public sealed class StreamPreview
         _openTool = null;
     }
 
-    public string Render(int maxChars = 8000)
+    public string Render(int maxChars = 8000) => RenderCore(maxChars, condensed: false);
+
+    /// <summary>Version destinée au lecteur : résume l'envoi du brouillon de séance au lieu d'afficher tout son JSON.</summary>
+    public string RenderForScreen(int maxChars = 3000) => RenderCore(maxChars, condensed: true);
+
+    private string RenderCore(int maxChars, bool condensed)
     {
         var text = new StringBuilder();
         foreach (var segment in _segments)
         {
             if (text.Length > 0) text.Append("\n\n");
             if (segment.Tool is null) { text.Append(segment.Raw.ToString().Trim()); continue; }
-            text.Append("▸ ").Append(Label(segment.Tool));
-            // The publish payload is the entire session JSON. Showing it live makes it look like the
-            // student must rewrite or type the session, and causes the preview to redraw thousands of
-            // characters repeatedly. The feed already reports validation and publication outcomes.
-            if (segment.Tool is not ("publish_session" or "publish_exercise"))
+            var isPublish = segment.Tool is "publish_session" or "publish_exercise";
+            text.Append("▸ ").Append(condensed && isPublish ? "Préparation du brouillon de séance" : Label(segment.Tool));
+            if (!condensed || !isPublish)
             {
                 var body = ReadableStrings(segment.Raw.ToString());
                 if (body.Length > 0) text.Append('\n').Append(body);
@@ -74,7 +77,7 @@ public sealed class StreamPreview
 
     public static string Label(string tool) => tool switch
     {
-        "publish_session" or "publish_exercise" => "Préparation du brouillon de séance",
+        "publish_session" or "publish_exercise" => "Écriture de ta séance",
         "edit_session_draft" => "Correction ciblée du brouillon",
         "create_followup_exercise" => "Écriture d'un exercice de rattrapage",
         "wait_for_result" => "Attente de ton résultat",
