@@ -50,6 +50,7 @@ public sealed class JacobEngine
     private readonly Dictionary<string, ReviewUi> _live = new();
     private readonly Dictionary<string, CancellationTokenSource> _reviewRuns = new();
     private CancellationTokenSource? _chatRun;
+    private string? _chatTaskId;
     private bool _chatBusy, _planBusy, _listBusy;
     private string? _notice;
 
@@ -99,13 +100,13 @@ public sealed class JacobEngine
         var view = View();
         lock (_gate)
         {
-            if ((_selected is null || view.Entries.All(e => e.Item.Id != _selected)) && view.Entries.FirstOrDefault(e => e.Status != HomeworkStatus.Done) is { } first) _selected = first.Item.Id;
+            if (_selected is not null && view.Entries.All(e => e.Item.Id != _selected)) _selected = null;
             var chat = _selected is not null && _chats.TryGetValue(_selected, out var messages) ? messages.ToList() : [];
             var layout = _layout();
             var look = _look();
             var unseen = view.Entries.Count(e => !_live.ContainsKey(e.Item.Id) && e.State.Review is { Result: not null, Seen: false });
             return JacobStateBuilder.Build(new JacobStateInput(_now(), view, _selected, chat, _assistant().Status(), _prefs(), layout.Mode, layout.CanHalf, layout.CanWorkshop, layout.Note, _hotkey(),
-                _chatBusy, _planBusy, _listBusy, _notice, new Dictionary<string, ReviewUi>(_live), unseen, look.Dark, look.Accent, look.Calm));
+                _chatBusy, _planBusy, _listBusy, _notice, new Dictionary<string, ReviewUi>(_live), unseen, look.Dark, look.Accent, look.Calm, _chatTaskId));
         }
     }
 
@@ -239,7 +240,11 @@ public sealed class JacobEngine
         try
         {
             var snapshot = await _homework.GetAsync(force, CancellationToken.None).ConfigureAwait(true);
-            lock (_gate) _snapshot = snapshot;
+            lock (_gate)
+            {
+                _snapshot = snapshot;
+                if (_selected is not null && snapshot.Items.All(item => item.Id != _selected)) _selected = null;
+            }
         }
         finally
         {
@@ -250,6 +255,7 @@ public sealed class JacobEngine
 
     private void Select(string id)
     {
+        if (Entry(id) is null) return;
         lock (_gate) _selected = id;
         var state = _store.Find(id);
         if (state?.Review is { Seen: false } review) _store.Update(id, t => t with { Review = review with { Seen = true } });
@@ -377,37 +383,46 @@ public sealed class JacobEngine
         if (Entry(id) is not { } entry) return;
         if (!JacobLadder.CanRequest(level, entry.State.Tried)) { SetNotice("Coche « J'ai essayé par moi-même » avant de demander une correction."); return; }
         if (Refuse(out var why)) { SetNotice(why); return; }
-        // La demande est tracée AVANT la réponse (palier 4 compris) : le journal dit ce que l'élève a demandé, même si l'IA échoue ensuite.
-        _store.Update(id, t => t with { Level = Math.Max(t.Level, level), Journal = Journal(t, "ladder", JacobLadder.JournalText(level)) });
-        Say(id, new JacobChatMessage(true, null, JacobLadder.Labels[level] + (level == 2 ? " (j'ai écrit ma réponse)" : "")));
-        await AskAsync(entry, JacobLadder.Message(level, entry.Item), $"Palier {level + 1}" + (level == 3 ? " · tracé dans le journal" : "")).ConfigureAwait(true);
+        if (!TryStartChat(id, out var cts)) return;
+        await AskAsync(entry, JacobLadder.Message(level, entry.Item), $"Palier {level + 1}" + (level == 3 ? " · tracé dans le journal" : ""), cts, () =>
+        {
+            // Tracé avant la réponse, même si l'IA échoue ensuite.
+            _store.Update(id, t => t with { Level = Math.Max(t.Level, level), Journal = Journal(t, "ladder", JacobLadder.JournalText(level)) });
+            Say(id, new JacobChatMessage(true, null, JacobLadder.Labels[level] + (level == 2 ? " (j'ai écrit ma réponse)" : "")));
+        }).ConfigureAwait(true);
     }
 
     private async Task ChatAsync(string id, string text)
     {
         if (Entry(id) is not { } entry) return;
         if (Refuse(out var why)) { SetNotice(why); return; }
-        Say(id, new JacobChatMessage(true, null, text));
-        await AskAsync(entry, text, null).ConfigureAwait(true);
+        if (!TryStartChat(id, out var cts)) return;
+        await AskAsync(entry, text, null, cts, () => Say(id, new JacobChatMessage(true, null, text))).ConfigureAwait(true);
     }
 
-    private async Task AskAsync(HomeworkEntry entry, string text, string? tag)
+    private bool TryStartChat(string id, out CancellationTokenSource cts)
     {
-        var id = entry.Item.Id;
-        CancellationTokenSource cts;
         lock (_gate)
         {
-            if (_chatBusy) return;
+            if (_chatBusy || _selected != id) { cts = null!; return false; }
             _chatBusy = true;
+            _chatTaskId = id;
             _notice = null;
             _chatRun = cts = new CancellationTokenSource();
+            return true;
         }
-        Raise();
+    }
+
+    private async Task AskAsync(HomeworkEntry entry, string text, string? tag, CancellationTokenSource cts, Action recordRequest)
+    {
+        var id = entry.Item.Id;
         var reply = new JacobChatMessage(false, tag, "");
         var wrote = false;
         var days = entry.Item.Due is { } due ? due.DayNumber - Today.DayNumber : 99;
         try
         {
+            recordRequest();
+            Raise();
             await _assistant().AskAsync(new JacobAsk(id, entry.Item, text, _studentName(), days <= 0), e =>
             {
                 switch (e)
@@ -416,8 +431,10 @@ public sealed class JacobEngine
                         lock (_gate)
                         {
                             var list = _chats[id];
-                            if (!wrote) { list.Add(reply with { Text = t.Text }); wrote = true; }
-                            else list[^1] = list[^1] with { Text = list[^1].Text + t.Text };
+                            var index = wrote ? list.FindIndex(m => ReferenceEquals(m, reply)) : -1;
+                            reply = reply with { Text = index < 0 ? t.Text : reply.Text + t.Text };
+                            if (index < 0) { list.Add(reply); wrote = true; }
+                            else list[index] = reply;
                         }
                         ChatChanged?.Invoke(id);
                         break;
@@ -430,7 +447,7 @@ public sealed class JacobEngine
         }
         catch (OperationCanceledException)
         {
-            Say(id, new JacobChatMessage(false, null, "Arrêté."));
+            Say(id, new JacobChatMessage(false, null, "Réponse arrêtée. Choisis une aide ou écris un message pour reprendre."));
         }
         catch (LlmException ex)
         {
@@ -438,7 +455,7 @@ public sealed class JacobEngine
         }
         finally
         {
-            lock (_gate) { _chatBusy = false; _chatRun = null; }
+            lock (_gate) { _chatBusy = false; _chatRun = null; _chatTaskId = null; }
             cts.Dispose();
             Raise();
         }

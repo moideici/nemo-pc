@@ -50,6 +50,83 @@ internal static class HomeworkSamples
 public class JacobHomeworkTests
 {
     [Fact]
+    public async Task Le_devoir_est_choisi_explicitement_et_ne_change_pas_a_l_actualisation()
+    {
+        using var rig = new EngineRig();
+        await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        Assert.Null(rig.Engine.SelectedId);
+        Assert.Equal(JsonValueKind.Null, EngineRig.StateJson(rig.Engine).GetProperty("selected").ValueKind);
+        await rig.Engine.HandleAsync(new JacobCommand.Chat(rig.MathsId, "Aide-moi"));
+        Assert.Empty(rig.Assistant.Asks);
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.PhysiqueId));
+        await rig.Engine.HandleAsync(new JacobCommand.Select("inconnu"));
+        rig.Clock = rig.Clock.AddMinutes(1);
+        await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        Assert.Equal(rig.PhysiqueId, rig.Engine.SelectedId);
+        await rig.Engine.HandleAsync(new JacobCommand.Chat(rig.MathsId, "Mauvais devoir"));
+        Assert.Empty(rig.Assistant.Asks);
+        rig.Nemo.Json = """{"homework":[]}""";
+        rig.Clock = rig.Clock.AddMinutes(1);
+        await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        Assert.Equal(JsonValueKind.Null, EngineRig.StateJson(rig.Engine).GetProperty("selected").ValueKind);
+    }
+
+    [Fact]
+    public async Task Flux_arret_et_reprise_restent_lies_au_devoir_sans_fausse_demande_concurrente()
+    {
+        using var rig = new EngineRig();
+        await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.MathsId));
+        var chunk = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Assistant.OnAsk = async (_, report, ct) =>
+        {
+            report(new AgentText("Première "));
+            report(new AgentText("piste"));
+            chunk.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        };
+        var running = rig.Engine.HandleAsync(new JacobCommand.Ladder(rig.MathsId, 0));
+        await chunk.Task;
+        Assert.Equal("Première piste", rig.Engine.ChatOf(rig.MathsId).Last().Text);
+        Assert.Equal(rig.MathsId, EngineRig.StateJson(rig.Engine).GetProperty("busy").GetProperty("chatTaskId").GetString());
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.PhysiqueId));
+        await rig.Engine.HandleAsync(new JacobCommand.Ladder(rig.PhysiqueId, 1));
+        Assert.Equal(-1, rig.Store.Get(rig.PhysiqueId).Level);
+        Assert.Empty(rig.Engine.ChatOf(rig.PhysiqueId));
+        await rig.Engine.HandleAsync(new JacobCommand.Stop());
+        await running;
+        Assert.Contains("Réponse arrêtée", rig.Engine.ChatOf(rig.MathsId).Last().Text);
+        rig.Assistant.OnAsk = (_, report, _) => { report(new AgentText("Nouvelle piste")); return Task.CompletedTask; };
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.MathsId));
+        await rig.Engine.HandleAsync(new JacobCommand.Ladder(rig.MathsId, 1));
+        Assert.Equal("Nouvelle piste", rig.Engine.ChatOf(rig.MathsId).Last().Text);
+        Assert.Equal(1, rig.Store.Get(rig.MathsId).Level);
+        Assert.Equal(2, rig.Assistant.Asks.Count);
+    }
+
+    [Fact]
+    public async Task Un_message_intercale_ne_recoit_pas_la_suite_du_flux()
+    {
+        using var rig = new EngineRig();
+        await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.MathsId));
+        var next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Assistant.OnAsk = async (_, report, _) =>
+        {
+            report(new AgentText("Première "));
+            await next.Task;
+            report(new AgentText("piste"));
+        };
+        var running = rig.Engine.HandleAsync(new JacobCommand.Chat(rig.MathsId, "Aide-moi"));
+        rig.Engine.BridgeActivity("Site", "a reçu une information");
+        next.SetResult();
+        await running;
+        var chat = rig.Engine.ChatOf(rig.MathsId);
+        Assert.Contains(chat, m => m.Text == "Première piste");
+        Assert.Contains(chat, m => m.Tag == "Pont" && m.Text == "Site a reçu une information.");
+    }
+
+    [Fact]
     public void La_reponse_de_list_homework_se_lit_avec_ses_pieces_jointes_ses_dates_et_son_contenu_de_seance()
     {
         var parsed = HomeworkParser.Parse(HomeworkSamples.List());

@@ -193,6 +193,7 @@ public class JacobEngineTests
     {
         using var rig = new EngineRig();
         await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.MathsId));
 
         await rig.Engine.HandleAsync(new JacobCommand.Ladder(rig.MathsId, 3)); // sans « j'ai essayé »
         Assert.Empty(rig.Assistant.Asks);
@@ -309,6 +310,7 @@ public class JacobEngineTests
     {
         using var rig = new EngineRig();
         await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.MathsId));
         var gate = new TaskCompletionSource();
         rig.Assistant.Gate = gate.Task;
         rig.Assistant.OnReview = _ => ResultOf(GoodReview, new ReviewSource("fichier", "Fichier ouvert", "read", "Devoir.docx"));
@@ -406,6 +408,7 @@ public class JacobEngineTests
     {
         using var rig = new EngineRig();
         await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.MathsId));
         await rig.Engine.HandleAsync(new JacobCommand.Focus(rig.MathsId, 40 * 60));
         rig.Assistant.OnReview = _ => ResultOf(GoodReview);
         await rig.Engine.HandleAsync(new JacobCommand.Review(rig.MathsId));
@@ -462,6 +465,7 @@ public class JacobEngineTests
     {
         using var rig = new EngineRig();
         await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.MathsId));
         rig.Assistant.OnReview = _ => new ReviewOutcome(null, null, "Jacob n'a rien à relire : coche « Fichier ouvert » ou « Écran » dans l'en-tête.", "");
         await rig.Engine.HandleAsync(new JacobCommand.Review(rig.MathsId));
         await rig.WaitAsync(() => !rig.Engine.ReviewRunning(rig.MathsId));
@@ -516,13 +520,14 @@ public class JacobEngineTests
     {
         using var rig = new EngineRig();
         await rig.Engine.HandleAsync(new JacobCommand.Refresh());
+        await rig.Engine.HandleAsync(new JacobCommand.Select(rig.MathsId));
         rig.Assistant.OnAsk = async (ask, report, ct) => { report(new AgentText("début…")); await Task.Delay(Timeout.Infinite, ct); };
         var chat = rig.Engine.HandleAsync(new JacobCommand.Chat(rig.MathsId, "Aide-moi"));
         await rig.WaitAsync(() => rig.Engine.ChatBusy);
         await rig.Engine.HandleAsync(new JacobCommand.Stop());
         await chat;
         Assert.False(rig.Engine.ChatBusy);
-        Assert.Equal("Arrêté.", rig.Engine.ChatOf(rig.MathsId).Last().Text);
+        Assert.Contains("Réponse arrêtée", rig.Engine.ChatOf(rig.MathsId).Last().Text);
     }
 
     [Fact]

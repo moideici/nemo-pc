@@ -70,6 +70,22 @@ public class JacobPageTests
     }
 
     [Fact]
+    public void Le_contexte_la_prochaine_etape_et_l_arret_sont_accessibles_sans_annonces_a_chaque_fragment()
+    {
+        Assert.Contains("Devoir choisi : ", Js);
+        Assert.Contains("Prochaine étape : ", Js);
+        Assert.Contains("h.steps.find", Js);
+        Assert.Contains("data-act=\"choose\"", Js);
+        Assert.Contains("data-act=\"stop\"", Js);
+        Assert.Contains("aria-current=", Js);
+        Assert.Contains("id=\"work-heading\" tabindex=\"-1\"", Js);
+        Assert.Contains("id=\"chat-status\" class=\"sr-only\" role=\"status\"", Js);
+        Assert.DoesNotContain("id=\"msgs\" aria-live=", Js);
+        Assert.Contains("S.drafts[S.draftId]", Js);
+        Assert.Contains("st.busy.chatTaskId", Js);
+    }
+
+    [Fact]
     public void La_page_respecte_le_mode_reduire_les_animations()
     {
         Assert.Contains("body.classList.toggle(\"calm\"", Js);

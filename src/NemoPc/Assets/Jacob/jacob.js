@@ -51,7 +51,7 @@
   }
 
   // ------------------------------------------------------------------ état de la page
-  const S = { st: null, tab: "liste", menu: false, more: false, adding: false, editing: null, dismissed: "", chat: [], chatBusy: false, timer: { id: null, left: 0, total: 0, run: false, acc: 0 }, lastSel: null };
+  const S = { st: null, tab: "liste", menu: false, more: false, adding: false, editing: null, dismissed: "", chat: [], chatBusy: false, drafts: {}, draftId: null, pendingSelect: null, timer: { id: null, left: 0, total: 0, run: false, acc: 0 }, lastSel: null };
   const app = $("app");
   const tintOf = (t) => ' data-tint="' + esc(t || "autre") + '"';
   const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
@@ -66,16 +66,19 @@
   // ------------------------------------------------------------------ squelette (créé une fois : le champ de saisie garde ce qu'on y tape)
   app.innerHTML =
     '<div class="grip" id="grip" title="Tirer pour changer la largeur" aria-hidden="true"></div>' +
-    '<header class="pn-h" id="hdr"></header><div class="pop" id="pop" hidden></div><div id="notice"></div>' +
+    '<header class="pn-h" id="hdr"></header><div class="pop" id="pop" hidden></div><div id="notice"></div><div class="context" id="context" aria-live="polite"></div>' +
     '<nav class="pn-tabs" id="tabs" aria-label="Sections"></nav>' +
     '<div class="pn-body"><section class="col col-list" id="c-list" aria-label="Devoirs"></section><section class="col col-work" id="c-work" aria-label="Devoir"></section>' +
-    '<section class="col col-chat" id="c-chat" aria-label="Aide de Jacob"><div class="chat-scroll" id="chat-scroll"><div id="chat-top"></div><div class="msgs" id="msgs" aria-live="polite"></div><div id="busy"></div></div>' +
+    '<section class="col col-chat" id="c-chat" aria-label="Aide de Jacob"><div class="chat-scroll" id="chat-scroll"><div id="chat-top"></div><div class="msgs" id="msgs" aria-label="Conversation"></div><div id="busy"></div><div id="chat-status" class="sr-only" role="status"></div></div>' +
     '<div class="helpbar" id="helpbar"></div><form class="send" id="sendf"><input type="text" id="msg" maxlength="2000" placeholder="Où es-tu bloqué ?" autocomplete="off" aria-label="Ton message à Jacob"><button class="btn blue" type="submit" aria-label="Envoyer" title="Envoyer">' + icon("send", 18) + "</button></form></section></div>";
 
   // ------------------------------------------------------------------ rendu
   function render() {
     const st = S.st;
     if (!st) return;
+    const active = document.activeElement;
+    const focusData = active && app.contains(active) && (active.dataset.act || active.dataset.change) ? { ...active.dataset } : null;
+    const focusHeading = active && active.id === "work-heading";
     document.documentElement.dataset.theme = st.theme;
     document.body.classList.toggle("calm", !!st.calm);
     app.dataset.layout = st.layout.mode;
@@ -85,11 +88,23 @@
     app.dataset.tab = S.tab;
     app.hidden = false;
     $("loading").hidden = true;
-    renderHeader(); renderPop(); renderNotice(); renderTabs();
+    renderHeader(); renderPop(); renderNotice(); renderContext(); renderTabs();
     keepScroll("c-list", () => { $("c-list").innerHTML = listHtml(st); });
     keepScroll("c-work", () => { $("c-work").innerHTML = workHtml(st); });
     renderChat();
     tickTimer();
+    if (S.pendingSelect && st.selected && S.pendingSelect === st.selected.id) {
+      S.pendingSelect = null;
+      const heading = $("work-heading"); if (heading) heading.focus();
+    } else if (focusHeading && !document.contains(active)) {
+      const heading = $("work-heading"); if (heading) heading.focus();
+    } else if (focusData && !document.contains(active)) {
+      const replacement = Array.from(app.querySelectorAll("[data-act], [data-change]")).find((el) => Object.keys(focusData).every((key) => el.dataset[key] === focusData[key]));
+      if (replacement && !replacement.disabled) replacement.focus();
+      else if (focusData.act === "ladder" && S.chatBusy) { const stop = $("busy").querySelector("button"); if (stop) stop.focus(); }
+      else if (focusData.act === "stop" && !$("msg").disabled) $("msg").focus();
+      else if (focusData.change === "tried") { const correction = app.querySelector('[data-act="ladder"][data-level="3"]'); if (correction) correction.focus(); }
+    }
   }
 
   function keepScroll(id, fill) { const el = $(id), top = el.scrollTop; fill(); el.scrollTop = top; }
@@ -123,6 +138,20 @@
   function renderNotice() {
     const text = S.st.notice;
     $("notice").innerHTML = text && text !== S.dismissed ? '<div class="notice" role="alert"><span>' + esc(text) + '</span><button type="button" class="link" data-act="dismiss">OK</button></div>' : "";
+  }
+
+  function nextAction(h) {
+    if (!h) return "Choisis un devoir dans la liste.";
+    if (h.status === "done") return "Ce devoir est marqué fait dans Nemo.";
+    const next = h.steps.find((s) => !s.done);
+    if (next) return "Prochaine étape : " + next.label;
+    return h.steps.length ? "Étapes terminées : vérifie ton travail, puis indique si tu as fini." : "Lis la consigne, puis demande un indice ou écris tes étapes.";
+  }
+
+  function renderContext() {
+    const h = S.st.selected;
+    const html = '<div><strong>' + esc(h ? "Devoir choisi : " + h.subject + " · " + h.title : "Aucun devoir choisi") + '</strong><span>' + esc(nextAction(h)) + '</span></div><button type="button" class="link" data-act="choose">' + (h ? "Changer" : "Choisir") + '</button>';
+    if ($("context").innerHTML !== html) $("context").innerHTML = html;
   }
 
   function renderTabs() {
@@ -222,7 +251,7 @@
     if (!h) return '<div class="empty">Choisis un devoir dans la liste.</div>';
     const fin = h.status === "done" ? '<span class="done-line">' + icon("check", 16) + " Fait" + (h.remoteDone ? " (aussi dans EcoleDirecte)" : "") + "</span>"
       : '<button type="button" class="btn blue" data-act="fini" data-id="' + esc(h.id) + '">' + icon("check", 16) + " J'ai fini</button>";
-    return '<div class="wk"' + tintOf(h.tint) + "><h3>" + esc(h.title) + '</h3><div class="meta" title="' + esc(h.minutesSource) + '"><span class="dot"></span>' + esc(h.subject) + " · pour " + esc(h.due) + " · environ " + esc(h.minutesText) + (h.exam ? ' · <span class="flag bad">' + esc(h.exam) + "</span>" : "") + "</div>" +
+    return '<div class="wk"' + tintOf(h.tint) + '><h3 id="work-heading" tabindex="-1">' + esc(h.title) + '</h3><div class="meta" title="' + esc(h.minutesSource) + '"><span class="dot"></span>' + esc(h.subject) + " · pour " + esc(h.due) + " · environ " + esc(h.minutesText) + (h.exam ? ' · <span class="flag bad">' + esc(h.exam) + "</span>" : "") + "</div>" +
       reviewHtml(h) + '<div class="consigne">' + esc(h.text || "(pas de texte : voir les pièces jointes sur EcoleDirecte)") + "</div>" +
       (h.attachments.length ? '<div class="atts">' + h.attachments.map((a) => "<span>" + icon("clip", 13) + " " + esc(a) + "</span>").join("") + "</div>" : "") +
       stepsHtml(h, st.busy) + moreHtml(h, st) +
@@ -238,6 +267,8 @@
     $("helpbar").innerHTML = sel ? '<div class="rungs" role="group" aria-label="Aide par paliers">' + sel.ladder.map((r, i) => '<button type="button" class="rung' + (r.reached ? " reached" : "") + '" data-act="ladder" data-id="' + esc(sel.id) + '" data-level="' + i + '" title="' + esc(r.locked ? "Coche « j'ai essayé » d'abord" : r.subtitle) + '"' + (r.locked || st.busy.chat ? " disabled" : "") + ">" + esc(r.label) + "</button>").join("") + "</div>" +
       (sel.tried ? "" : '<label class="tried"><input type="checkbox" data-change="tried" data-id="' + esc(sel.id) + '"> J\'ai essayé seul : débloquer la correction</label>') : "";
     S.chat = st.chat; S.chatBusy = st.busy.chat;
+    $("msg").disabled = !sel || st.busy.chat || !a.ready;
+    $("sendf").querySelector("button").disabled = !sel || st.busy.chat || !a.ready;
     renderMsgs();
   }
 
@@ -248,7 +279,13 @@
     const msgs = S.chat;
     $("msgs").innerHTML = msgs.length ? msgs.map((m) => '<div class="m ' + (m.me ? "me" : m.tag === "Jacob regarde" || m.tag === "Pont" ? "ia look" : "ia") + '">' + (m.tag ? '<span class="tag">' + esc(m.tag === "Pont" ? "" : m.tag) + "</span>" : "") + (m.me ? "<p>" + esc(m.text) + "</p>" : renderMarkdown(m.text)) + "</div>").join("")
       : '<div class="m ia"><p>Dis-moi où tu bloques, ou choisis une aide en bas. Je t\'aide à le faire toi-même.</p></div>';
-    $("busy").innerHTML = S.chatBusy ? '<div class="busy"><span class="spin"></span> Jacob réfléchit… <button type="button" class="link" data-act="stop">Arrêter</button></div>' : "";
+    const elsewhere = S.chatBusy && S.st.busy.chatTaskId && S.st.busy.chatTaskId !== id;
+    const busyHtml = S.chatBusy ? '<div class="busy"><span class="spin"></span> ' + (elsewhere ? 'Jacob répond sur un autre devoir.' : 'Réponse en cours…') + ' <button type="button" class="link" data-act="stop">Arrêter la réponse</button></div>' : "";
+    if ($("busy").innerHTML !== busyHtml) $("busy").innerHTML = busyHtml;
+    const status = S.chatBusy ? (elsewhere ? "Réponse en cours sur un autre devoir." : "Réponse en cours. Tu peux lire le texte qui arrive ou arrêter la réponse.")
+      : S.wasBusy ? "Réponse terminée ou arrêtée. Consulte la conversation." : $("chat-status").textContent;
+    S.wasBusy = S.chatBusy;
+    if ($("chat-status").textContent !== status) $("chat-status").textContent = status;
     if (near) box.scrollTop = box.scrollHeight;
   }
 
@@ -302,7 +339,8 @@
     switch (d.act) {
       case "layout": send("layout", { mode: d.mode }); break;
       case "tab": S.tab = d.t; S.menu = false; render(); break;
-      case "sel": send("select", { id: d.id }); S.adding = false; S.more = false; if (st.layout.mode === "quart") { S.tab = "devoir"; } S.menu = false; break;
+      case "choose": S.tab = "liste"; S.menu = false; render(); { const first = document.querySelector('.hw'); if (first) first.focus(); } break;
+      case "sel": S.pendingSelect = d.id; S.adding = false; S.editing = null; S.more = false; S.tab = "devoir"; S.menu = false; send("select", { id: d.id }); break;
       case "refresh": send("refresh"); break;
       case "move": send("move", { id: d.id, dir: Number(d.dir) }); break;
       case "status": send("status", { id: d.id, status: d.status }); break;
@@ -359,9 +397,9 @@
     const form = e.target;
     if (form.id === "sendf") {
       const input = $("msg"), text = input.value.trim();
-      if (!text || !S.st || !S.st.selected) return;
+      if (!text || !S.st || !S.st.selected || S.st.busy.chat || !S.st.assistant.ready) return;
       send("chat", { id: S.st.selected.id, text });
-      input.value = "";
+      input.value = ""; S.drafts[S.st.selected.id] = "";
     } else if (form.dataset.form === "addstep") {
       const input = form.querySelector("input"), label = input.value.trim();
       if (label.length >= 3) { send("stepAdd", { id: form.dataset.id, label, minutes: 10 }); input.value = ""; S.adding = false; }
@@ -387,6 +425,12 @@
     const m = e.data;
     if (!m || m.v !== VERSION) return; // une version inconnue est ignorée, jamais interprétée
     if (m.type === "state") {
+      const id = m.selected ? m.selected.id : null;
+      if (id !== S.draftId) {
+        if (S.draftId) S.drafts[S.draftId] = $("msg").value;
+        $("msg").value = id ? (S.drafts[id] || "") : "";
+        S.draftId = id;
+      }
       S.st = m;
       if (m.notice !== S.dismissed && !m.notice) S.dismissed = "";
       render();

@@ -151,7 +151,7 @@ public sealed record ReviewUi(string State, StoredReview? Stored, string? Messag
 public sealed record JacobStateInput(
     DateTimeOffset Now, HomeworkView List, string? SelectedId, IReadOnlyList<JacobChatMessage> Chat, AssistantStatus Assistant, JacobPrefs Prefs,
     string LayoutMode, bool CanHalf, bool CanWorkshop, string? LayoutNote, string Hotkey, bool ChatBusy, bool PlanBusy, bool ListBusy, string? Notice,
-    IReadOnlyDictionary<string, ReviewUi> Reviews, int UnseenReviews, bool Dark, string Accent, bool Calm)
+    IReadOnlyDictionary<string, ReviewUi> Reviews, int UnseenReviews, bool Dark, string Accent, bool Calm, string? ChatTaskId = null)
 {
     public DateOnly Today => DateOnly.FromDateTime(Now.LocalDateTime);
 }
@@ -214,7 +214,7 @@ public static class JacobStateBuilder
             groups,
             selected = selected is null ? null : Detail(selected, input, today),
             chat = input.Chat.Select(m => new { me = m.Me, tag = m.Tag, text = m.Text }).ToList(),
-            busy = new { chat = input.ChatBusy, plan = input.PlanBusy, list = input.ListBusy },
+            busy = new { chat = input.ChatBusy, chatTaskId = input.ChatTaskId, plan = input.PlanBusy, list = input.ListBusy },
             unseenReviews = input.UnseenReviews,
             notice = input.Notice
         };
