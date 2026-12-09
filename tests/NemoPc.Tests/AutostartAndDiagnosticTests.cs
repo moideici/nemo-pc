@@ -37,7 +37,7 @@ public class AutostartAndDiagnosticTests
     public void ExplainNoLock_est_muet_quand_tout_va_bien_ou_sans_creneau_actif()
     {
         var active = Session("s1", Now.AddMinutes(-5));
-        Assert.Null(SessionScheduler.ExplainNoLock(PlanOf(true, active), Now, Now, None));
+        Assert.Null(SessionScheduler.ExplainNoLock(PlanOf(true, active), Now, Now, None, new SchedulerOptions { LocalLockOptIn = true }));
         Assert.Null(SessionScheduler.ExplainNoLock(PlanOf(false, Session("futur", Now.AddHours(3))), Now, Now, None)); // pas de créneau actif
         Assert.Null(SessionScheduler.ExplainNoLock(PlanOf(false, active), Now, Now, new HashSet<string> { "s1" })); // déjà traité
     }

@@ -142,6 +142,7 @@ internal sealed class SessionRunner
             _plan = cached.Plan;
             _planObtainedAt = cached.ObtainedAt;
         }
+        _schedulerOptions = _schedulerOptions with { LocalLockOptIn = _state.SessionLockOptIn };
         // Dernière pause / interrupteur connus : un PC relancé hors ligne pendant une pause ne doit pas reprendre le
         // verrouillage normal en attendant le premier sync.
         if (_state.LoadLockPrefs() is { } prefs)
@@ -176,6 +177,13 @@ internal sealed class SessionRunner
     }
 
     public bool IsLocked => _lock.IsLocked;
+    public bool SessionLockOptIn => _state.SessionLockOptIn;
+    public void SetSessionLockOptIn(bool value)
+    {
+        _state.SetSessionLockOptIn(value);
+        _schedulerOptions = _schedulerOptions with { LocalLockOptIn = value };
+        if (!value) NoteNoAutoStart(ServerNow(), ServerNow());
+    }
 
     /// <summary>Pour la page Diagnostic : quand le planning a été obtenu pour la dernière fois (null = jamais), et l'erreur de synchro en cours.</summary>
     public string? LastSyncText => _plan is null ? null : _planObtainedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
@@ -353,7 +361,7 @@ internal sealed class SessionRunner
         try
         {
             if (_lock.IsLocked) return; // un verrou a démarré entre-temps : la question n'a plus lieu d'être
-            var choice = new ResumeChoiceWindow(description);
+            var choice = new ResumeChoiceWindow(description, canResume: SessionScheduler.ResumeMinutes(resumable, ServerNow()) > 0);
             choice.ShowDialog();
             picked = choice.Choice;
         }
@@ -364,9 +372,15 @@ internal sealed class SessionRunner
         if (picked == ResumeChoice.Resume)
         {
             // Seulement le temps qu'il restait (voir SessionScheduler.ResumeMinutes), pas toute la durée du créneau.
-            var minutes = SessionScheduler.ResumeMinutes(resumable);
+            var minutes = SessionScheduler.ResumeMinutes(resumable, ServerNow());
+            if (minutes == 0)
+            {
+                _tray.Notify("Séance terminée", "La durée maximale de cette séance est écoulée. Tu peux commencer une nouvelle séance.");
+                return;
+            }
             Log.Info($"Session {resumable.Session.Id} reprise : {minutes} min restantes (sur {resumable.Session.Minutes}).");
-            var resumed = resumable.Session with { StartsAt = DateTimeOffset.Now, EndsAt = DateTimeOffset.Now.AddMinutes(minutes), Minutes = minutes };
+            var resumedAt = ServerNow();
+            var resumed = resumable.Session with { StartsAt = resumedAt, EndsAt = resumedAt.AddMinutes(minutes), Minutes = minutes };
             _ = BeginOrFreeAsync(resumed, resumable.ExerciseUrl);
         }
         else if (picked == ResumeChoice.Fresh)
@@ -428,7 +442,7 @@ internal sealed class SessionRunner
     private async Task<bool> ShouldAnnounceWarnAsync(string sessionId)
     {
         // Un verrou VA tomber : le préavis part toujours, heures calmes comprises (critique « Léa », M7 : verrou surprise).
-        if (PrefsState.QuietNow() && !_schedulerOptions.LockEnabled)
+        if (PrefsState.QuietNow() && !_schedulerOptions.CanLock(ServerNow()))
         {
             Log.Info($"Session {sessionId} : préavis non annoncé (heures calmes).");
             return false;
@@ -480,6 +494,7 @@ internal sealed class SessionRunner
         var now = DateTimeOffset.Now;
         bool autostartOff;
         try { autostartOff = !_devEscape && !Autostart.IsEnabled(); } catch { autostartOff = false; }
+        if (!_state.SessionLockOptIn) return; // le choix facultatif ne doit pas être présenté comme une erreur
         var problem = LockSetupCheck.Problem(_plan, _planObtainedAt, now, _schedulerOptions, _lastPlanError.Length > 0, autostartOff);
         if (problem is null) { _lastSetupNotice = null; return; }
         if (!LockSetupCheck.ShouldNotify(problem, _lastSetupNotice, _lastSetupNoticeAt, now)) return;
@@ -860,12 +875,12 @@ internal sealed class SessionRunner
         try
         {
             var state = CurrentPcState();
-            var decision = RemoteStartPolicy.Decide(state, request);
+            var decision = RemoteStartPolicy.Decide(state, request, _state.SessionLockOptIn);
             Log.Info($"Demande de démarrage {request.Id} (envoyée {request.RequestedAt.ToLocalTime():HH:mm:ss}) : {request.Minutes} min, " +
                      $"{(request.Lock ? "avec" : "sans")} verrou, matière « {request.Subject ?? "au choix"} » ; PC {state.ToWire()} → {decision.Kind}{(decision.Reason is null ? "" : " (" + decision.Reason + ")")}.");
             if (decision.Kind == RemoteStartKind.Refuse)
             {
-                await AckAsync(request.Id, RemoteAck.Refused, decision.Reason, null);
+                await AckAsync(request.Id, RemoteAck.Refused, decision.Reason, request.Lock && !_state.SessionLockOptIn ? "Active d'abord le verrou facultatif sur ce PC." : null);
                 return;
             }
 
@@ -885,7 +900,7 @@ internal sealed class SessionRunner
                 await BeginSessionAsync(session,
                     onStarted: lockSession =>
                     {
-                        _tray.Notify("Séance lancée depuis ton planning", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou 5 min après la fin de ta séance.");
+                        _tray.Notify("Séance lancée depuis ton planning", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès la fin confirmée de ta séance.");
                         _ = AckAsync(request.Id, RemoteAck.Started, null, null);
                     },
                     onFailed: Failed,
@@ -997,8 +1012,8 @@ internal sealed class SessionRunner
     {
         var now = ServerNow();
         // Pendant un verrou, la session à reprendre garde la trace du temps déjà fait (voir SessionScheduler.ResumeMinutes).
-        if (_lock.IsLocked && _state.LoadResumable() is { } active && now - active.SavedAt >= TimeSpan.FromMinutes(1))
-            _state.SaveResumable(active with { SavedAt = now });
+        if (_lock.IsLocked && _state.LoadResumable() is { } active && LockNow() - active.SavedAt >= TimeSpan.FromMinutes(1))
+            _state.SaveResumable(active with { SavedAt = LockNow() });
         if (_lock.IsLocked || _starting || _launching) return;
         if (!_schedulerOptions.CanLock(now)) NoteNoAutoStart(now, now);
         var action = SessionScheduler.Decide(_plan, _planObtainedAt, now, _state.Handled, _state.Warned, _schedulerOptions);
@@ -1015,8 +1030,8 @@ internal sealed class SessionRunner
                 StartBackgroundPreWarm(action.Session);
                 if (await ShouldAnnounceWarnAsync(action.Session.Id))
                     _tray.NotifyActionable("Ta séance de révision se prépare",
-                        _schedulerOptions.LockEnabled
-                            ? $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, le PC se verrouille jusqu'à {action.Session.EndsAt.ToLocalTime():HH:mm} (ou 5 min après la fin de ta séance). Déjà révisé aujourd'hui ? Une séance suffisante faite avant valide le créneau. Clique pour ajouter des précisions."
+                        _schedulerOptions.CanLock(now)
+                            ? $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, le PC se verrouille jusqu'à {action.Session.EndsAt.ToLocalTime():HH:mm} (ou dès la fin confirmée de ta séance). Déjà révisé aujourd'hui ? Une séance suffisante faite avant valide le créneau. Clique pour ajouter des précisions."
                             : $"En arrière-plan, pour {action.Session.StartsAt.ToLocalTime():HH:mm}. Le verrouillage est désactivé : elle te sera proposée, sans verrou. Clique pour ajouter des précisions.",
                         () => _ = CustomizeUpcomingSessionAsync(action.Session));
                 break;
@@ -1141,6 +1156,12 @@ internal sealed class SessionRunner
             Log.Warn($"Session {session.Id} : démarrage ignoré, un verrou est déjà actif ou en préparation.");
             return;
         }
+        if (!_state.SessionLockOptIn)
+        {
+            onFailed?.Invoke(new InvalidOperationException("Le verrou facultatif n'est pas activé sur ce PC."));
+            return;
+        }
+        session = SessionDuration.Bounded(session);
         _starting = true;
         var leaseHeld = false; // bail du verrou unique (téléphone + PC) obtenu : à rendre à la fin
         CancellationTokenSource? heartbeat = null; // signe de vie au serveur pendant le verrou (revue sécurité tour 3, M5)
@@ -1189,6 +1210,11 @@ internal sealed class SessionRunner
                 return;
             }
             leaseHeld = lease.Outcome == LeaseOutcome.Granted;
+            if (!_state.SessionLockOptIn)
+            {
+                onFailed?.Invoke(new InvalidOperationException("Le verrou facultatif a été désactivé sur ce PC."));
+                return;
+            }
             if (lease.Outcome == LeaseOutcome.Fallback)
                 Log.Warn($"Session {session.Id} : bail du verrou indisponible ({lease.Detail}) — on verrouille quand même.");
             _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
@@ -1197,7 +1223,7 @@ internal sealed class SessionRunner
             heartbeat = new CancellationTokenSource();
             _ = LockHeartbeat.RunAsync(_api, session.Id, _state.DeviceId, heartbeat.Token);
             if (onStarted is not null) onStarted(lockSession);
-            else _tray.Notify("Séance de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou 5 min après la fin de ta séance.");
+            else _tray.Notify("Séance de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès la fin confirmée de ta séance.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
                 resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject,
                 exerciseServerUrl: _config.ServerUrl,
@@ -1409,7 +1435,7 @@ internal sealed class SessionRunner
         var started = DateTimeOffset.Now >= session.StartsAt;
         _tray.NotifyActionable("Ta séance Nemo est prête",
             started ? "Elle t'attend : clique pour ouvrir Nemo."
-            : _schedulerOptions.LockEnabled ? $"Elle s'ouvrira toute seule à {at:HH:mm}, quand le PC se verrouille. Clique pour l'ouvrir déjà maintenant."
+            : _schedulerOptions.CanLock(ServerNow()) ? $"Elle s'ouvrira toute seule à {at:HH:mm}, quand le PC se verrouille. Clique pour l'ouvrir déjà maintenant."
             : $"Elle te sera proposée à {at:HH:mm}. Clique pour l'ouvrir déjà maintenant.",
             () => OpenReadySession(url));
     }
@@ -1652,7 +1678,7 @@ internal sealed class SessionRunner
     private void OnExerciseReady(PlanSession session, string exerciseUrl)
     {
         GenerationStatusHub.Shared.ClearFailed(); // la séance est là (par un autre chemin que l'échec affiché) : plus de ligne d'échec à l'accueil
-        _state.SaveResumable(new ResumableSession(session, exerciseUrl, DateTimeOffset.Now, _config.ServerUrl));
+        _state.SaveResumable(new ResumableSession(session, exerciseUrl, LockNow(), _config.ServerUrl));
         // Verrou partagé (voir pcLink.js) : que CE PC en soit le leader (construction normale) ou qu'il vienne
         // d'être promu (le précédent a disparu sans publier), les follower éventuels doivent connaître cette URL.
         // Sans effet si aucun verrou partagé n'est actif pour cette session (session libre, reprise locale...).
@@ -1674,7 +1700,7 @@ internal sealed class SessionRunner
         if (_state.LoadFreeResumable() is { } resumable && resumable.IsFresh(DateTimeOffset.Now))
         {
             // Construite mais pas commencée (aucune réponse) : « en stock », on la propose avant d'en reconstruire une autre.
-            var choice = new ResumeChoiceWindow(resumable.Unstarted ? "Une séance déjà préparée t'attend (tu ne l'as pas encore commencée)" : "Ta séance de révision libre en cours", freshLabel: "Nouvelle séance");
+            var choice = new ResumeChoiceWindow(resumable.Unstarted ? "Une séance déjà préparée t'attend (tu ne l'as pas encore commencée)" : "Ta séance de révision libre en cours", freshLabel: "Nouvelle séance", canResume: resumable.Remaining(DateTimeOffset.Now, minutes) > TimeSpan.Zero);
             _choosing++; // un démarrage se prépare : une demande à distance recevrait « busy »
             try
             {
@@ -1692,7 +1718,7 @@ internal sealed class SessionRunner
             }
             _state.ClearFreeResumable();
         }
-        await RunFreeWindowAsync(reason, resumeUrl: null, subject: subject, minutes: Math.Clamp(minutes, 5, 90), seen: seen);
+        await RunFreeWindowAsync(reason, resumeUrl: null, subject: subject, minutes: SessionDuration.Clamp(minutes), seen: seen);
     }
 
     public Task OpenAssistantAsync()
@@ -1716,6 +1742,7 @@ internal sealed class SessionRunner
         Action? onShown = null, Action<Exception>? onFailed = null,
         AssistantSite? assistantOverride = null, string? initialConversationUrl = null, bool openAssistantOnly = false, string? seen = null)
     {
+        minutes = SessionDuration.Clamp(minutes);
         var assistant = assistantOverride ?? AssistantSite.Current;
         Log.Info($"Session libre ({reason}) : assistant {assistant.Label}.");
         var window = new LockWindow(locked: false, "Nemo — révision", assistant: assistant)
@@ -1738,6 +1765,20 @@ internal sealed class SessionRunner
             released = true;
             _freeWindows--;
         }
+        var timeExpired = false;
+        var exerciseClock = new System.Diagnostics.Stopwatch();
+        var exerciseBudget = TimeSpan.FromMinutes(minutes);
+        DateTimeOffset? exerciseDeadline = null;
+        var exerciseTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        exerciseTimer.Tick += (_, _) =>
+        {
+            if (exerciseClock.Elapsed < exerciseBudget && DateTimeOffset.Now < exerciseDeadline) return;
+            exerciseTimer.Stop();
+            timeExpired = true;
+            _tray.Notify("Séance terminée", "La durée choisie est écoulée. Tu peux commencer une nouvelle séance.");
+            window.Close();
+        };
+        window.Closed += (_, _) => exerciseTimer.Stop();
         var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
         string? pendingSitePrompt = null;
         ModelPick? pendingSitePick = null;
@@ -1768,10 +1809,28 @@ internal sealed class SessionRunner
         {
             if (cts.IsCancellationRequested) return;
             currentBuild?.Cancel();
+            var previous = _state.LoadFreeResumable();
+            var sameExercise = previous?.ExerciseUrl == url;
+            if (!exerciseClock.IsRunning)
+            {
+                var now = DateTimeOffset.Now;
+                exerciseDeadline = sameExercise && previous!.Deadline is { } savedDeadline ? savedDeadline : now.AddMinutes(minutes);
+                exerciseBudget = sameExercise ? previous!.Remaining(now, minutes) : TimeSpan.FromMinutes(minutes);
+                if (exerciseBudget <= TimeSpan.Zero)
+                {
+                    timeExpired = true;
+                    _tray.Notify("Séance terminée", "La durée de cette séance est écoulée. Commence une nouvelle séance pour continuer.");
+                    window.Close();
+                    return;
+                }
+                if (exerciseBudget > TimeSpan.FromMinutes(minutes)) exerciseBudget = TimeSpan.FromMinutes(minutes);
+                exerciseClock.Start();
+                exerciseTimer.Start();
+            }
             hasExercise = true;
             if (assistant.ConversationUrl(window.CurrentUrl) is { } conversation) claudeConversationUrl = conversation;
             GenerationStatusHub.Shared.ClearFailed();
-            _state.SaveFreeResumable(new FreeResumable(currentReason, url, DateTimeOffset.Now, Unstarted: true));
+            _state.SaveFreeResumable(new FreeResumable(currentReason, url, DateTimeOffset.Now, Unstarted: sameExercise ? previous!.Unstarted : true, Deadline: exerciseDeadline));
             answered = false;
             onRestart = () => _ = EnterBuildAsync(currentReason);
             window.PrepareExercise(url);
@@ -1787,7 +1846,7 @@ internal sealed class SessionRunner
 
         window.Closing += (_, e) =>
         {
-            if (hasExercise || watchingWithoutPrompt) return; // exercice mémorisé ou conversation conservée par l'assistant
+            if (timeExpired || hasExercise || watchingWithoutPrompt) return; // exercice mémorisé ou conversation conservée par l'assistant
             if (!ConfirmDialog.Ask(window, "Fermer Nemo ?",
                     $"La construction avec {assistant.Label} est encore en cours : fermer maintenant l'abandonne (tu pourras reprendre au prochain « Réviser maintenant »).",
                     "Fermer", "Rester", destructive: true))

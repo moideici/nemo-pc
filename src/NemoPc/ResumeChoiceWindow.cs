@@ -19,7 +19,7 @@ internal sealed class ResumeChoiceWindow : Window
     /// « Ta session libre en cours ».</param>
     /// <param name="freshLabel">Texte du bouton « repartir de 0 » — le sens diffère selon l'appelant (nouvelle
     /// session programmée vs. nouvelle session libre).</param>
-    public ResumeChoiceWindow(string description, string freshLabel = "Recommencer à zéro")
+    public ResumeChoiceWindow(string description, string freshLabel = "Recommencer à zéro", bool canResume = true)
     {
         Title = "Nemo — séance de révision interrompue";
         Width = 480;
@@ -38,14 +38,18 @@ internal sealed class ResumeChoiceWindow : Window
 
         var card = new StackPanel();
         card.Children.Add(Charte.Body14($"{description} s'est arrêtée avant la fin.", bold: true));
-        var more = Charte.Body14("PC en veille, fenêtre fermée ou plantage. Reprends là où tu en étais, ou recommence. Échap : décider plus tard.", muted: true);
+        var more = Charte.Body14(canResume
+            ? "PC en veille, fenêtre fermée ou plantage. Reprends là où tu en étais, ou recommence. Échap : décider plus tard."
+            : "Le temps de cette séance est écoulé. Tu peux commencer une nouvelle séance. Échap : décider plus tard.", muted: true);
         more.Margin = new Thickness(0, 6, 0, 0);
         card.Children.Add(more);
         panel.Children.Add(Charte.Card3(card));
 
         var resume = Charte.MakeButton("Reprendre", ButtonKind.Primary);
-        resume.IsDefault = true;
+        resume.IsEnabled = canResume;
+        resume.IsDefault = canResume;
         var fresh = Charte.MakeButton(freshLabel);
+        fresh.IsDefault = !canResume;
         resume.Click += (_, _) => { Choice = ResumeChoice.Resume; Close(); };
         fresh.Click += (_, _) => { Choice = ResumeChoice.Fresh; Close(); };
 
@@ -54,6 +58,6 @@ internal sealed class ResumeChoiceWindow : Window
         buttons.Margin = new Thickness(0, 18, 0, 0);
         panel.Children.Add(buttons);
         Ui.FitDialog(this, panel);
-        Loaded += (_, _) => resume.Focus();
+        Loaded += (_, _) => { if (canResume) resume.Focus(); else fresh.Focus(); };
     }
 }

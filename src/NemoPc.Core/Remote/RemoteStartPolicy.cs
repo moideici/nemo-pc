@@ -63,12 +63,12 @@ public sealed record RemoteStartDecision(RemoteStartKind Kind, int Minutes = 0, 
 /// La règle d'acceptation d'une demande « Commencer sur le PC » (sans aucune interface : testable seule).
 /// Une demande explicite de l'utilisateur ignore la pause et l'interrupteur du planificateur AUTOMATIQUE
 /// (<c>SchedulerOptions.LockEnabled/PausedUntil</c>) : c'est lui qui choisit « avec verrou » ou « sans verrou » sur la
-/// page. Un seul refus possible ici : le PC est déjà occupé.
+/// page. Un verrou exige en plus le consentement local explicite ; un PC occupé est refusé.
 /// </summary>
 public static class RemoteStartPolicy
 {
     public const int MinMinutes = 5;
-    public const int MaxMinutes = 90;
+    public const int MaxMinutes = Scheduling.SessionDuration.MaxMinutes;
 
     /// <summary>Longueur maximale de la matière : elle finit dans un prompt, une matière n'a pas besoin de plus.</summary>
     public const int MaxSubjectLength = 80;
@@ -80,16 +80,17 @@ public static class RemoteStartPolicy
     public static PcState StateOf(bool locked, bool starting, bool freeWindowOpen) =>
         locked ? PcState.Locked : starting ? PcState.Starting : freeWindowOpen ? PcState.Free : PcState.Idle;
 
-    public static RemoteStartDecision Decide(PcState state, RemoteStartRequest request)
+    public static RemoteStartDecision Decide(PcState state, RemoteStartRequest request, bool localLockOptIn = false)
     {
         if (state != PcState.Idle) return RemoteStartDecision.Refuse(RemoteAck.Busy);
+        if (request.Lock && !localLockOptIn) return RemoteStartDecision.Refuse(RemoteAck.Error);
         return new RemoteStartDecision(
             request.Lock ? RemoteStartKind.StartLocked : RemoteStartKind.StartFree,
             ClampMinutes(request.Minutes),
             NormalizeSubject(request.Subject));
     }
 
-    /// <summary>Le serveur borne déjà à 5..90 ; on le refait ici : le verrou ne dépend jamais d'un seul garde-fou.</summary>
+    /// <summary>Le PC borne localement à 5..30, même si le serveur accepte davantage.</summary>
     public static int ClampMinutes(int minutes) => Math.Clamp(minutes, MinMinutes, MaxMinutes);
 
     /// <summary>Matière sur une seule ligne, espaces normalisés, tronquée ; null si vide.</summary>

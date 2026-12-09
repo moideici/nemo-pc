@@ -40,7 +40,7 @@ internal static class ClaudeBuildPrompt
     private static readonly JsonSerializerOptions CallJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>
-    /// L'appel du tool « brief » du MCP nemo, écrit tel que Claude doit le passer : <c>prepare_full_session({"minutes":45})</c>.
+    /// L'appel du tool « brief » du MCP nemo, écrit tel que Claude doit le passer : <c>prepare_full_session({"minutes":30})</c>.
     /// Un tool par scénario (voir nemo-https/src/mcp-briefing.js) rend en UNE réponse le dossier complet, le squelette de la
     /// session et ses règles. Les arguments absents (null) sont omis ; les chaînes sont échappées (JSON), donc une matière avec
     /// des guillemets ne casse jamais l'appel.
@@ -105,6 +105,7 @@ internal static class ClaudeBuildPrompt
     /// </summary>
     private static (string Command, string Call) Scenario(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject, string? seen, string? slot)
     {
+        minutes = NemoPc.Core.Scheduling.SessionDuration.Clamp(minutes);
         var name = Clean(subject);
         var vu = CleanSeen(seen);
         var id = Clean(slot);
@@ -160,6 +161,7 @@ internal static class ClaudeBuildPrompt
     /// </summary>
     internal static string BuildLongPromptText(BuildReason reason, int minutes, DateTimeOffset endsAt, string? subject = null, string? seen = null, string? slot = null)
     {
+        minutes = NemoPc.Core.Scheduling.SessionDuration.Clamp(minutes);
         var context = reason switch
         {
             BuildReason.Scheduled => $"C'est l'heure de ma session de révision programmée (~{minutes} min, jusqu'à {endsAt.ToLocalTime():HH:mm}).",

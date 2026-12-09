@@ -14,20 +14,20 @@ public class ResumeMinutesTests
 
     [Fact]
     public void Rend_le_temps_restant_pas_la_duree_complete()
-        => Assert.Equal(30, SessionScheduler.ResumeMinutes(After(90)));
+        => Assert.Equal(0, SessionScheduler.ResumeMinutes(After(90)));
 
     [Fact]
-    public void Au_moins_dix_minutes_quand_presque_tout_est_fait()
-        => Assert.Equal(10, SessionScheduler.ResumeMinutes(After(118)));
+    public void La_reprise_ne_rallonge_pas_une_seance_presque_finie()
+        => Assert.Equal(1, SessionScheduler.ResumeMinutes(After(28, planned: 30)));
 
     [Fact]
     public void Jamais_plus_que_la_duree_prevue()
     {
-        Assert.Equal(120, SessionScheduler.ResumeMinutes(After(0)));
-        Assert.Equal(120, SessionScheduler.ResumeMinutes(After(-5)));
+        Assert.Equal(29, SessionScheduler.ResumeMinutes(After(0)));
+        Assert.Equal(29, SessionScheduler.ResumeMinutes(After(-5)));
     }
 
     [Fact]
     public void Seance_courte_ne_depasse_pas_sa_duree()
-        => Assert.Equal(8, SessionScheduler.ResumeMinutes(After(7, planned: 8)));
+        => Assert.Equal(1, SessionScheduler.ResumeMinutes(After(6, planned: 8)));
 }

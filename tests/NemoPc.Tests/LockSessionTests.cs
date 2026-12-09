@@ -9,10 +9,10 @@ public class LockSessionTests
     [Fact]
     public void Le_verrou_prend_fin_a_l_heure_de_fin_du_creneau()
     {
-        var lockSession = new LockSession(Session("s1", Now, 40), Now);
-        Assert.Equal(Now.AddMinutes(40), lockSession.EndsAt);
-        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(39)));
-        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(Now.AddMinutes(40)));
+        var lockSession = new LockSession(Session("s1", Now, 20), Now);
+        Assert.Equal(Now.AddMinutes(20), lockSession.EndsAt);
+        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(19)));
+        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(Now.AddMinutes(20)));
         Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(Now.AddMinutes(60))); // reste terminé
     }
 
@@ -40,19 +40,17 @@ public class LockSessionTests
         Assert.Equal(TimeSpan.Zero, lockSession.Remaining(Now.AddHours(2)));
     }
 
-    // ---- Règle de sortie (contrat nemo-https docs/verrou-fin-confirmee.md) : créneau de 90 min, fin T = Now + 90 ----
-    private static LockSession Slot90() => new(Session("s1", Now, 90), Now, TimeSpan.FromMinutes(120));
-    private static DateTimeOffset T => Now.AddMinutes(90);
+    // ---- Règle de sortie : le serveur peut annoncer 90 min, mais le PC borne à 30 min. ----
+    private static LockSession Slot30() => new(Session("s1", Now, 90), Now, TimeSpan.FromMinutes(120));
+    private static DateTimeOffset T => Now.AddMinutes(30);
 
     [Theory]
-    [InlineData(60, 55)] // fini à T-60 : sortie à T-55
-    [InlineData(31, 26)] // T-31 : T-26
-    [InlineData(34, 29)] // le délai n'est jamais raccourci par la fenêtre
+    [InlineData(20, 20)] // dans la fenêtre : tout de suite
     [InlineData(30, 30)] // T-30 : tout de suite
     [InlineData(5, 5)]   // T-5 : tout de suite
     public void Fin_confirmee_par_le_serveur_sortie_selon_la_regle(int finishedBefore, int releaseBefore)
     {
-        var lockSession = Slot90();
+        var lockSession = Slot30();
         var finished = T.AddMinutes(-finishedBefore);
         Assert.True(lockSession.OnPageFinished(true, finished), "la page demande une vérification");
         Assert.Equal(LockEnd.None, lockSession.Tick(finished.AddSeconds(1)));
@@ -84,11 +82,11 @@ public class LockSessionTests
     public void Fin_annoncee_par_la_page_sans_le_serveur_ne_libere_jamais(bool? completed)
     {
         // hors ligne, serveur qui ne confirme pas, ou résultat forgé : la page dit « fini », le verrou tient jusqu'à l'heure de fin
-        var lockSession = Slot90();
+        var lockSession = Slot30();
         lockSession.OnPageFinished(completed, Now.AddMinutes(10));
         Assert.True(lockSession.AwaitingConfirmation);
         Assert.Equal("Fini : confirmation du serveur en attente…", lockSession.ExitLabel(Now.AddMinutes(11)));
-        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(89)));
+        Assert.Equal(LockEnd.None, lockSession.Tick(Now.AddMinutes(29)));
         Assert.Equal(T, lockSession.ReleaseAt);
         // fin du créneau : la séance finie ICI compte comme faite (bilan gardé, « fait partout », rapport M4)
         Assert.Equal(LockEnd.Completed, lockSession.Tick(T));
@@ -99,7 +97,7 @@ public class LockSessionTests
     {
         // essai du 16/11/2026 : après un refus (trop rapide, réponses manquantes…), la barre et « Retour » disaient encore
         // « confirmation du serveur en attente… » jusqu'à la fin, et la fin du créneau comptait la séance comme faite
-        var lockSession = Slot90();
+        var lockSession = Slot30();
         Assert.True(lockSession.OnPageFinished(true, Now.AddMinutes(10)));
         lockSession.OnServerRefused();
         Assert.False(lockSession.AwaitingConfirmation);
@@ -113,29 +111,29 @@ public class LockSessionTests
     [Fact]
     public void Apres_un_refus_une_nouvelle_fin_repart_en_verification()
     {
-        var lockSession = Slot90();
+        var lockSession = Slot30();
         lockSession.OnPageFinished(true, Now.AddMinutes(10));
         lockSession.OnServerRefused();
-        Assert.True(lockSession.OnPageFinished(true, Now.AddMinutes(30))); // nouvelle série finie
+        Assert.True(lockSession.OnPageFinished(true, Now.AddMinutes(20))); // nouvelle série finie
         Assert.False(lockSession.Refused);
         Assert.True(lockSession.AwaitingConfirmation);
-        lockSession.OnServerConfirmed(Now.AddMinutes(30), Now.AddMinutes(30));
-        Assert.Equal(Now.AddMinutes(35), lockSession.ReleaseAt);
-        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(35)));
+        lockSession.OnServerConfirmed(Now.AddMinutes(20), Now.AddMinutes(20));
+        Assert.Equal(Now.AddMinutes(20), lockSession.ReleaseAt);
+        Assert.Equal(LockEnd.Completed, lockSession.Tick(Now.AddMinutes(20)));
     }
 
     [Fact]
     public void Un_refus_sans_fin_annoncee_ou_apres_confirmation_ne_change_rien()
     {
-        var idle = Slot90();
+        var idle = Slot30();
         idle.OnServerRefused();
         Assert.False(idle.Refused);
-        var confirmed = Slot90();
+        var confirmed = Slot30();
         confirmed.OnPageFinished(true, Now.AddMinutes(10));
         confirmed.OnServerConfirmed(Now.AddMinutes(10), Now.AddMinutes(10));
         confirmed.OnServerRefused();
         Assert.False(confirmed.Refused);
-        Assert.True(confirmed.WaitingRelease);
+        Assert.Equal(LockEnd.Completed, confirmed.Ended);
     }
 
     [Fact]
@@ -148,7 +146,7 @@ public class LockSessionTests
     [Fact]
     public void Arret_volontaire_ne_change_rien_et_le_creneau_finit_en_SlotEnded()
     {
-        var lockSession = Slot90();
+        var lockSession = Slot30();
         Assert.False(lockSession.OnPageFinished(false, Now.AddMinutes(10)));
         Assert.Equal(1, lockSession.EarlyStops);
         Assert.False(lockSession.AwaitingConfirmation);
@@ -158,7 +156,7 @@ public class LockSessionTests
     [Fact]
     public void Fini_apres_la_fin_du_creneau_le_creneau_a_deja_libere()
     {
-        var lockSession = Slot90();
+        var lockSession = Slot30();
         Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(T));
         Assert.False(lockSession.OnPageFinished(true, T.AddMinutes(1)));
         Assert.Equal(LockEnd.SlotEnded, lockSession.OnServerConfirmed(T.AddMinutes(1), T.AddMinutes(1)));
@@ -167,20 +165,20 @@ public class LockSessionTests
     [Fact]
     public void Faite_ailleurs_et_confirmee_meme_regle_avec_l_ecart_du_serveur()
     {
-        var lockSession = Slot90();
-        var now = T.AddMinutes(-50);
-        // le téléphone a fini il y a 3 min (sinceConfirmedMs) : sortie dans 2 min, pas 5
-        Assert.Equal(LockEnd.None, lockSession.ReleaseFromElsewhere(SessionStatusPolicy.FinishedAt(now, 180_000), now));
+        var lockSession = Slot30();
+        var now = T.AddMinutes(-15);
+        // Le téléphone a fini il y a 3 min : dans une séance de 30 min, la sortie est immédiate.
+        Assert.Equal(LockEnd.Completed, lockSession.ReleaseFromElsewhere(SessionStatusPolicy.FinishedAt(now, 180_000), now));
         Assert.True(lockSession.FinishedElsewhere);
-        Assert.Equal(now.AddMinutes(2), lockSession.ReleaseAt);
-        var late = Slot90();
+        Assert.Equal(now.AddMinutes(-3), lockSession.ReleaseAt);
+        var late = Slot30();
         Assert.Equal(LockEnd.Completed, late.ReleaseFromElsewhere(T.AddMinutes(-20), T.AddMinutes(-20)));
     }
 
     [Fact]
     public void Une_fin_confirmee_dans_le_futur_est_ramenee_a_maintenant()
     {
-        var lockSession = Slot90();
+        var lockSession = Slot30();
         lockSession.OnServerConfirmed(Now.AddHours(5), Now.AddMinutes(10));
         Assert.Equal(Now.AddMinutes(10), lockSession.FinishedAt);
     }
@@ -188,7 +186,7 @@ public class LockSessionTests
     [Fact]
     public void Coupure_reseau_ne_libere_jamais_le_pc()
     {
-        var lockSession = Slot90();
+        var lockSession = Slot30();
         Assert.False(lockSession.ShouldAbortOnUnreachable(Now.AddMinutes(1)));
         Assert.False(lockSession.ShouldAbortOnUnreachable(Now.AddMinutes(60)));
         Assert.Equal(LockEnd.Failed, lockSession.Abort()); // seule une page impossible à afficher (WebView2) libère
@@ -197,9 +195,9 @@ public class LockSessionTests
     [Fact]
     public void Libelles_du_verrou_avant_la_fin()
     {
-        var lockSession = Slot90();
-        Assert.Matches(@"^Sortie à \d\d:\d\d — ou 5 min après avoir tout fini$", lockSession.ExitLabel(Now.AddMinutes(10)));
-        Assert.Matches(@"^Sortie à \d\d:\d\d — ou dès que tu as tout fini$", lockSession.ExitLabel(Now.AddMinutes(70)));
+        var lockSession = Slot30();
+        Assert.Matches(@"^Sortie à \d\d:\d\d — ou dès que tu as tout fini$", lockSession.ExitLabel(Now.AddMinutes(10)));
+        Assert.Matches(@"^Sortie à \d\d:\d\d — ou dès que tu as tout fini$", lockSession.ExitLabel(Now.AddMinutes(20)));
         Assert.Equal("Créneau terminé : tu peux sortir", lockSession.ExitLabel(T));
     }
 

@@ -48,6 +48,9 @@ public sealed record SchedulerOptions
     /// </summary>
     public bool LockEnabled { get; init; } = true;
 
+    /// <summary>Consentement local explicite, absent des anciens états et révocable.</summary>
+    public bool LocalLockOptIn { get; init; }
+
     /// <summary>
     /// Verrouillage suspendu jusqu'à cet instant (« aujourd'hui », « jusqu'à une date » sur /planning) : tant qu'il est
     /// dans le futur, le planificateur ne fait RIEN — ni préavis, ni pré-construction, ni verrou.
@@ -59,7 +62,7 @@ public sealed record SchedulerOptions
 
     /// <summary>Le planificateur (ou une reprise) peut-il verrouiller le PC MAINTENANT ? Faux si l'interrupteur est
     /// coupé ou si le verrouillage est suspendu. Une demande explicite « Commencer sur le PC » n'en dépend pas.</summary>
-    public bool CanLock(DateTimeOffset now) => LockEnabled && !IsPaused(now);
+    public bool CanLock(DateTimeOffset now) => LocalLockOptIn && LockEnabled && !IsPaused(now);
 }
 
 public static class SessionScheduler
@@ -88,7 +91,7 @@ public static class SessionScheduler
         if (active is not null)
         {
             // Averti ou non (PC allumé / réveillé en plein créneau) : on verrouille. Verrou désactivé : jamais tout seul, on propose.
-            return new SchedulerAction(options.LockEnabled ? ActionKind.Start : ActionKind.OfferStart, active);
+            return new SchedulerAction(options.CanLock(now) ? ActionKind.Start : ActionKind.OfferStart, active);
         }
 
         var upcoming = pending.FirstOrDefault(s => s.StartsAt > now && s.StartsAt - now <= options.WarnLead && !warned.Contains(s.Id));
@@ -109,7 +112,7 @@ public static class SessionScheduler
         var age = now - planObtainedAt;
         if (age > options.MaxPlanAge) return $"créneau {active.Id} actif mais planning vieux de {age.TotalHours:0.#} h (plafond {options.MaxPlanAge.TotalHours:0.#} h) : serveur injoignable depuis trop longtemps.";
         if (options.IsPaused(now)) return $"créneau {active.Id} actif mais verrouillage suspendu jusqu'à {options.PausedUntil!.Value.ToLocalTime():dd/MM HH:mm}.";
-        if (!options.LockEnabled) return $"créneau {active.Id} actif mais verrouillage désactivé (interrupteur de /planning).";
+        if (!options.LocalLockOptIn || !options.LockEnabled) return $"créneau {active.Id} actif mais verrouillage désactivé (choix local ou /planning).";
         return null;
     }
 
@@ -143,7 +146,7 @@ public static class SessionScheduler
                 ? $"Verrouillage suspendu jusqu'à {clock}"
                 : $"Verrouillage suspendu jusqu'à {clock} le {until.ToString("dd/MM", invariant)}";
         }
-        return options.LockEnabled ? null : "Verrouillage désactivé";
+        return options.LocalLockOptIn && options.LockEnabled ? null : "Verrouillage désactivé";
     }
 
     public enum ResumeDecision
@@ -158,22 +161,30 @@ public static class SessionScheduler
 
     /// <summary>Que faire d'une session interrompue (PC endormi/app fermée en plein dedans) au réveil.</summary>
     /// <summary>
-    /// Durée rendue quand l'élève choisit « Reprendre » après la fin du créneau : le temps qu'il lui restait, pas la durée
-    /// complète (avant le 15/11/2026, une séance 13:00-15:00 reprise à 14:57 repartait pour 120 min, ramenées à 95 par le
-    /// plafond). <see cref="ResumableSession.SavedAt"/> est rafraîchi chaque minute pendant le verrou : SavedAt - StartsAt est
-    /// le temps déjà fait. Au moins 10 min (reprendre pour moins n'a pas de sens), au plus la durée prévue.
+    /// Durée restante d'une reprise : la limite de 30 minutes s'applique à la séance entière, pas à chaque reprise.
+    /// SavedAt est rafraîchi chaque minute ; arrondir le temps fait vers le haut ne rallonge pas une séance fractionnée.
+    /// Zéro signifie qu'il ne reste rien à reprendre sous verrou.
     /// </summary>
     public static int ResumeMinutes(ResumableSession resumable)
     {
-        var planned = Math.Max(5, resumable.Session.Minutes);
-        var done = (int)Math.Floor(Math.Max(0, (resumable.SavedAt - resumable.Session.StartsAt).TotalMinutes));
-        return Math.Clamp(planned - done, Math.Min(10, planned), planned);
+        var bounded = SessionDuration.Bounded(resumable.Session);
+        var planned = Math.Clamp((int)Math.Floor((bounded.EndsAt - bounded.StartsAt).TotalMinutes), 0, SessionDuration.MaxMinutes);
+        // Le dernier enregistrement peut dater d'une minute : la compter évite de rallonger après un crash.
+        var elapsed = Math.Max(0, (resumable.SavedAt - bounded.StartsAt).TotalMinutes) + 1;
+        return Math.Max(0, planned - (int)Math.Min(planned, Math.Ceiling(elapsed)));
+    }
+
+    /// <summary>La reprise ne peut pas prolonger l'échéance initiale, même si le dernier pointage est ancien.</summary>
+    public static int ResumeMinutes(ResumableSession resumable, DateTimeOffset now)
+    {
+        var remaining = (SessionDuration.Bounded(resumable.Session).EndsAt - now).TotalMinutes;
+        return Math.Min(ResumeMinutes(resumable), (int)Math.Clamp(Math.Floor(remaining), 0, SessionDuration.MaxMinutes));
     }
 
     public static ResumeDecision DecideResume(ResumableSession resumable, Plan? plan, DateTimeOffset now, SchedulerOptions? options = null)
     {
         options ??= new SchedulerOptions();
-        var original = resumable.Session;
+        var original = SessionDuration.Bounded(resumable.Session);
         if (now >= original.StartsAt && now < original.EndsAt - options.MinRemainingToStart) return ResumeDecision.SameSlot;
         if (plan is not null && plan.Reliable && plan.AllSessions.Any(s => s.Id != original.Id && s.StartsAt <= now && now < s.EndsAt))
             return ResumeDecision.Stale;

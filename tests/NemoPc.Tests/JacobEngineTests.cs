@@ -632,7 +632,7 @@ public class JacobBridgeTests
         Assert.Equal("claude-site", JacobPrefs.Parse("""{"assistant":"claude-site"}""").Assistant);
         Assert.Equal("chatgpt-site", JacobPrefs.Parse("""{"assistant":"chatgpt-site"}""").Assistant);
         Assert.Equal("auto", parsed.DefaultLayout);
-        Assert.Equal(90, parsed.FocusMinutes);
+        Assert.Equal(30, parsed.FocusMinutes);
         Assert.Equal(["ok"], parsed.Memory.Keys);
         Assert.Null(parsed.Memory["ok"].WidthDip);
         Assert.True(parsed.AutoReview);

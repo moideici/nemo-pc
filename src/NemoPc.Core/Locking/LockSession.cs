@@ -15,20 +15,20 @@ public enum LockEnd { None, Completed, SlotEnded, Failed }
 /// </summary>
 public sealed class LockSession
 {
-    /// <summary>Plafond absolu par défaut, même si le serveur annonçait un créneau plus long — repli si le
-    /// planning (settings.lockMaxDurationMinutes, voir <c>NemoApiClient.GetPlanConfigAsync</c>) est indisponible.</summary>
-    public static readonly TimeSpan MaxDuration = TimeSpan.FromMinutes(95);
+    /// <summary>Plafond absolu local, même si le serveur annonce un créneau ou un plafond plus long.</summary>
+    public static readonly TimeSpan MaxDuration = Scheduling.SessionDuration.Maximum;
 
     /// <summary>Ancienne règle (libération seulement dans les 30 dernières minutes) : désormais la fenêtre de <see cref="ReleaseRule"/>.</summary>
     public static TimeSpan EarlyReleaseWindow => ReleaseRule.Window;
 
     /// <param name="maxDuration">Plafond effectif pour CETTE session (repli sur <see cref="MaxDuration"/> si absent) —
-    /// jamais plus que la borne de sécurité serveur (voir <c>normalizeSettings</c> côté nemo-https, [30, 180] min).</param>
+    /// jamais plus de 30 minutes même si le serveur demande davantage.</param>
     public LockSession(PlanSession session, DateTimeOffset startedAt, TimeSpan? maxDuration = null)
     {
         Session = session;
         StartedAt = startedAt;
-        EndsAt = Min(session.EndsAt, startedAt + (maxDuration ?? MaxDuration));
+        var limit = maxDuration is { } requested && requested < MaxDuration ? requested : MaxDuration;
+        EndsAt = Min(session.EndsAt, startedAt + (limit < TimeSpan.Zero ? TimeSpan.Zero : limit));
     }
 
     private DateTimeOffset? _finishedAt;

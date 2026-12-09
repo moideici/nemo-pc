@@ -88,7 +88,7 @@ internal static class JacobSettingsUi
 
         // Minuteur
         var focus = new StackPanel();
-        var minutes = new[] { 15, 25, 45 };
+        var minutes = new[] { 15, 25, 30 };
         focus.Children.Add(Ui.Segmented(minutes.Select(m => m + " min").ToList(), Math.Max(0, Array.IndexOf(minutes, Prefs.FocusMinutes)), i => JacobSettings.Update(p => p with { FocusMinutes = minutes[i] }), Charte.Ciel));
         focus.Children.Add(Ui.Hint("Le minuteur de concentration est facultatif : tu le lances toi-même sur un devoir. Le temps passé améliore les durées estimées des prochains devoirs de la matière.", 8));
         page.Children.Add(Ui.Panel("Minuteur de concentration", null, focus));

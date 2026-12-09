@@ -73,7 +73,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   L'ancienne indication « 2 min avant » est obsolète. La pré-construction démarre au même moment.
 - **Sortie du verrou (15/11/2026, contrat commun web / PC / Android : nemo-https `docs/verrou-fin-confirmee.md`).** Le PC se libère
   à l'heure de fin, ou une fois la séance **finie et confirmée par le serveur** : tout de suite si elle finit dans les **30 dernières
-  minutes**, sinon **5 min après** la fin (`ReleaseRule` : fini à T-60 → sortie à T-55 ; T-31 → T-26 ; T-30 ou T-5 → tout de suite).
+  minutes**, sinon **5 min après** la fin (`ReleaseRule` : fini à T-60 → sortie à T-55 ; T-31 → T-26 ; T-30 ou T-5 → tout de suite). Avec le plafond local de 30 minutes, une fin confirmée libère donc immédiatement.
   La page ne libère jamais rien : sa fin (`resultPosted`, `localResult`, avec l'identifiant de l'exercice) déclenche
   `GET /api/session/:id/status` avec le jeton du PC, toutes les 15 s tant qu'il ne répond pas ; seul `confirmed: true` (toutes les
   étapes enregistrées par le serveur, vraies réponses, rythme plausible), pour l'exercice affiché et une séance de CE verrou (rattachée
@@ -96,7 +96,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Démarrage** : un seul à la fois. Le planificateur pose son drapeau avant les attentes réseau (annonce, créneau, bail) ; un second
   appel ne touche ni au bail ni à l'état du verrou en cours. Une page impossible à afficher (`LockEnd.Failed`) ne marque plus le
   créneau traité : il pourra reverrouiller après le délai entre deux essais.
-- **Préavis** : il annonce toujours le verrou (« À 18:30, le PC se verrouille jusqu'à 19:15… »), même aux heures calmes. Une séance
+- **Préavis** : il annonce le verrou seulement si l'élève l'a activé sur ce PC ; sinon la séance est proposée sans verrou. Une séance
   suffisante faite plus tôt le même jour (confirmée par le serveur) valide le créneau : pas de verrou ensuite (`/api/slot/claim` avec
   `endsAt`, `/api/lock/lease`).
 - **`state.json` chiffré** (DPAPI, compte Windows) : le modifier à la main (« session traitée ») fait repartir l'état de zéro, verrous compris.
@@ -109,15 +109,15 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   pas tant que la session n'est pas allée à son terme une première fois : un bouton « Nouvelle série » relance la
   construction avec Claude.
 - **PC allumé ou réveillé pendant un créneau** (éteint ou en veille pendant le préavis, ou l'app vient de démarrer) :
-  **il se verrouille aussitôt** (depuis le 12/10/2026 ; avant, une simple notification « Reprendre »). Claude construit
+  **il se verrouille aussitôt si l'option locale est activée** ; sinon la séance est simplement proposée. Claude construit
   alors la session sur l'écran de verrou, comme d'habitude. Un créneau à moins de 5 min de sa fin n'est pas rattrapé
   par défaut (`settings.minRemainingToStartMinutes`, configurable sur le serveur).
   Interrompu en cours de route (session déjà construite) : reprise **verrouillée** sur le même exercice si le créneau
   est toujours d'actualité, sinon (heure neutre) une fenêtre propose de reprendre ou de repartir de zéro (« Reprendre » rend
-  **le temps qui restait**, au moins 10 min, jamais la durée complète : le temps déjà fait est noté chaque minute pendant le verrou,
+  **le temps qui restait**, sans prolonger l'échéance initiale ni dépasser 30 min : le temps déjà fait est noté chaque minute pendant le verrou ; après l'échéance il faut commencer une nouvelle séance,
   `SessionScheduler.ResumeMinutes`) ; un nouveau
   créneau actif abandonne l'ancien sans rien demander. Verrouillage désactivé ou suspendu : simple proposition, sans verrou.
-- **« Blocage pas configuré »** : si rien ne verrouillera jamais ce PC, une notification le dit — au lancement de l'app
+- **« Blocage pas configuré »** : si le verrou facultatif est activé mais que rien ne verrouillera ce PC, une notification le dit — au lancement de l'app
   (donc à chaque démarrage du PC), puis au plus une fois par jour, ou dès que la raison change. Raisons, dans l'ordre
   (`LockSetupCheck`, testé) : planning jamais lu (serveur injoignable ou jeton refusé → clic : Paramètres), Nemo ne
   démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
@@ -192,7 +192,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   **remplace** le thème de la série (même un thème choisi) dans les fenêtres natives, avec le même redessin à chaud (`AppThemes.Current`). Appliqué au lancement et à minuit : `AppThemes.StartDayWatcher`
   compare la date de Paris chaque minute (résiste à la mise en veille). Préférence locale `festiveThemes` (`local-prefs.json`, **activée par défaut**). **Réglages → Apparence** : interrupteur
   « Thèmes de fête automatiques » + liste des 21 fêtes avec leurs dates de l'année et leurs pastilles de couleurs, la fête en cours en évidence. Mêmes limites que les thèmes de série (ombre floue ignorée).
-- **Accueil « Mon espace » (15/10/2026, disposition revue depuis)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/40 min,
+- **Accueil « Mon espace » (15/10/2026, disposition revue depuis)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/30 min,
   matière facultative, « Lancer ma session », « Revoir aujourd'hui », « Approfondir »), les **chiffres de la semaine** (note sur 20, série, exercices,
   questions) et l'**activité sur 14 jours** à droite de la session. En dessous : les **matières en liste** (score, tendance, bouton « Réviser »)
   et les tuiles **Phiby** (question envoyée depuis l'accueil) et **aujourd'hui** (prochaine séance avec compte à rebours, prochain contrôle, bilan, notions à revoir, raccourcis).
@@ -720,9 +720,9 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   temps trop ancien) ou si le planning en cache dépasse l'âge autorisé → aucun verrou automatique.
   **24 h est le repli local** ; `settings.planTrustMaxAgeHours` reçu de `/api/plan/config` peut le changer.
   L'ancienne mention « emploi du temps de plus de 48 h » décrit une règle serveur, pas une constante vérifiée par le PC.
-- **Plafond dur** : le verrou ne dépasse jamais l'heure de fin du créneau ni le plafond reçu du serveur
-  (`settings.lockMaxDurationMinutes`). **95 min est le repli local**, pas un maximum imposé quoi que dise le serveur
-  (ancienne formulation obsolète). Ces réglages sont relus avec le planning (toutes les 15 min, ou dès que sa révision change).
+- **30 minutes maximum** : les créneaux reçus (y compris les anciens créneaux plus longs), les demandes manuelles et les reprises sont bornés localement. Le verrou ne dépasse ni la fin du créneau borné, ni 30 minutes, ni un plafond serveur plus court. Les données originales du planning restent conservées : seule leur vue utilisée par le PC est bornée.
+- **Verrou facultatif** : dans « Blocage des distractions », l'élève coche explicitement « Activer le verrou facultatif des séances sur ce PC ». Ce choix local, désactivé par défaut même pour un ancien compte, est conservé et peut être décoché pour les prochaines séances. Le réglage serveur et ses pauses restent distincts ; ils ne constituent pas un consentement local. Une demande distante avec verrou est refusée sans ce choix. Le mode concentration et les limites quotidiennes ont leurs propres règles, inchangées.
+- **Séance libre** : les durées proposées sont 15, 25 ou 30 minutes. Le minuteur démarre à l'ouverture de l'exercice, pas pendant sa préparation ; à échéance la fenêtre se ferme. Avant l'échéance, une reprise conserve le temps restant, y compris après redémarrage ; après, il faut commencer une nouvelle séance. Les anciens états sans échéance reçoivent une nouvelle limite au premier usage. Le minuteur facultatif de Jacob est aussi borné à 30 minutes.
 - **Heure de fin donnée à la page** (`PageLockContract`, `LockWindow.SetLockEnd`) : pendant un verrou, chaque page de la fenêtre
   de révision naît avec `window.NEMO_LOCK = { endsAt: <ms epoch> }` (contrat du lecteur de séance de nemo-https) ; la page ouverte
   est prévenue par l'événement `nemo:lock`. Le lecteur affiche alors le temps restant réel et protège ses sorties. À la libération
@@ -786,11 +786,11 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
   en démarrage ou dans une session libre) ou `error` (le démarrage a échoué, détail joint ; le PC n'est jamais laissé
   verrouillé par une erreur).
 - **Avec ou sans verrou, au choix de la page.** Avec verrou : le même verrou et les mêmes garde-fous qu'un créneau, sur
-  la durée demandée (5 à 90 min, bornée aussi côté PC) ; l'accusé `started` part juste avant le verrou, sans attendre le
+  la durée demandée (5 à 30 min côté PC), si l'élève a activé le verrou facultatif sur ce PC ; sinon la demande avec verrou est refusée. L'accusé `started` part juste avant le verrou, sans attendre le
   réseau. Sans verrou : la fenêtre ordinaire de « Réviser maintenant → Session complète », amenée au premier plan. La
   matière demandée, s'il y en a une, est ajoutée au prompt de Claude (« Travaille uniquement sur la matière : … »). La
   session n'apparaît pas dans le planning (identifiant `now-…`) ; comme les autres, elle est marquée traitée à sa fin.
-  Une demande explicite ignore la pause et l'interrupteur ci-dessous : c'est la page qui choisit.
+  Une demande explicite ignore la pause et l'interrupteur serveur ci-dessous, mais jamais le choix local facultatif.
 - **Suspendre / désactiver le verrouillage.** Le sync renvoie l'interrupteur et la pause (`lockEnabled`,
   `pausedUntil`) : appliqués aussitôt, sans attendre le rafraîchissement du planning, et retenus pour un
   redémarrage hors ligne. *Suspendu* : ni préavis, ni pré-construction, ni verrou ; si la pause prend fin en plein

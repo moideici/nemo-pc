@@ -12,13 +12,22 @@ public sealed record ResumableSession(PlanSession Session, string ExerciseUrl, D
 
 /// <summary>Même chose que <see cref="ResumableSession"/>, mais pour une session « Réviser maintenant » (pas de
 /// <see cref="PlanSession"/> : ni créneau ni verrou).</summary>
-public sealed record FreeResumable(BuildReason Reason, string ExerciseUrl, DateTimeOffset SavedAt, bool Unstarted = false)
+public sealed record FreeResumable(BuildReason Reason, string ExerciseUrl, DateTimeOffset SavedAt, bool Unstarted = false, DateTimeOffset? Deadline = null)
 {
     /// <summary>Une session COMMENCÉE se reprend dans les 2 heures ; une session construite mais dont la PREMIÈRE question n'a même pas été faite reste « en stock » 36 heures (la reconstruire coûte du temps et de l'IA pour rien).</summary>
     public static readonly TimeSpan StartedLifetime = TimeSpan.FromHours(2);
     public static readonly TimeSpan UnstartedLifetime = TimeSpan.FromHours(36);
 
     public bool IsFresh(DateTimeOffset now) => now - SavedAt < (Unstarted ? UnstartedLifetime : StartedLifetime);
+
+    /// <summary>Une reprise ne renouvelle pas la durée : l'échéance est conservée même après redémarrage.</summary>
+    public TimeSpan Remaining(DateTimeOffset now, int requestedMinutes)
+    {
+        var maximum = TimeSpan.FromMinutes(Scheduling.SessionDuration.Clamp(requestedMinutes));
+        if (Deadline is not { } deadline) return maximum; // ancien état sans échéance
+        var remaining = deadline - now;
+        return remaining <= TimeSpan.Zero ? TimeSpan.Zero : remaining < maximum ? remaining : maximum;
+    }
 }
 
 /// <summary>Un exercice construit en trop (pré-construction en arrière-plan divergée par une personnalisation,
@@ -125,6 +134,13 @@ public sealed class StateStore
     /// n'est pas le cas, elle réessaie à chaque lancement (le premier essai avait échoué faute de droits : voir AutostartTask).</summary>
     public bool AutostartOptOut { get { lock (_gate) return _state.AutostartOptOut; } }
     public void SetAutostartOptOut(bool value) => Mutate(s => s.AutostartOptOut = value, DateTimeOffset.Now);
+
+    /// <summary>Choix local explicite, indépendant des anciens réglages reçus du serveur.</summary>
+    public bool SessionLockOptIn { get { lock (_gate) return _state.SessionLockOptIn; } }
+    public void SetSessionLockOptIn(bool value)
+    {
+        lock (_gate) { _state.SessionLockOptIn = value; Save(); } // ne purge pas l'historique en changeant ce choix
+    }
 
     public LockPrefs? LoadLockPrefs() { lock (_gate) return _state.LockPrefs; }
     public void SaveLockPrefs(LockPrefs prefs) => Mutate(s => s.LockPrefs = prefs, DateTimeOffset.Now);
@@ -251,6 +267,7 @@ public sealed class StateStore
         public LimitUsage? LimitUsage { get; set; }
         public FocusBypassState? FocusBypass { get; set; }
         public LockPrefs? LockPrefs { get; set; }
+        public bool SessionLockOptIn { get; set; }
         public string? DeviceId { get; set; }
         public string? LastReviewNotified { get; set; }
         public bool LongPrompts { get; set; }
@@ -259,5 +276,7 @@ public sealed class StateStore
         public DateTimeOffset? LastExamScan { get; set; }
         public DateTimeOffset? LastExamScanAttempt { get; set; }
         public bool AutostartOptOut { get; set; }
+        [System.Text.Json.Serialization.JsonExtensionData]
+        public Dictionary<string, JsonElement>? OtherFields { get; set; }
     }
 }

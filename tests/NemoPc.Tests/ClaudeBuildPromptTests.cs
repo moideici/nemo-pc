@@ -91,10 +91,10 @@ public class ClaudeBuildPromptTests
     [InlineData(BuildReason.FreeNormal)]
     public void La_duree_cible_part_dans_la_commande_et_dans_le_brief(BuildReason reason)
     {
-        Assert.Contains("/nemo:nemo-prompt-full minutes:40 ", ClaudeBuildPrompt.BuildCommandPromptText(reason, 40, EndsAt, null));
-        Assert.Contains("prepare_full_session({\"minutes\":40,", ClaudeBuildPrompt.BuildCommandPromptText(reason, 40, EndsAt, null));
-        Assert.Contains("prepare_full_session({\"minutes\":40,", ClaudeBuildPrompt.BuildLongPromptText(reason, 40, EndsAt));
-        Assert.Contains("~40 min", ClaudeBuildPrompt.BuildLongPromptText(reason, 40, EndsAt));
+        Assert.Contains("/nemo:nemo-prompt-full minutes:30 ", ClaudeBuildPrompt.BuildCommandPromptText(reason, 40, EndsAt, null));
+        Assert.Contains("prepare_full_session({\"minutes\":30,", ClaudeBuildPrompt.BuildCommandPromptText(reason, 40, EndsAt, null));
+        Assert.Contains("prepare_full_session({\"minutes\":30,", ClaudeBuildPrompt.BuildLongPromptText(reason, 40, EndsAt));
+        Assert.Contains("~30 min", ClaudeBuildPrompt.BuildLongPromptText(reason, 40, EndsAt));
     }
 
     [Theory]
@@ -121,8 +121,8 @@ public class ClaudeBuildPromptTests
         Assert.EndsWith("\n\nPrécisions éventuelles : ", free);
 
         var scheduled = ClaudeBuildPrompt.BuildLongPromptText(BuildReason.Scheduled, 40, EndsAt);
-        Assert.StartsWith("C'est l'heure de ma session de révision programmée (~40 min, jusqu'à ", scheduled);
-        Assert.Contains($"jusqu'à {EndsAt.ToLocalTime():HH:mm}).\n\nCommence par appeler prepare_full_session({{\"minutes\":40,\"device\":\"pc\"}})", scheduled);
+        Assert.StartsWith("C'est l'heure de ma session de révision programmée (~30 min, jusqu'à ", scheduled);
+        Assert.Contains($"jusqu'à {EndsAt.ToLocalTime():HH:mm}).\n\nCommence par appeler prepare_full_session({{\"minutes\":30,\"device\":\"pc\"}})", scheduled);
         Assert.EndsWith("\n\nPrécisions éventuelles : ", scheduled);
     }
 
@@ -201,7 +201,7 @@ public class ClaudeCommandPromptTests
     {
         Assert.False(ClaudeBuildPrompt.LongPrompts);
         var free = ClaudeBuildPrompt.BuildPromptText(BuildReason.FreeNormal, 45, EndsAt, "Maths");
-        Assert.StartsWith("/nemo:nemo-prompt-full minutes:45 matiere:Maths appareil:pc\n\n", free);
+        Assert.StartsWith("/nemo:nemo-prompt-full minutes:30 matiere:Maths appareil:pc\n\n", free);
         Assert.EndsWith("\n\nPrécisions éventuelles : ", free);
         Assert.True(free.Length <= 750, $"court ({free.Length})");
         Assert.DoesNotContain("Construis une session en au moins 5 parties", free);
@@ -226,7 +226,7 @@ public class ClaudeCommandPromptTests
     public void Une_session_programmee_dit_jusqu_a_quelle_heure_et_la_matiere_passe_aux_arguments()
     {
         var text = ClaudeBuildPrompt.BuildCommandPromptText(BuildReason.Scheduled, 40, EndsAt, "Physique-Chimie");
-        Assert.StartsWith($"/nemo:nemo-prompt-full minutes:40 matiere:Physique-Chimie appareil:pc   (session programmée, jusqu'à {EndsAt.ToLocalTime():HH:mm})\n\n", text);
+        Assert.StartsWith($"/nemo:nemo-prompt-full minutes:30 matiere:Physique-Chimie appareil:pc   (session programmée, jusqu'à {EndsAt.ToLocalTime():HH:mm})\n\n", text);
         Assert.Contains("\"subject\":\"Physique-Chimie\"", text);
         var deep = ClaudeBuildPrompt.BuildCommandPromptText(BuildReason.DeepDive, 30, EndsAt, "Maths");
         Assert.StartsWith("/nemo:nemo-prompt-deep matieres:Maths appareil:pc\n\n", deep);

@@ -215,7 +215,7 @@ internal sealed class HomeDashboard
 
         // Les réglages de la session : durée, matière, ce qu'on a vu.
         body.Children.Add(Ink(Charte.Caption("Durée")).WithMargin(0, 18, 0, 0));
-        var durations = new[] { 15, 25, 40, 60, 90 };
+        var durations = new[] { 15, 25, 30 };
         var segmented = Ui.Segmented(durations.Select(m => $"{m} min").ToList(), Math.Max(0, Array.IndexOf(durations, _state.Minutes)), i => { _state.Minutes = durations[i]; RefreshStart(); }, Charte.Ciel);
         ((FrameworkElement)segmented).Margin = new Thickness(0, 6, 0, 12);
         body.Children.Add(segmented);
