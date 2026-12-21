@@ -316,7 +316,8 @@ internal sealed class HomeWindow : Window
             AskPhiby: question => _tray.OnAskPhiby?.Invoke(question),
             UpdateNow: () => _tray.OnUpdateNow?.Invoke(),
             OpenGenerated: url => _runner.OpenReadySession(url),
-            RetryGeneration: () => _ = _runner.StartFreeSessionAsync(BuildReason.FreeNormal, _home.Minutes, Subject(), Seen())),
+            RetryGeneration: () => _ = _runner.StartFreeSessionAsync(BuildReason.FreeNormal, _home.Minutes, Subject(), Seen()),
+            DataLine: _runner.DataStateLine),
             _home, _tray.NextSessionText, () => _runner.IsLocked, _taught, () => _tray.PhibyHotkeyText());
         _page.Margin = new Thickness(32, 24, 28, 32);
         _page.Children.Add(dashboard.Build());

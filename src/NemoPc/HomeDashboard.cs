@@ -24,7 +24,7 @@ internal sealed class HomeState
 internal sealed record HomeActions(
     Action<int, string?, string?> StartSession, Action ReviewToday, Action DeepDive, Action OpenAssistant, Action LastExercise, Action<string> OpenSite,
     Action OpenPhiby, Action<string> OpenSettings, Action<string> AskPhiby, Action? UpdateNow = null,
-    Action<string>? OpenGenerated = null, Action? RetryGeneration = null, Action? OpenJacob = null);
+    Action<string>? OpenGenerated = null, Action? RetryGeneration = null, Action? OpenJacob = null, Func<string?>? DataLine = null);
 
 /// <summary>
 /// L'accueil « Mon espace » : un bandeau de bienvenue (avec l'état de l'IA et le raccourci de Phiby), la session en grand, les chiffres de la semaine en une
@@ -53,6 +53,7 @@ internal sealed class HomeDashboard
     private readonly TextBlock _genText = new() { FontFamily = Charte.Body, FontSize = 14, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
     private readonly StackPanel _genButtons = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
     private string _genSignature = "";
+    private readonly TextBlock _dataText = new() { FontFamily = Charte.Body, FontSize = 13, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6) };
 
     public HomeDashboard(Overview? data, HomeActions actions, HomeState state, Func<string> nextSessionText, Func<bool> isLocked, IReadOnlyList<TaughtItem>? taught = null, Func<string>? phibyHotkey = null)
     {
@@ -279,6 +280,7 @@ internal sealed class HomeDashboard
     private UIElement GenerationBox()
     {
         var content = new StackPanel();
+        content.Children.Add(_dataText);
         content.Children.Add(_genText);
         content.Children.Add(_genButtons);
         _genBox.Child = content;
@@ -293,9 +295,16 @@ internal sealed class HomeDashboard
     private void RefreshGeneration()
     {
         var run = GenerationStatusHub.Shared.Current;
+        // Une seule ligne sur l'état des données, dans le même cadre : « Devoirs lus il y a 2 h » ou « Reconnecte EcoleDirecte » ; rien si tout va bien.
+        var dataLine = _actions.DataLine?.Invoke();
+        _dataText.Text = dataLine ?? "";
+        _dataText.Foreground = Charte.FixedInkBrush;
+        _dataText.Visibility = dataLine is null ? Visibility.Collapsed : Visibility.Visible;
+        _genText.Visibility = run is null ? Visibility.Collapsed : Visibility.Visible;
         if (run is null)
         {
-            _genBox.Visibility = Visibility.Collapsed;
+            _genBox.Visibility = dataLine is null ? Visibility.Collapsed : Visibility.Visible;
+            _genButtons.Visibility = Visibility.Collapsed;
             _genSignature = "";
             return;
         }

@@ -95,6 +95,16 @@ internal sealed class SessionRunner
     private readonly DispatcherTimer _syncTimer = new() { Interval = SyncSchedule.Fast };
     private static readonly string AppVersion = typeof(SessionRunner).Assembly.GetName().Version?.ToString(3) ?? "?";
     private bool _syncing;
+    /// <summary>Suivi du travail de génération du serveur (contrat §3) : sans la route côté serveur, rien ne change (voir <see cref="GenerationJobTracker"/>).</summary>
+    private GenerationJobTracker? _jobs;
+    private DateTimeOffset _jobsNextPoll = DateTimeOffset.MinValue;
+    private bool _jobsPolling;
+    /// <summary>État des cours et des devoirs (GET /api/me/sources) : relu toutes les 10 minutes au plus ; null = rien à dire.</summary>
+    private SourcesInfo? _sources;
+    private DateTimeOffset _sourcesNextRead = DateTimeOffset.MinValue;
+    private bool _sourcesReading;
+    /// <summary>La ligne d'état des données pour l'accueil (« Devoirs lus il y a 2 h », « Reconnecte EcoleDirecte »), ou null quand tout va bien.</summary>
+    public string? DataStateLine() => SourcesLine.For(_sources, DateTimeOffset.Now, EcoleDirecte.EdRuntime.Service?.View().HasAccount == true);
     /// <summary>Une panne de sync est déjà journalisée : pas une ligne toutes les 10 s, une seule par panne.</summary>
     private bool _syncFailing;
     /// <summary>Quand le dernier sync réussi a fixé LockEnabled/PausedUntil (voir RefreshPlanConfigAsync).</summary>
@@ -649,6 +659,36 @@ internal sealed class SessionRunner
     /// SILENCIEUX : aucune notification en cas d'erreur, une seule ligne de journal par panne ; et il ne touche
     /// jamais à un verrou en cours ni à la logique hors ligne (grâces de <see cref="LockSession"/>, planning en cache).
     /// </summary>
+    /// <summary>Suivi des générations en arrière-plan et de l'état des sources : jamais bloquant, jamais bruyant (une panne ou une route absente ne dit rien).</summary>
+    private async Task FollowServerAsync()
+    {
+        var now = DateTimeOffset.Now;
+        _jobs ??= new GenerationJobTracker(_api, GenerationStatusHub.Shared);
+        if (!_jobsPolling && now >= _jobsNextPoll && _jobs.ShouldPoll)
+        {
+            _jobsPolling = true;
+            try
+            {
+                var next = await _jobs.PollAsync();
+                if (_jobs.UseLegacyPath) Log.Info("Génération en arrière-plan : le serveur n'a pas cette route, l'ancien chemin reste.");
+                _jobsNextPoll = DateTimeOffset.Now + (next ?? TimeSpan.FromMinutes(2));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Suivi de la génération : " + ex.Message);
+                _jobsNextPoll = DateTimeOffset.Now + TimeSpan.FromMinutes(2);
+            }
+            finally { _jobsPolling = false; }
+        }
+        if (!_sourcesReading && now >= _sourcesNextRead)
+        {
+            _sourcesReading = true;
+            try { _sources = await _api.GetSourcesAsync(); }
+            catch (Exception ex) { Log.Warn("État des sources non lu : " + ex.Message); }
+            finally { _sourcesNextRead = DateTimeOffset.Now + TimeSpan.FromMinutes(10); _sourcesReading = false; }
+        }
+    }
+
     private async Task PcSyncAsync()
     {
         if (_syncing) return; // un seul appel à la fois : un réseau lent ne doit pas les empiler
@@ -685,6 +725,7 @@ internal sealed class SessionRunner
         }
         ApplyLockPreferences(response.LockEnabled, response.PausedUntil);
         _lockPrefsSyncedAt = DateTimeOffset.Now;
+        _ = FollowServerAsync();
         // Planning ou concentration modifiés sur le site : relus maintenant, au lieu d'attendre la relecture de sécurité (15 min).
         var (planChanged, focusChanged) = _revisions.Observe(response.PlanRev, response.FocusRev);
         if (planChanged && !_revisionRefreshing)
