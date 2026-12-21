@@ -1,5 +1,16 @@
 [
   {
+    "id": "2026-12-21-seance-sans-verrou",
+    "date": "2026-12-21",
+    "title": "Ta séance s'ouvre toujours",
+    "highlights": [
+      { "icon": "●", "title": "Le verrou est facultatif", "text": "Éteint par défaut. S'il ne peut pas se poser (serveur absent, lent, refus), ta séance s'ouvre quand même, toute seule, sans verrou. Jamais plus de 30 minutes." },
+      { "icon": "●", "title": "Tes réponses sont gardées", "text": "Même envoyée après les 30 minutes, une réponse est conservée." },
+      { "icon": "●", "title": "Jacob en cinq étapes", "text": "Comprendre, indice, essayer, vérifier, corriger : tu vois où tu en es. La correction vient après un vrai essai, et une aide interrompue reprend au même endroit." },
+      { "icon": "●", "title": "Devoirs à jour", "text": "Au démarrage et après une veille, Nemo relit tes devoirs si la dernière lecture a plus de 3 heures. L'accueil dit si tes devoirs sont anciens ou s'il faut reconnecter EcoleDirecte." }
+    ]
+  },
+  {
     "id": "2026-11-29-generation-plus-rapide",
     "date": "2026-11-29",
     "title": "La génération est plus claire et plus rapide",
