@@ -1077,7 +1077,7 @@ internal sealed class SessionRunner
                         () => _ = CustomizeUpcomingSessionAsync(action.Session));
                 break;
             case ActionKind.Start:
-                Log.Info($"Session {action.Session.Id} : démarrage du verrou (créneau {action.Session.StartsAt.ToLocalTime():HH:mm}–{action.Session.EndsAt.ToLocalTime():HH:mm}).");
+                Log.Info($"Session {action.Session!.Id} : démarrage du verrou (créneau {action.Session.StartsAt.ToLocalTime():HH:mm}–{action.Session.EndsAt.ToLocalTime():HH:mm}).");
                 _launching = true; // AVANT les attentes réseau de l'annonce et du créneau : jamais deux démarrages du même créneau
                 try { await BeginSharedSessionAsync(action.Session); }
                 finally { _launching = false; }
