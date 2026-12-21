@@ -273,7 +273,7 @@ internal sealed class PhibyWindow : Window
         {
             id = info.Id,
             label = info.Label,
-            @short = info.Id switch { AiProviders.OpenAi => "OpenAI", AiProviders.Gemini => "Gemini", _ => "Claude API" },
+            @short = info.Id switch { AiProviders.OpenAi => "OpenAI", AiProviders.Gemini => "Gemini", AiProviders.Nvidia => "NVIDIA", _ => "Claude API" },
             ready = AiRuntime.IsReady(info.Id),
             accounts,
             // La liste que le fournisseur propose vraiment (avec les efforts de chaque modèle), sinon la liste de secours.

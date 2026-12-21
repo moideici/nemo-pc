@@ -14,7 +14,7 @@ internal static class AiSettingsUi
 {
     private static readonly (string Value, string Label)[] Efforts = [("auto", "Auto"), ("low", "Faible"), ("medium", "Moyen"), ("high", "Élevé")];
 
-    private static string Short(string providerId) => providerId switch { AiProviders.OpenAi => "OpenAI", AiProviders.Gemini => "Gemini", _ => "Claude API" };
+    private static string Short(string providerId) => providerId switch { AiProviders.OpenAi => "OpenAI", AiProviders.Gemini => "Gemini", AiProviders.Nvidia => "NVIDIA", _ => "Claude API" };
 
     // ------------------------------------------------------------------ migration depuis l'ancien système
 
@@ -162,7 +162,9 @@ internal static class AiSettingsUi
             addPanel.Children.Add(status);
             addPanel.Children.Add(Ui.Hint((info.Id == AiProviders.Gemini
                 ? "Gratuite sur aistudio.google.com/apikey (palier gratuit limité)."
-                : "À créer sur console.anthropic.com (facturée au token, séparée de ton abonnement Claude).") + " Elle est chiffrée sur ce PC et n'est jamais envoyée ailleurs que chez le fournisseur.", 8));
+                : info.Id == AiProviders.Nvidia
+                    ? "À créer sur build.nvidia.com. Éteint tant qu'aucune clé n'est donnée ; le modèle se règle plus bas."
+                    : "À créer sur console.anthropic.com (facturée au token, séparée de ton abonnement Claude).") + " Elle est chiffrée sur ce PC et n'est jamais envoyée ailleurs que chez le fournisseur.", 8));
         }
         box.Children.Add(addPanel);
 

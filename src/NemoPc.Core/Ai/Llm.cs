@@ -107,7 +107,7 @@ public static class Sse
 internal static class LlmHttp
 {
     public static readonly JsonSerializerOptions Json = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private static readonly Regex ApiKey = new(@"\bsk-[A-Za-z0-9_-]{8,}\b", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex ApiKey = new(@"\b(sk|nvapi)-[A-Za-z0-9_-]{8,}\b", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>Envoie la requête en flux ; une réponse d'erreur devient une <see cref="LlmException"/> lisible (401/403 = problème de connexion).</summary>
     public static async Task<HttpResponseMessage> SendStreamAsync(HttpClient http, HttpRequestMessage request, string who, CancellationToken ct)
@@ -164,5 +164,5 @@ internal static class LlmHttp
         return Redact($"erreur HTTP {status}");
     }
 
-    private static string Redact(string text) => ApiKey.Replace(text, "sk-[masqué]");
+    internal static string Redact(string text) => ApiKey.Replace(text, m => m.Groups[1].Value + "-[masqué]");
 }

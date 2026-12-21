@@ -44,6 +44,7 @@ public static class AiProviders
     public const string OpenAi = "openai";
     public const string Gemini = "gemini";
     public const string ClaudeApi = "claude-api";
+    public const string Nvidia = "nvidia";
 
     /// <summary>Niveaux d'effort communs : « auto » laisse le fournisseur décider.</summary>
     private static readonly string[] Levels = ["auto", "low", "medium", "high"];
@@ -75,7 +76,13 @@ public static class AiProviders
         [new("claude-fable-5-1", "Fable 5.1"), new("claude-opus-5-5", "Opus 5.5"), new("claude-sonnet-5-5", "Sonnet 5.5"), new("claude-haiku-5-5", "Haiku 5.5")],
         Levels, "claude-sonnet-5-5", "auto");
 
-    public static IReadOnlyList<ProviderInfo> All { get; } = [ClaudeWebInfo, ChatGptWebInfo, OpenAiInfo, GeminiInfo, ClaudeApiInfo];
+    /// <summary>NVIDIA (API compatible OpenAI) : éteint tant qu'aucune clé n'est donnée, donc absent de l'ordre automatique. Le modèle se règle à la main ; pas d'effort.</summary>
+    public static readonly ProviderInfo NvidiaInfo = new(
+        Nvidia, "NVIDIA (clé d'API)", ProviderKind.Native, AuthKind.ApiKey,
+        [new("meta/llama-3.3-70b-instruct", "Llama 3.3 70B"), new("nvidia/llama-3.1-nemotron-70b-instruct", "Nemotron 70B"), new("meta/llama-3.1-8b-instruct", "Llama 3.1 8B")],
+        ["auto"], "meta/llama-3.3-70b-instruct", "auto");
+
+    public static IReadOnlyList<ProviderInfo> All { get; } = [ClaudeWebInfo, ChatGptWebInfo, OpenAiInfo, GeminiInfo, ClaudeApiInfo, NvidiaInfo];
     public static IReadOnlyList<ProviderInfo> Natives { get; } = All.Where(p => p.IsNative).ToList();
 
     public static ProviderInfo? Find(string? id) => All.FirstOrDefault(p => p.Id == id);
