@@ -30,4 +30,14 @@ public class ResumeMinutesTests
     [Fact]
     public void Seance_courte_ne_depasse_pas_sa_duree()
         => Assert.Equal(1, SessionScheduler.ResumeMinutes(After(6, planned: 8)));
+
+    [Fact]
+    public void Redemarrage_du_PC_et_horloge_reculee_ne_donnent_jamais_plus_de_30_minutes()
+    {
+        // PC redémarré 10 minutes après le début, puis horloge remise 2 heures en arrière : la reprise reste bornée.
+        var resumable = After(10, planned: 90);
+        Assert.True(SessionScheduler.ResumeMinutes(resumable, Start.AddMinutes(10)) <= 19);
+        Assert.True(SessionScheduler.ResumeMinutes(resumable, Start.AddHours(-2)) <= 30);
+        Assert.Equal(0, SessionScheduler.ResumeMinutes(resumable, Start.AddMinutes(31)));
+    }
 }

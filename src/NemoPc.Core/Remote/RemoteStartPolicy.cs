@@ -63,7 +63,7 @@ public sealed record RemoteStartDecision(RemoteStartKind Kind, int Minutes = 0, 
 /// La règle d'acceptation d'une demande « Commencer sur le PC » (sans aucune interface : testable seule).
 /// Une demande explicite de l'utilisateur ignore la pause et l'interrupteur du planificateur AUTOMATIQUE
 /// (<c>SchedulerOptions.LockEnabled/PausedUntil</c>) : c'est lui qui choisit « avec verrou » ou « sans verrou » sur la
-/// page. Un verrou exige en plus le consentement local explicite ; un PC occupé est refusé.
+/// page. Un verrou exige le consentement local explicite ; sans lui la séance démarre sans verrou. Un PC occupé est refusé.
 /// </summary>
 public static class RemoteStartPolicy
 {
@@ -83,9 +83,9 @@ public static class RemoteStartPolicy
     public static RemoteStartDecision Decide(PcState state, RemoteStartRequest request, bool localLockOptIn = false)
     {
         if (state != PcState.Idle) return RemoteStartDecision.Refuse(RemoteAck.Busy);
-        if (request.Lock && !localLockOptIn) return RemoteStartDecision.Refuse(RemoteAck.Error);
+        // Verrou demandé mais éteint sur ce PC : la séance part quand même, sans verrou.
         return new RemoteStartDecision(
-            request.Lock ? RemoteStartKind.StartLocked : RemoteStartKind.StartFree,
+            request.Lock && localLockOptIn ? RemoteStartKind.StartLocked : RemoteStartKind.StartFree,
             ClampMinutes(request.Minutes),
             NormalizeSubject(request.Subject));
     }

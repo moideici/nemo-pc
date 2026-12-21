@@ -28,9 +28,9 @@ public class RemoteStartPolicyTests
     }
 
     [Fact]
-    public void Un_verrou_distant_sans_consentement_local_est_refuse()
+    public void Un_verrou_distant_sans_consentement_local_demarre_sans_verrou()
     {
-        Assert.Equal(RemoteStartKind.Refuse, RemoteStartPolicy.Decide(PcState.Idle, Request()).Kind);
+        Assert.Equal(RemoteStartKind.StartFree, RemoteStartPolicy.Decide(PcState.Idle, Request()).Kind);
         Assert.Equal(RemoteStartKind.StartLocked, RemoteStartPolicy.Decide(PcState.Idle, Request(), true).Kind);
         Assert.Equal(RemoteStartKind.StartFree, RemoteStartPolicy.Decide(PcState.Idle, Request(lockScreen: false)).Kind);
     }
