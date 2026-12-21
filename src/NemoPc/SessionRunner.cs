@@ -1198,33 +1198,45 @@ internal sealed class SessionRunner
 
             var lockClock = new LockClock(ServerNow());
             var lockSession = new LockSession(session, lockClock.Now, _lockMaxDuration);
-            // Verrou UNIQUE téléphone + PC : on demande le bail AVANT de verrouiller. Refus explicite = on ne verrouille pas ;
-            // panne / délai (4 s) / route absente = on verrouille comme avant (jamais d'enfermement ni d'attente bloquante).
+            // Aucun verrou sans bail explicite et échéance utilisable. La réponse peut raccourcir la fin demandée.
             var lease = await LockLease.AcquireAsync(_api, session.Id, _state.DeviceId, lockSession.EndsAt);
-            if (!lease.ShouldLock)
+            leaseHeld = lease.Acquired;
+            if (!lease.ShouldLock || !lockSession.ApplyLease(lease.Until, lockClock.Now))
             {
-                Log.Info($"Session {session.Id} : {lease.DeniedMessage} — pas de verrou sur ce PC.");
-                if (!lease.Done) _tray.Notify("Nemo", lease.DeniedMessage + "."); // déjà faite : l'élève le sait, rien à dire
+                var message = lease.ShouldLock ? "Le temps du verrou est écoulé" : lease.DeniedMessage;
+                Log.Info($"Session {session.Id} : {message} — pas de verrou sur ce PC.");
                 _state.MarkHandled(session.Id, DateTimeOffset.Now);
-                if (onFailed is not null) onFailed(new InvalidOperationException(lease.DeniedMessage));
+                if (!lease.Done && onFailed is null)
+                    _tray.NotifyActionable("Nemo", message + ". Clique pour ouvrir une séance sans verrou.",
+                        () => _ = RunFreeWindowAsync(BuildReason.FreeNormal, resumeExerciseUrl, subject));
+                onFailed?.Invoke(new InvalidOperationException(message));
                 return;
             }
-            leaseHeld = lease.Outcome == LeaseOutcome.Granted;
-            if (!_state.SessionLockOptIn)
+            if (!_state.SessionLockOptIn || !await LockHeartbeat.SendAsync(_api, session.Id, _state.DeviceId)
+                || !_state.SessionLockOptIn || lockClock.Now >= lockSession.EndsAt)
             {
-                onFailed?.Invoke(new InvalidOperationException("Le verrou facultatif a été désactivé sur ce PC."));
+                _state.MarkHandled(session.Id, DateTimeOffset.Now);
+                const string message = "Verrou indisponible ou désactivé sur ce PC";
+                if (onFailed is null)
+                    _tray.NotifyActionable("Nemo", message + ". Clique pour ouvrir une séance sans verrou.",
+                        () => _ = RunFreeWindowAsync(BuildReason.FreeNormal, resumeExerciseUrl, subject));
+                onFailed?.Invoke(new InvalidOperationException(message));
                 return;
             }
-            if (lease.Outcome == LeaseOutcome.Fallback)
-                Log.Warn($"Session {session.Id} : bail du verrou indisponible ({lease.Detail}) — on verrouille quand même.");
             _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
             _activeLockClock = lockClock;
-            // Signe de vie toutes les 60 s tant que le verrou tient : un PC muet pendant un créneau (app tuée, réseau coupé) est noté côté serveur.
             heartbeat = new CancellationTokenSource();
-            _ = LockHeartbeat.RunAsync(_api, session.Id, _state.DeviceId, heartbeat.Token);
+            var authorityLost = false;
+            async Task WatchHeartbeatAsync(CancellationToken token)
+            {
+                if (!await LockHeartbeat.RunAsync(_api, session.Id, _state.DeviceId, token) && !token.IsCancellationRequested)
+                    authorityLost = true;
+            }
+            _ = WatchHeartbeatAsync(heartbeat.Token);
             if (onStarted is not null) onStarted(lockSession);
             else _tray.Notify("Séance de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès la fin confirmée de ta séance.");
-            var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync, url => OnExerciseReady(session, url), _devEscape,
+            var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync,
+                url => OnExerciseReady(session with { EndsAt = lockSession.EndsAt }, url), _devEscape,
                 resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject,
                 exerciseServerUrl: _config.ServerUrl,
                 // Séance jouée connectée : le serveur ne confirme la fin d'une séance de créneau que dans ce cas (nemo-https, tour 3, C2).
@@ -1242,7 +1254,9 @@ internal sealed class SessionRunner
                 // Vrai créneau du planning : la construction est rattachée à CE créneau (prompt `slot`, attente du lien du créneau).
                 waitForSlotAsync: _plan?.AllSessions.Any(s => s.Id == session.Id) == true
                     ? (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token)
-                    : null);
+                    : null,
+                lockAuthorized: () => !authorityLost && _state.SessionLockOptIn,
+                onReleased: () => heartbeat.Cancel());
             lockRan = true;
 
             // Page impossible à afficher (WebView2) : PAS « traitée » — le créneau pourra reverrouiller plus tard, après le délai habituel
@@ -1261,6 +1275,7 @@ internal sealed class SessionRunner
                 {
                     LockEnd.Completed => "Bravo ! Prochaine séance : " + NextSessionText().Replace("Prochaine séance : ", ""),
                     LockEnd.Failed => "La page de révision était inaccessible.",
+                    LockEnd.AuthorityLost => "Le serveur ne répond plus ou le verrou a été désactivé. La séance reste accessible.",
                     _ => "Fin du créneau."
                 });
             // Session menée jusqu'au bout : on ouvre Claude (comme l'app Android, qui y ramène après un résultat) — c'est

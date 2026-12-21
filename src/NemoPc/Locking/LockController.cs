@@ -94,7 +94,8 @@ internal sealed class LockController
         Func<string, Task<SessionStatus?>>? checkStatus = null,
         LockClock? clock = null,
         Func<Action<string>, IDisposable>? watchPendingPreview = null,
-        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>>? waitForSlotAsync = null)
+        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>>? waitForSlotAsync = null,
+        Func<bool>? lockAuthorized = null, Action? onReleased = null)
     {
         // Horloge du verrou : monotone (changer l'heure de Windows ne le raccourcit pas), ancrée sur l'heure du serveur si elle est connue.
         clock ??= new LockClock(DateTimeOffset.Now);
@@ -215,6 +216,7 @@ internal sealed class LockController
         void End()
         {
             if (done.Task.IsCompleted) return;
+            onReleased?.Invoke();
             buildPhaseCts.Cancel();
             hogs.Dispose();
             tick.Stop();
@@ -238,6 +240,7 @@ internal sealed class LockController
         void ReleaseToResults()
         {
             if (done.Task.IsCompleted) return;
+            onReleased?.Invoke();
             buildPhaseCts.Cancel();
             hogs.Dispose();
             tick.Stop();
@@ -260,9 +263,12 @@ internal sealed class LockController
             covers.Clear();
             dual.Close();
             main.SetDual("all", false);
-            main.EnterResultsMode(session.Ended == LockEnd.SlotEnded
-                ? $"Créneau terminé : tu peux sortir. « Retour à {main.Assistant.Label} » quand tu veux."
-                : $"Séance terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief.");
+            main.EnterResultsMode(session.Ended switch
+            {
+                LockEnd.AuthorityLost => "Le verrou est levé : tu peux continuer ta séance librement.",
+                LockEnd.SlotEnded => $"Créneau terminé : tu peux sortir. « Retour à {main.Assistant.Label} » quand tu veux.",
+                _ => $"Séance terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief."
+            });
             var claudeUrl = ClaudeConversationUrl ?? main.Assistant.NewChatUrl;
             var gone = false;
             void Back()
@@ -656,6 +662,13 @@ internal sealed class LockController
         tick.Tick += (_, _) =>
         {
             var now = Now();
+            if (lockAuthorized is not null && !lockAuthorized())
+            {
+                session.ReleaseAuthority();
+                if (exerciseShown) ReleaseToResults();
+                else End();
+                return;
+            }
             main.SetCountdown(session.Remaining(now), session.EndsAt);
             if (session.Tick(now) != LockEnd.None)
             {
@@ -915,6 +928,7 @@ internal sealed class LockController
             throw; // jamais de verrou sans page à afficher
         }
 
+        if (done.Task.IsCompleted) return await done.Task;
         if (resumeExerciseUrl is not null)
         {
             OnReady(resumeExerciseUrl);

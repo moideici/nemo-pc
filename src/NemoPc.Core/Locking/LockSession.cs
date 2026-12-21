@@ -2,7 +2,7 @@ using NemoPc.Core.Models;
 
 namespace NemoPc.Core.Locking;
 
-public enum LockEnd { None, Completed, SlotEnded, Failed }
+public enum LockEnd { None, Completed, SlotEnded, Failed, AuthorityLost }
 
 /// <summary>
 /// La machine d'état d'UN verrouillage (sans aucune interface : testable seule).
@@ -37,7 +37,16 @@ public sealed class LockSession
 
     public PlanSession Session { get; }
     public DateTimeOffset StartedAt { get; }
-    public DateTimeOffset EndsAt { get; }
+    public DateTimeOffset EndsAt { get; private set; }
+
+    /// <summary>L'échéance du serveur ne peut que raccourcir le verrou, y compris après une reprise.</summary>
+    public bool ApplyLease(DateTimeOffset? until, DateTimeOffset now)
+    {
+        if (until is null || until <= now || EndsAt <= now) return false;
+        EndsAt = Min(EndsAt, until.Value);
+        return true;
+    }
+
     public LockEnd Ended { get; private set; } = LockEnd.None;
 
     /// <summary>Fin CONFIRMÉE par le serveur (heure locale de la fin), ou null.</summary>
@@ -127,6 +136,13 @@ public sealed class LockSession
 
     /// <summary>La page d'exercice s'est de nouveau chargée (sans effet : gardé pour l'appelant).</summary>
     public void OnPageReachable() { }
+
+    /// <summary>Le consentement ou le contact avec le serveur est perdu : libérer sans marquer la séance finie.</summary>
+    public LockEnd ReleaseAuthority()
+    {
+        if (Ended == LockEnd.None) Ended = LockEnd.AuthorityLost;
+        return Ended;
+    }
 
     /// <summary>La page de révision ne PEUT PAS s'afficher (WebView2 en panne) : on libère le PC — jamais un écran noir verrouillé.</summary>
     public LockEnd Abort()

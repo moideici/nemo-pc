@@ -5,7 +5,7 @@ namespace NemoPc.Core.Api;
 public sealed record LeaseHolder(string Device, string DeviceId);
 /// <summary><c>Done</c> + <c>Confirmed</c> : la session de ce créneau est déjà faite sur un appareil du profil ET sa fin est vérifiée par le serveur
 /// (voir <see cref="SlotPolicy"/>) — pas de verrou. Un <c>Done</c> sans <c>Confirmed</c> (fin seulement annoncée) ne compte pas : on verrouille.</summary>
-public sealed record LeaseResponse(bool? Granted, LeaseHolder? Holder, DateTimeOffset? Until, bool? Done = null, bool? Confirmed = null);
+public sealed record LeaseResponse(bool? Granted, LeaseHolder? Holder, DateTimeOffset? Until, bool? Done = null, bool? Confirmed = null, bool? Expired = null);
 public sealed record ReleaseResponse(bool Released);
 public sealed record HeartbeatResponse(bool Ok);
 public sealed record EmergencyStatus(int UsedToday, int Max, int Minutes, int Remaining);
@@ -17,25 +17,25 @@ public enum LeaseOutcome
     Granted,
     /// <summary>Un autre appareil détient déjà le verrou : on NE verrouille PAS.</summary>
     Denied,
-    /// <summary>Serveur injoignable, lent, en erreur ou route absente : on verrouille comme avant (jamais d'enfermement
-    /// ni de blocage faute de bail).</summary>
+    /// <summary>Serveur injoignable ou réponse inexploitable : pas de verrou.</summary>
     Fallback
 }
 
-public sealed record LeaseResult(LeaseOutcome Outcome, string? HolderDevice = null, string? Detail = null, bool Done = false)
+public sealed record LeaseResult(LeaseOutcome Outcome, string? HolderDevice = null, string? Detail = null, bool Done = false,
+    DateTimeOffset? Until = null, bool Expired = false, bool Acquired = false)
 {
-    public bool ShouldLock => Outcome != LeaseOutcome.Denied;
+    public bool ShouldLock => Outcome == LeaseOutcome.Granted && Until is not null;
 
-    /// <summary>« Le verrou est déjà actif sur le PC / le téléphone » (message à l'élève quand le bail est refusé), ou « déjà faite ».</summary>
-    public string DeniedMessage => Done ? "Ta séance de ce créneau est déjà faite : pas de verrou"
+    public string DeniedMessage => Outcome == LeaseOutcome.Fallback ? "Bail du verrou indisponible : la séance reste accessible sans verrou"
+        : Expired ? "Le temps du verrou est écoulé"
+        : Done ? "Ta séance de ce créneau est déjà faite : pas de verrou"
         : HolderDevice == "phone" ? "Le verrou est déjà actif sur le téléphone"
-        : HolderDevice == "pc" ? "Le verrou est déjà actif sur le PC" : "Le verrou est déjà actif sur un autre appareil";
+        : HolderDevice == "pc" ? "Le verrou est déjà actif sur le PC" : "Le serveur a refusé le verrou";
 }
 
 /// <summary>
-/// Verrou UNIQUE entre téléphone et PC (POST /api/lock/lease|release). Règle absolue du projet : ne jamais enfermer
-/// l'élève — toute panne, tout délai (> <see cref="Timeout"/>), toute erreur ou route inexistante (404/405) laisse
-/// l'appareil faire comme avant (il verrouille). Seul un « granted:false » explicite empêche le verrou.
+/// Verrou partagé : seul un bail explicitement accordé avec échéance permet de verrouiller.
+/// Tout refus, délai ou réponse inexploitable interdit le verrou.
 /// </summary>
 public static class LockLease
 {
@@ -47,14 +47,13 @@ public static class LockLease
         {
             using var cts = new CancellationTokenSource(timeout ?? Timeout);
             var response = await api.RequestLeaseAsync(sessionId, deviceId, endsAt, cts.Token, manual).ConfigureAwait(false);
-            // Seul un « granted:false » EXPLICITE refuse ; une réponse sans le champ (serveur inattendu) = repli.
             if (response.Granted is null) return new LeaseResult(LeaseOutcome.Fallback, Detail: "réponse sans « granted »");
-            if (response.Granted == true) return new LeaseResult(LeaseOutcome.Granted);
-            // Revue sécurité tour 3 (C1) : « déjà faite » n'empêche le verrou que si la fin est CONFIRMÉE par le serveur. Un créneau annoncé
-            // « fait » sans confirmation (POST /api/slot/done de l'élève, vieux serveur) : on verrouille quand même, sans bail.
-            if (response.Done == true && response.Confirmed != true)
-                return new LeaseResult(LeaseOutcome.Fallback, Detail: "créneau annoncé fait sans confirmation du serveur");
-            return new LeaseResult(LeaseOutcome.Denied, response.Holder?.Device, Done: response.Done == true);
+            if (response.Granted == true)
+                return response.Until is { } until
+                    ? new LeaseResult(LeaseOutcome.Granted, Until: until, Acquired: true)
+                    : new LeaseResult(LeaseOutcome.Fallback, Detail: "bail sans échéance", Acquired: true);
+            return new LeaseResult(LeaseOutcome.Denied, response.Holder?.Device,
+                Done: response.Done == true && response.Confirmed == true, Expired: response.Expired == true);
         }
         catch (Exception ex) when (ex is NemoApiException or OperationCanceledException or HttpRequestException)
         {
@@ -140,9 +139,8 @@ public static class EmergencyExits
 
 /// <summary>
 /// Signe de vie de l'appareil pendant un verrou (revue sécurité tour 3, M5) : <c>POST /api/lock/heartbeat {sessionId, deviceId, device:"pc"}</c>
-/// toutes les <see cref="Interval"/> tant que le verrou tient. Le serveur note dans le journal du créneau un silence de plus de 3 min (app tuée,
-/// réseau coupé, binaire remplacé) : c'est le seul contrôle que l'élève ne peut pas supprimer de son PC. Sans effet visible : jamais d'exception,
-/// jamais plus de <see cref="LockLease.Timeout"/> par envoi, erreurs ignorées (vieux serveur sans la route compris).
+/// toutes les <see cref="Interval"/> tant que le verrou tient. Un échec ou un refus provoque la libération du PC ;
+/// ce signe de vie ne renouvelle jamais le bail.
 /// </summary>
 public static class LockHeartbeat
 {
@@ -162,14 +160,16 @@ public static class LockHeartbeat
         }
     }
 
-    /// <summary>Envoie tout de suite, puis toutes les <paramref name="interval"/> (60 s par défaut) jusqu'à l'annulation de <paramref name="ct"/>.</summary>
-    public static async Task RunAsync(NemoApiClient api, string sessionId, string deviceId, CancellationToken ct, TimeSpan? interval = null)
+    /// <summary>Après un premier signe de vie validé par l'appelant, vérifie périodiquement ; faux au premier échec.</summary>
+    public static async Task<bool> RunAsync(NemoApiClient api, string sessionId, string deviceId, CancellationToken ct, TimeSpan? interval = null)
     {
         while (!ct.IsCancellationRequested)
         {
-            await SendAsync(api, sessionId, deviceId).ConfigureAwait(false);
             try { await Task.Delay(interval ?? Interval, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) { return; }
+            catch (OperationCanceledException) { return true; }
+            if (ct.IsCancellationRequested) return true;
+            if (!await SendAsync(api, sessionId, deviceId).ConfigureAwait(false)) return false;
         }
+        return true;
     }
 }

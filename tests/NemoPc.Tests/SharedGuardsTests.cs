@@ -79,19 +79,19 @@ public class SharedGuardsTests : IDisposable
     [InlineData(405)]
     [InlineData(500)]
     [InlineData(401)]
-    public async Task Bail_route_absente_ou_erreur_on_verrouille_comme_avant(int status)
+    public async Task Bail_route_absente_ou_erreur_on_ne_verrouille_pas(int status)
     {
         var (api, _) = Make(_ => Json((HttpStatusCode)status, """{"error":"nope"}"""));
         var r = await LockLease.AcquireAsync(api, "s1", "d1", EndsAt);
         Assert.Equal(LeaseOutcome.Fallback, r.Outcome);
-        Assert.True(r.ShouldLock);
+        Assert.False(r.ShouldLock);
     }
 
     [Fact]
-    public async Task Bail_serveur_injoignable_ou_reponse_sans_champ_on_verrouille()
+    public async Task Bail_serveur_injoignable_ou_reponse_sans_champ_on_ne_verrouille_pas()
     {
         var (down, _) = Make((HttpRequestMessage _) => throw new HttpRequestException("réseau coupé"));
-        Assert.True((await LockLease.AcquireAsync(down, "s1", "d1", EndsAt)).ShouldLock);
+        Assert.False((await LockLease.AcquireAsync(down, "s1", "d1", EndsAt)).ShouldLock);
 
         var (odd, _) = Make(_ => Json(HttpStatusCode.OK, "{}"));
         var r = await LockLease.AcquireAsync(odd, "s1", "d1", EndsAt);
