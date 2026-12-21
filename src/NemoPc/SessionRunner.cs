@@ -1808,7 +1808,7 @@ internal sealed class SessionRunner
             if (exerciseClock.Elapsed < exerciseBudget && DateTimeOffset.Now < exerciseDeadline) return;
             exerciseTimer.Stop();
             timeExpired = true;
-            _tray.Notify("Séance terminée", "La durée choisie est écoulée. Tu peux commencer une nouvelle séance.");
+            _tray.Notify("Séance terminée", "Temps écoulé. Tes réponses sont gardées.");
             window.Close();
         };
         window.Closed += (_, _) => exerciseTimer.Stop();
@@ -1858,7 +1858,7 @@ internal sealed class SessionRunner
                 if (exerciseBudget <= TimeSpan.Zero)
                 {
                     timeExpired = true;
-                    _tray.Notify("Séance terminée", "La durée de cette séance est écoulée. Commence une nouvelle séance pour continuer.");
+                    _tray.Notify("Séance terminée", "Temps écoulé. Tes réponses sont gardées. Commence une nouvelle séance pour continuer.");
                     window.Close();
                     return;
                 }

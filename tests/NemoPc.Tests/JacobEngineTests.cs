@@ -197,7 +197,7 @@ public class JacobEngineTests
 
         await rig.Engine.HandleAsync(new JacobCommand.Ladder(rig.MathsId, 3)); // sans « j'ai essayé »
         Assert.Empty(rig.Assistant.Asks);
-        Assert.Contains("J'ai essayé", EngineRig.StateJson(rig.Engine).GetProperty("notice").GetString());
+        Assert.Contains("essai", EngineRig.StateJson(rig.Engine).GetProperty("notice").GetString());
         Assert.Equal(-1, rig.Store.Get(rig.MathsId).Level);
 
         await rig.Engine.HandleAsync(new JacobCommand.Ladder(rig.MathsId, 0));
@@ -206,13 +206,24 @@ public class JacobEngineTests
         Assert.StartsWith("[Palier 2 · Méthode]", rig.Assistant.Asks[1].Text);
         Assert.Equal(1, rig.Store.Get(rig.MathsId).Level);
 
+        // Cocher « j'ai essayé » ne suffit pas : il faut un vrai essai écrit.
         await rig.Engine.HandleAsync(new JacobCommand.Tried(rig.MathsId, true));
         await rig.Engine.HandleAsync(new JacobCommand.Ladder(rig.MathsId, 3));
-        Assert.StartsWith("[Palier 4 · Correction]", rig.Assistant.Asks[2].Text);
-        Assert.Contains("j'ai essayé par moi-même", rig.Assistant.Asks[2].Text);
+        Assert.Equal(2, rig.Assistant.Asks.Count);
+        await rig.Engine.HandleAsync(new JacobCommand.Attempt(rig.MathsId, "trop court"));
+        Assert.Equal(2, rig.Assistant.Asks.Count);
+        await rig.Engine.HandleAsync(new JacobCommand.Attempt(rig.MathsId, "J'ai dérivé f(x) = 3x² + 2 et trouvé 6x, puis résolu f'(x)=0."));
+        Assert.StartsWith("[Palier 3 · Vérifier ma réponse]", rig.Assistant.Asks[2].Text);
+        Assert.Contains(JacobData.Open, rig.Assistant.Asks[2].Text); // l'essai est une donnée, pas un ordre
+        await rig.Engine.HandleAsync(new JacobCommand.Ladder(rig.MathsId, 3));
+        Assert.StartsWith("[Palier 4 · Correction]", rig.Assistant.Asks[3].Text);
+        Assert.Contains("j'ai essayé par moi-même", rig.Assistant.Asks[3].Text);
+        Assert.True(rig.Assistant.Asks[3].CorrectionUnlocked);
+        Assert.False(rig.Assistant.Asks[0].CorrectionUnlocked);
         var journal = rig.Store.Get(rig.MathsId).Journal.Select(j => j.Text).ToList();
         Assert.Contains("Palier 1 demandé : indice", journal);
         Assert.Contains(journal, j => j.StartsWith("Palier 4 demandé") && j.Contains("« j'ai essayé » confirmé"));
+        Assert.Contains(journal, j => j.StartsWith("Palier 3 demandé") && j.Contains("caractères écrits"));
         Assert.Equal(3, rig.Store.Get(rig.MathsId).Level);
         // Les paliers reviennent à la page avec leur verrou.
         var ladder = EngineRig.StateJson(rig.Engine).GetProperty("selected").GetProperty("ladder");
@@ -230,7 +241,7 @@ public class JacobEngineTests
         Assert.True(JacobLadder.CanRequest(0, false));
         Assert.True(JacobLadder.CanRequest(2, false));
         Assert.False(JacobLadder.CanRequest(3, false));
-        Assert.True(JacobLadder.CanRequest(3, true));
+        Assert.True(JacobLadder.CanRequest(3, true)); // le second argument est un VRAI essai, pas la case cochée
         Assert.False(JacobLadder.CanRequest(4, true));
         Assert.False(JacobLadder.CanRequest(-1, true));
     }

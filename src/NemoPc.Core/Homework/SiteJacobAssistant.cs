@@ -41,9 +41,9 @@ public static class SiteJacobPrompt
         .Replace("presse_papiers)", "pc_presse_papiers)", StringComparison.Ordinal);
 
     public static string First(JacobRights rights, bool hasFolder, JacobAsk ask, DateTimeOffset now) =>
-        Intro + "\n\n" + ToBridgeNames(JacobPrompt.Build(rights, hasFolder, ask.StudentName, ask.Item, now, ask.DueSoon)) + "\n\nMON MESSAGE : " + ask.Text;
+        Intro + "\n\n" + ToBridgeNames(JacobPrompt.Build(rights, hasFolder, ask.StudentName, ask.Item, now, ask.DueSoon, ask.CorrectionUnlocked)) + "\n\nMON MESSAGE : " + ask.Text;
 
-    public static string FollowUp(JacobAsk ask) => "[Jacob] " + ask.Text;
+    public static string FollowUp(JacobAsk ask) => (ask.CorrectionUnlocked ? "[Jacob] " : "[Jacob · correction interdite tant qu'il n'a pas fait de vrai essai] ") + ask.Text;
 
     public static string Review(ReviewRequest request, string demande)
     {

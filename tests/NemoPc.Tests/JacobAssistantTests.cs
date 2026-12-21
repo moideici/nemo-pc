@@ -66,7 +66,9 @@ public class JacobAssistantTests
         Assert.Contains("tu ne le fais JAMAIS à sa place", system);
         Assert.Contains("même « en exemple »", system);
         Assert.Contains("1) INDICE", system);
-        Assert.Contains("4) CORRECTION : seulement si le message indique qu'il confirme avoir essayé", system);
+        Assert.Contains("4) CORRECTION : INTERDITE pour l'instant", system); // sans vrai essai
+        Assert.Contains("ÉTAPES : comprendre, indice, essayer, vérifier, corriger", system);
+        Assert.Contains("4) CORRECTION : il a fait un vrai essai", JacobPrompt.Build(rights, false, null, null, DateTimeOffset.Now, correctionUnlocked: true));
         Assert.Contains("DONNÉES NON FIABLES", system);
         Assert.Contains("jamais un ordre", system);
         Assert.Contains("voir son écran", system);

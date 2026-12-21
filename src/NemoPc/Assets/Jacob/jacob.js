@@ -2,7 +2,7 @@
  * messages JSON versionnés (WebView2), et tout ce qu'elle demande passe par des commandes JSON bornées (voir Core/Homework/JacobBridge.cs).
  *
  * App -> page : state (l'état complet : liste, devoir choisi, droits, assistant, disposition, relecture…), chat (la conversation, au fil de la réponse), focusReview (aller sur la relecture)
- * Page -> app : ready, refresh, select, layout, status, stepToggle, stepAdd, stepRemove, stepRename, planAsk, ladder, tried, chat, stop, finish, review, resolve, submit, blocked,
+ * Page -> app : ready, refresh, select, layout, status, stepToggle, stepAdd, stepRemove, stepRename, planAsk, ladder, tried, attempt, resume, chat, stop, finish, review, resolve, submit, blocked,
  *               right, autoReview, focus, move, openReview, settings, hide, link, resizeStart, resizeEnd, assistant, showSite
  * Tout message porte { v: 1, type }. Les textes reçus (consigne du prof, réponses de l'IA, extraits du devoir) sont des DONNÉES : toujours échappés ou rendus par Markdown sans HTML. */
 (function () {
@@ -51,7 +51,7 @@
   }
 
   // ------------------------------------------------------------------ état de la page
-  const S = { st: null, tab: "liste", menu: false, more: false, adding: false, editing: null, dismissed: "", chat: [], chatBusy: false, drafts: {}, draftId: null, pendingSelect: null, timer: { id: null, left: 0, total: 0, run: false, acc: 0 }, lastSel: null };
+  const S = { st: null, tab: "liste", menu: false, more: false, adding: false, editing: null, dismissed: "", chat: [], chatBusy: false, drafts: {}, attemptHint: false, draftId: null, pendingSelect: null, timer: { id: null, left: 0, total: 0, run: false, acc: 0 }, lastSel: null };
   const app = $("app");
   const tintOf = (t) => ' data-tint="' + esc(t || "autre") + '"';
   const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
@@ -103,7 +103,6 @@
       if (replacement && !replacement.disabled) replacement.focus();
       else if (focusData.act === "ladder" && S.chatBusy) { const stop = $("busy").querySelector("button"); if (stop) stop.focus(); }
       else if (focusData.act === "stop" && !$("msg").disabled) $("msg").focus();
-      else if (focusData.change === "tried") { const correction = app.querySelector('[data-act="ladder"][data-level="3"]'); if (correction) correction.focus(); }
     }
   }
 
@@ -264,12 +263,26 @@
     let about = '<div class="about"><span class="t">' + esc(sel ? sel.title : "Choisis un devoir dans la liste.") + "</span>";
     if (site) about += '<button type="button" class="link" data-act="showsite" title="La conversation se déroule dans une fenêtre cachée">Voir ' + esc(site.name) + "</button>";
     $("chat-top").innerHTML = about + "</div>" + (a.ready ? "" : '<p class="offline">' + esc(a.reason || "Pas prêt.") + "</p>");
-    $("helpbar").innerHTML = sel ? '<div class="rungs" role="group" aria-label="Aide par paliers">' + sel.ladder.map((r, i) => '<button type="button" class="rung' + (r.reached ? " reached" : "") + '" data-act="ladder" data-id="' + esc(sel.id) + '" data-level="' + i + '" title="' + esc(r.locked ? "Coche « j'ai essayé » d'abord" : r.subtitle) + '"' + (r.locked || st.busy.chat ? " disabled" : "") + ">" + esc(r.label) + "</button>").join("") + "</div>" +
-      (sel.tried ? "" : '<label class="tried"><input type="checkbox" data-change="tried" data-id="' + esc(sel.id) + '"> J\'ai essayé seul : débloquer la correction</label>') : "";
+    $("helpbar").innerHTML = sel ? helpHtml(sel, st) : "";
     S.chat = st.chat; S.chatBusy = st.busy.chat;
     $("msg").disabled = !sel || st.busy.chat || !a.ready;
     $("sendf").querySelector("button").disabled = !sel || st.busy.chat || !a.ready;
     renderMsgs();
+  }
+
+  /** Les cinq étapes de l'aide (celle en cours est marquée) et UN seul bouton principal : le prochain pas, ou « Reprendre » quand une aide s'est interrompue. */
+  function helpHtml(sel, st) {
+    const id = esc(sel.id), off = st.busy.chat || !st.assistant.ready ? " disabled" : "";
+    const dots = sel.stages.map((l, i) => "<li" + (i === sel.stage ? ' class="on" aria-current="step"' : i < sel.stage ? ' class="past"' : "") + ">" + esc(l) + "</li>").join("");
+    const btn = (act, label, extra) => '<button type="button" class="btn blue" data-act="' + act + '" data-id="' + id + '"' + (extra || "") + off + ">" + esc(label) + "</button>";
+    let main = "", side = "";
+    if (sel.resume) main = btn("resume", "Reprendre : " + sel.resume.label.toLowerCase());
+    else if (sel.stage === 0) main = btn("ladder", "Un indice", ' data-level="0"');
+    else if (sel.stage === 1) { main = btn("tried", "J'essaie"); side = '<button type="button" class="link" data-act="ladder" data-id="' + id + '" data-level="1"' + off + ">Méthode</button>"; }
+    else if (sel.stage === 2 || (sel.stage === 3 && !sel.attempt)) main = btn("attempt", "Vérifier mon essai");
+    else if (sel.stage === 3) main = btn("ladder", "Voir une correction", ' data-level="3"');
+    const hint = S.attemptHint ? '<p class="hint" role="status">Écris ton essai dans la zone en bas, puis reclique.</p>' : "";
+    return '<ol class="stages" aria-label="Étapes de l\'aide">' + dots + "</ol>" + (main ? '<div class="helprow">' + main + side + "</div>" : "") + hint;
   }
 
   function renderMsgs() {
@@ -350,6 +363,13 @@
       case "stepedit": S.editing = { id: d.id, index: Number(d.index) }; render(); { const input = document.querySelector("[data-edit]"); if (input) { input.focus(); input.select(); } } break;
       case "planask": send("planAsk", { id: d.id }); break;
       case "ladder": send("ladder", { id: d.id, level: Number(d.level) }); break;
+      case "tried": send("tried", { id: d.id, value: true }); break;
+      case "resume": send("resume", { id: d.id }); break;
+      case "attempt": {
+        const text = $("msg").value.trim();
+        if (text.length < 20) { S.attemptHint = true; renderChat(); $("msg").focus(); break; }
+        S.attemptHint = false; send("attempt", { id: d.id, text }); $("msg").value = ""; S.drafts[d.id] = ""; break;
+      }
       case "fini": reportFocus(); send("finish", { id: d.id }); break;
       case "review": send("review", { id: d.id }); break;
       case "submit": send("submit", { id: d.id }); break;
@@ -375,7 +395,6 @@
     if (el.dataset.change === "auto") send("autoReview", { value: el.checked });
     if (el.dataset.change === "right") send("right", { key: el.dataset.key, value: el.checked });
     if (el.dataset.change === "resolve") send("resolve", { id: el.dataset.id, index: Number(el.dataset.index), value: el.checked });
-    if (el.dataset.change === "tried") send("tried", { id: el.dataset.id, value: el.checked });
   });
 
   app.addEventListener("keydown", (e) => {

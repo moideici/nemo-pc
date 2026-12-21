@@ -136,7 +136,7 @@ public sealed class JacobEngine
             {
                 matiere = selected.Item.Subject, consigne = selected.Item.Text, pour = selected.Item.Due?.ToString("yyyy-MM-dd"), etat = JacobBridge.StatusId(selected.Status),
                 etapes = selected.State.Steps.Select(s => new { etape = s.Label, minutes = s.Minutes, faite = s.Done }).ToList(),
-                palierAtteint = selected.State.Level + 1, aDejaEssaye = selected.State.Tried
+                palierAtteint = selected.State.Level + 1, aDejaEssaye = JacobLadder.HasRealAttempt(selected.State), etapeAide = JacobStages.Labels[JacobStages.Current(selected.State)]
             },
             aFaire = view.Entries.Where(e => e.Status != HomeworkStatus.Done).Take(30)
                 .Select(e => new { matiere = e.Item.Subject, devoir = e.Item.Title, pour = e.Item.Due?.ToString("yyyy-MM-dd"), etat = JacobBridge.StatusId(e.Status), minutes = e.Minutes }).ToList()
@@ -197,6 +197,8 @@ public sealed class JacobEngine
             case JacobCommand.PlanAsk s: await PlanAsync(s.Id).ConfigureAwait(true); break;
             case JacobCommand.Ladder s: await LadderAsync(s.Id, s.Level).ConfigureAwait(true); break;
             case JacobCommand.Tried s: _store.Update(s.Id, t => t with { Tried = s.Value, Journal = s.Value && !t.Tried ? Journal(t, "tried", "« J'ai essayé par moi-même » confirmé") : t.Journal }); Raise(); break;
+            case JacobCommand.Attempt s: await AttemptAsync(s.Id, s.Text).ConfigureAwait(true); break;
+            case JacobCommand.Resume s: await ResumeAsync(s.Id).ConfigureAwait(true); break;
             case JacobCommand.Chat s: await ChatAsync(s.Id, s.Text).ConfigureAwait(true); break;
             case JacobCommand.Stop: StopChat(); break;
             case JacobCommand.Finish s: Finish(s.Id); break;
@@ -378,24 +380,59 @@ public sealed class JacobEngine
         ChatChanged?.Invoke(id);
     }
 
-    private async Task LadderAsync(string id, int level)
+    private Task LadderAsync(string id, int level) => HelpAsync(id, level, null, false);
+
+    /// <summary>L'essai écrit de l'élève : compté seulement s'il a de la substance, puis vérifié. C'est lui (ou un travail lu par Jacob) qui débloque la correction.</summary>
+    private async Task AttemptAsync(string id, string text)
+    {
+        if (Entry(id) is null) return;
+        text = text.Trim();
+        if (text.Length < JacobLadder.MinAttemptChars) { SetNotice("Écris un peu plus : ce que tu as tenté, en une ou deux phrases."); return; }
+        await HelpAsync(id, 2, text, false).ConfigureAwait(true);
+    }
+
+    /// <summary>L'aide interrompue ou échouée repart au même palier, avec le même essai : rien n'avance, rien n'est compté deux fois.</summary>
+    private async Task ResumeAsync(string id)
+    {
+        if (Entry(id) is not { } entry || entry.State.Pending is not { } pending) return;
+        await HelpAsync(id, pending.Level, pending.Attempt, true).ConfigureAwait(true);
+    }
+
+    private async Task HelpAsync(string id, int level, string? attempt, bool resuming)
     {
         if (Entry(id) is not { } entry) return;
-        if (!JacobLadder.CanRequest(level, entry.State.Tried)) { SetNotice("Coche « J'ai essayé par moi-même » avant de demander une correction."); return; }
+        if (!JacobLadder.CanRequest(level, JacobLadder.HasRealAttempt(entry.State))) { SetNotice("Fais d'abord un essai : écris-le ici, puis demande la correction."); return; }
         if (Refuse(out var why)) { SetNotice(why); return; }
         if (!TryStartChat(id, out var cts)) return;
-        await AskAsync(entry, JacobLadder.Message(level, entry.Item), $"Palier {level + 1}" + (level == 3 ? " · tracé dans le journal" : ""), cts, () =>
+        var message = JacobLadder.Message(level, entry.Item, attempt);
+        await AskAsync(entry, message, $"Palier {level + 1}" + (level == 3 ? " · tracé dans le journal" : ""), cts, () =>
         {
-            // Tracé avant la réponse, même si l'IA échoue ensuite.
-            _store.Update(id, t => t with { Level = Math.Max(t.Level, level), Journal = Journal(t, "ladder", JacobLadder.JournalText(level)) });
-            Say(id, new JacobChatMessage(true, null, JacobLadder.Labels[level] + (level == 2 ? " (j'ai écrit ma réponse)" : "")));
-        }).ConfigureAwait(true);
+            // Tracé avant la réponse, même si l'IA échoue ensuite ; l'aide en cours est gardée jusqu'à sa fin (reprise au même endroit).
+            _store.Update(id, t => t with
+            {
+                Level = Math.Max(t.Level, level),
+                AttemptChars = attempt is null ? t.AttemptChars : Math.Max(t.AttemptChars, attempt.Length),
+                Tried = t.Tried || attempt is not null,
+                Pending = new PendingHelp(level, attempt),
+                Journal = resuming ? Journal(t, "ladder", "Aide reprise au palier " + (level + 1))
+                    : Journal(t, "ladder", JacobLadder.JournalText(level) + (attempt is null ? "" : $" ({attempt.Length} caractères écrits)"))
+            });
+            if (!resuming) Say(id, new JacobChatMessage(true, null, attempt ?? JacobLadder.Labels[level]));
+        }, level).ConfigureAwait(true);
     }
 
     private async Task ChatAsync(string id, string text)
     {
         if (Entry(id) is not { } entry) return;
         if (Refuse(out var why)) { SetNotice(why); return; }
+        if (!JacobLadder.HasRealAttempt(entry.State) && JacobLadder.AsksForAnswer(text))
+        {
+            // Garde du code : sans vrai essai, la réponse n'est même pas demandée à l'IA.
+            Say(id, new JacobChatMessage(true, null, text));
+            Say(id, new JacobChatMessage(false, "Jacob", "D'abord ton essai : écris ce que tu as tenté, je te dis ce qui va. Ensuite, la correction."));
+            Raise();
+            return;
+        }
         if (!TryStartChat(id, out var cts)) return;
         await AskAsync(entry, text, null, cts, () => Say(id, new JacobChatMessage(true, null, text))).ConfigureAwait(true);
     }
@@ -413,24 +450,25 @@ public sealed class JacobEngine
         }
     }
 
-    private async Task AskAsync(HomeworkEntry entry, string text, string? tag, CancellationTokenSource cts, Action recordRequest)
+    private async Task AskAsync(HomeworkEntry entry, string text, string? tag, CancellationTokenSource cts, Action recordRequest, int? level = null)
     {
         var id = entry.Item.Id;
         var reply = new JacobChatMessage(false, tag, "");
         var wrote = false;
         var days = entry.Item.Due is { } due ? due.DayNumber - Today.DayNumber : 99;
+        var readWork = false; // Jacob a lu le travail lui-même pendant une vérification
         try
         {
             recordRequest();
             Raise();
-            await _assistant().AskAsync(new JacobAsk(id, entry.Item, text, _studentName(), days <= 0), e =>
+            await _assistant().AskAsync(new JacobAsk(id, entry.Item, text, _studentName(), days <= 0, JacobLadder.HasRealAttempt(_store.Get(id))), e =>
             {
                 switch (e)
                 {
                     case AgentText t:
                         lock (_gate)
                         {
-                            var list = _chats[id];
+                            if (!_chats.TryGetValue(id, out var list)) _chats[id] = list = []; // reprise après redémarrage : la conversation est vide
                             var index = wrote ? list.FindIndex(m => ReferenceEquals(m, reply)) : -1;
                             reply = reply with { Text = index < 0 ? t.Text : reply.Text + t.Text };
                             if (index < 0) { list.Add(reply); wrote = true; }
@@ -439,15 +477,21 @@ public sealed class JacobEngine
                         ChatChanged?.Invoke(id);
                         break;
                     case AgentToolStarted started when LookLabel(started.Name) is { } look:
+                        if (level == 2 && started.Name is "lire_fichier_ouvert" or "capture_ecran") readWork = true;
                         Say(id, new JacobChatMessage(false, "Jacob regarde", look));
                         wrote = false; // la suite de la réponse reprendra une nouvelle bulle
                         break;
                 }
             }, cts.Token).ConfigureAwait(true);
+            // Arrivée au bout : l'aide n'est plus en attente, et un travail lu par Jacob compte comme un essai.
+            if (_store.Find(id)?.Pending is not null || readWork)
+                _store.Update(id, t => t with { Pending = null, AttemptRead = t.AttemptRead || readWork });
         }
         catch (OperationCanceledException)
         {
-            Say(id, new JacobChatMessage(false, null, "Réponse arrêtée. Choisis une aide ou écris un message pour reprendre."));
+            Say(id, new JacobChatMessage(false, null, _store.Find(id)?.Pending is null
+                ? "Réponse arrêtée. Choisis une aide ou écris un message pour reprendre."
+                : "Réponse arrêtée. « Reprendre » te remet au même endroit."));
         }
         catch (LlmException ex)
         {
