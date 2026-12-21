@@ -144,12 +144,12 @@
     if (h.status === "done") return "Ce devoir est marqué fait dans Nemo.";
     const next = h.steps.find((s) => !s.done);
     if (next) return "Prochaine étape : " + next.label;
-    return h.steps.length ? "Étapes terminées : vérifie ton travail, puis indique si tu as fini." : "Lis la consigne, puis demande un indice ou écris tes étapes.";
+    return h.steps.length ? "Étapes terminées : vérifie ton travail, puis indique si tu as fini." : "";
   }
 
   function renderContext() {
     const h = S.st.selected;
-    const html = '<div><strong>' + esc(h ? "Devoir choisi : " + h.subject + " · " + h.title : "Aucun devoir choisi") + '</strong><span>' + esc(nextAction(h)) + '</span></div><button type="button" class="link" data-act="choose">' + (h ? "Changer" : "Choisir") + '</button>';
+    const html = '<div><strong>' + esc(h ? h.subject + " · " + h.title : "Aucun devoir choisi") + '</strong>' + (nextAction(h) ? "<span>" + esc(nextAction(h)) + "</span>" : "") + '</div><button type="button" class="link" data-act="choose">' + (h ? "Changer" : "Choisir") + '</button>';
     if ($("context").innerHTML !== html) $("context").innerHTML = html;
   }
 
@@ -260,9 +260,9 @@
   // ------------------------------------------------------------------ aide
   function renderChat() {
     const st = S.st, a = st.assistant, sel = st.selected, site = siteOf(a);
-    let about = '<div class="about"><span class="t">' + esc(sel ? sel.title : "Choisis un devoir dans la liste.") + "</span>";
-    if (site) about += '<button type="button" class="link" data-act="showsite" title="La conversation se déroule dans une fenêtre cachée">Voir ' + esc(site.name) + "</button>";
-    $("chat-top").innerHTML = about + "</div>" + (a.ready ? "" : '<p class="offline">' + esc(a.reason || "Pas prêt.") + "</p>");
+    let about = "";
+    if (site) about = '<div class="about"><button type="button" class="link" data-act="showsite" title="La conversation se déroule dans une fenêtre cachée">Voir ' + esc(site.name) + "</button></div>";
+    $("chat-top").innerHTML = about + (a.ready ? "" : '<p class="offline">' + esc(a.reason || "Pas prêt.") + "</p>");
     $("helpbar").innerHTML = sel ? helpHtml(sel, st) : "";
     S.chat = st.chat; S.chatBusy = st.busy.chat;
     $("msg").placeholder = sel && sel.stage === 2 ? "Écris ici ce que tu as essayé" : "Où es-tu bloqué ?";
@@ -283,6 +283,7 @@
     else if (sel.stage === 1) { main = btn("tried", "J'essaie"); side = '<button type="button" class="link" data-act="ladder" data-id="' + id + '" data-level="1"' + off + ">Méthode</button>"; }
     else if (sel.stage === 2 || (sel.stage === 3 && !sel.attempt)) main = btn("attempt", "Vérifier mon essai");
     else if (sel.stage === 3) main = btn("ladder", "Voir une correction", ' data-level="3"');
+    else if (sel.stage === 4 && sel.status !== "done") main = '<button type="button" class="btn blue" data-act="fini" data-id="' + id + '">J\'ai fini</button>';
     const hint = S.attemptHint ? '<p class="hint" role="status">Écris ton essai dans la zone en bas, puis reclique.</p>' : "";
     return '<ol class="stages" aria-label="Étapes de l\'aide">' + dots + "</ol>" + (main ? '<div class="helprow">' + main + side + "</div>" : "") + hint;
   }
@@ -292,7 +293,7 @@
     const near = id !== S.lastSel || box.scrollHeight - box.scrollTop - box.clientHeight < 80; // un autre devoir : on repart du bas
     S.lastSel = id;
     const msgs = S.chat;
-    $("msgs").innerHTML = msgs.length ? msgs.map((m) => '<div class="m ' + (m.me ? "me" : m.tag === "Jacob regarde" || m.tag === "Pont" ? "ia look" : "ia") + '">' + (m.tag ? '<span class="tag">' + esc(m.tag === "Pont" ? "" : m.tag) + "</span>" : "") + (m.me ? "<p>" + esc(m.text) + "</p>" : renderMarkdown(m.text)) + "</div>").join("")
+    $("msgs").innerHTML = msgs.length ? msgs.map((m) => '<div class="m ' + (m.me ? "me" : m.tag === "Jacob regarde" || m.tag === "Pont" ? "ia look" : "ia") + '">' + (m.tag && !/^Palier/.test(m.tag) ? '<span class="tag">' + esc(m.tag === "Pont" ? "" : m.tag) + "</span>" : "") + (m.me ? "<p>" + esc(m.text) + "</p>" : renderMarkdown(m.text)) + "</div>").join("")
       : S.st.assistant.ready ? '<div class="m ia"><p>Dis-moi où tu bloques, ou demande un indice. Je t\'aide à le faire toi-même.</p></div>' : "";
     const elsewhere = S.chatBusy && S.st.busy.chatTaskId && S.st.busy.chatTaskId !== id;
     const busyHtml = S.chatBusy ? '<div class="busy"><span class="spin"></span> ' + (elsewhere ? 'Jacob répond sur un autre devoir.' : 'Réponse en cours…') + ' <button type="button" class="link" data-act="stop">Arrêter la réponse</button></div>' : "";

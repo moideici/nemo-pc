@@ -160,7 +160,7 @@ public class GenerationJobsTests
         api.ById = _ => Job("failed", code: "quota", message: "Limite atteinte");
         await tracker.PollAsync();
         Assert.Equal(GenerationStage.Failed, hub.Current!.Stage);
-        Assert.Equal(BuildFailureKind.Quota, hub.Current.Failure!.Kind);
+        Assert.Contains("limite de séances", hub.Current.Failure!.UserMessage);
 
         var api2 = new FakeJobs { Active = () => new JobsProbe(JobsSupport.Available, Job("running")) };
         var hub2 = new GenerationStatusHub(() => now);
@@ -183,6 +183,24 @@ public class GenerationJobsTests
         api.Active = () => throw new NemoApiException(0, "Serveur injoignable");
         Assert.Null(await tracker.PollAsync());
         Assert.True(hub.Current!.IsRunning);
+    }
+
+    [Theory]
+    [InlineData("quota", "limite de séances")]
+    [InlineData("busy", "déjà en préparation")]
+    [InlineData("quality", "vérification")]
+    [InlineData("provider", "IA du serveur")]
+    [InlineData("timeout", "trop de temps")]
+    [InlineData("cancelled", "arrêtée")]
+    [InlineData("internal", "problème")]
+    [InlineData("QUOTA", "limite de séances")]
+    [InlineData("n_importe_quoi", "problème")]
+    [InlineData(null, "problème")]
+    public void Chaque_code_du_contrat_a_sa_phrase_et_un_code_inconnu_devient_internal(string? code, string expected)
+    {
+        Assert.Contains(expected, GenerationJobTracker.ShortSentence(code));
+        Assert.Contains(GenerationJobTracker.NormalizeCode(code), GenerationJobTracker.ErrorCodes);
+        if (code == "n_importe_quoi" || code is null) Assert.Equal("internal", GenerationJobTracker.NormalizeCode(code));
     }
 
     // ---- sources ----

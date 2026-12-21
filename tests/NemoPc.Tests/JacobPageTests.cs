@@ -72,7 +72,8 @@ public class JacobPageTests
     [Fact]
     public void Le_contexte_la_prochaine_etape_et_l_arret_sont_accessibles_sans_annonces_a_chaque_fragment()
     {
-        Assert.Contains("Devoir choisi : ", Js);
+        Assert.DoesNotContain("Devoir choisi : ", Js);
+        Assert.DoesNotContain("Lis la consigne, puis demande un indice", Js);
         Assert.Contains("Prochaine étape : ", Js);
         Assert.Contains("h.steps.find", Js);
         Assert.Contains("data-act=\"choose\"", Js);

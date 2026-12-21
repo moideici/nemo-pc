@@ -150,13 +150,22 @@ public sealed class GenerationJobTracker
         };
     }
 
-    private static BuildFailure FailureOf(GenerationJob job)
+    /// <summary>Les codes d'erreur du contrat §3 ; tout autre code devient « internal ».</summary>
+    public static readonly IReadOnlyList<string> ErrorCodes = ["quota", "busy", "quality", "provider", "timeout", "cancelled", "internal"];
+
+    public static string NormalizeCode(string? code) => ErrorCodes.FirstOrDefault(c => string.Equals(c, code?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "internal";
+
+    /// <summary>Une phrase courte par code, en français.</summary>
+    public static string ShortSentence(string? code) => NormalizeCode(code) switch
     {
-        var code = job.ErrorCode ?? "";
-        var kind = code.Contains("quota", StringComparison.OrdinalIgnoreCase) ? BuildFailureKind.Quota
-            : code.Contains("rate", StringComparison.OrdinalIgnoreCase) ? BuildFailureKind.RateLimit
-            : code.Contains("timeout", StringComparison.OrdinalIgnoreCase) ? BuildFailureKind.TimedOut
-            : BuildFailureKind.Unknown;
-        return new BuildFailure(kind, job.ErrorMessage ?? "");
-    }
+        "quota" => "Tu as atteint ta limite de séances pour le moment.",
+        "busy" => "Une séance est déjà en préparation.",
+        "quality" => "La séance n'a pas passé la vérification.",
+        "provider" => "L'IA du serveur ne répond pas.",
+        "timeout" => "La préparation a pris trop de temps.",
+        "cancelled" => "La préparation a été arrêtée.",
+        _ => "Le serveur a rencontré un problème."
+    };
+
+    public static BuildFailure FailureOf(GenerationJob job) => new(BuildFailureKind.Unknown, ShortSentence(job.ErrorCode));
 }
