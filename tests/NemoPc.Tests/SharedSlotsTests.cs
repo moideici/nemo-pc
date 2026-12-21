@@ -110,16 +110,15 @@ public class SharedSlotsTests
     }
 
     [Fact]
-    public async Task Bail_refuse_pour_un_creneau_fait_SANS_confirmation_on_verrouille_quand_meme()
+    public async Task Bail_refuse_pour_un_creneau_fait_SANS_confirmation_on_ne_verrouille_pas()
     {
-        // Revue sécurité tour 3 (C1) : vieux serveur (ou fin annoncée par l'élève) : « done » sans « confirmed » ne dispense plus du verrou.
+        // Revue sécurité tour 3 (C1) : vieux serveur (ou fin annoncée par l'élève) : « done » sans « confirmed » : jamais de verrou (la séance s'ouvre sans verrou).
         var (api, _) = Make(_ => Json(HttpStatusCode.OK, """{"granted":false,"done":true,"doneBy":"ph-1","holder":null,"until":null}"""));
         var lease = await LockLease.AcquireAsync(api, "s1", "pc-1", DateTimeOffset.Now.AddMinutes(30));
-        Assert.True(lease.ShouldLock);
-        Assert.Equal(LeaseOutcome.Fallback, lease.Outcome);
+        Assert.False(lease.ShouldLock);
         Assert.False(lease.Done);
         var (api2, _) = Make(_ => Json(HttpStatusCode.OK, """{"granted":false,"done":true,"confirmed":false,"holder":null,"until":null}"""));
-        Assert.True((await LockLease.AcquireAsync(api2, "s1", "pc-1", DateTimeOffset.Now.AddMinutes(30))).ShouldLock);
+        Assert.False((await LockLease.AcquireAsync(api2, "s1", "pc-1", DateTimeOffset.Now.AddMinutes(30))).ShouldLock);
         // Bail tenu par un autre appareil (pas « fait ») : refus inchangé.
         var (api3, _) = Make(_ => Json(HttpStatusCode.OK, """{"granted":false,"holder":{"device":"phone","deviceId":"ph-1"},"until":null}"""));
         Assert.False((await LockLease.AcquireAsync(api3, "s1", "pc-1", DateTimeOffset.Now.AddMinutes(30))).ShouldLock);

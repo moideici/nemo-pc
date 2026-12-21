@@ -132,6 +132,7 @@ internal static class AiRuntime
     {
         AiProviders.OpenAi => new OpenAiCodexClient(Http, NewDeviceAuth(), Vault, secretName: account.SecretName),
         AiProviders.Gemini => new GeminiClient(Http, () => Vault.Get(account.SecretName)),
+        AiProviders.Nvidia => new NvidiaClient(Http, () => Vault.Get(account.SecretName)),
         _ => new AnthropicClient(Http, () => Vault.Get(account.SecretName))
     };
 
@@ -324,6 +325,7 @@ internal sealed class NativeBuildRun : IDisposable
         {
             AiProviders.Gemini => "gemini-2.5-flash-lite",
             AiProviders.ClaudeApi => "claude-haiku-5-5",
+            AiProviders.Nvidia => "nvidia/nemotron-3.5-lightning-30b-a3b",
             _ => current.Model
         };
         return new ModelEffort(cheapest, info.HasEffort("medium") ? "medium" : current.Effort);

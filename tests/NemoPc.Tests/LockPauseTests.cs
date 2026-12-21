@@ -18,7 +18,7 @@ public class LockPauseTests
         Assert.Equal(Now.AddMinutes(15), until);
         Assert.True(p.Active);
         Assert.Equal(1, p.Taken);
-        Assert.Equal(Now.AddMinutes(40), s.EndsAt); // le créneau ne s'allonge pas
+        Assert.Equal(Now.AddMinutes(30), s.EndsAt); // le créneau ne s'allonge pas
     }
 
     [Fact]

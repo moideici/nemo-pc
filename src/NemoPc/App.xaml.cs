@@ -137,7 +137,8 @@ public partial class App : System.Windows.Application
         var config = ConfigFromEnvironment() ?? store.Load();
         // Verrou interrompu (app tuée, PC redémarré) puis repris : il garde le serveur de son début, pas celui écrit depuis dans config.json
         // (revue sécurité tour 3, C3 — sinon : tuer l'app, pointer config.json vers son propre serveur, relancer, « séance confirmée »).
-        if (config is not null && AppConfig.PinnedServerForResume(config.ServerUrl, new StateStore(AppPaths.State).LoadResumable(), DateTimeOffset.Now) is { } pinned)
+        var resumeState = new StateStore(AppPaths.State);
+        if (config is not null && resumeState.SessionLockOptIn && AppConfig.PinnedServerForResume(config.ServerUrl, resumeState.LoadResumable(), DateTimeOffset.Now) is { } pinned)
         {
             Log.Warn($"Serveur changé pendant un verrou en cours ({config.ServerUrl}) : le verrou repris reste sur {pinned}.");
             config = config with { ServerUrl = pinned };

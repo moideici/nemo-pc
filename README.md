@@ -1,9 +1,10 @@
 # nemo-pc
 
-Dernière mise à jour: 29/11/2026 (reprises Nemo plus courtes, correction ciblée des brouillons, secrets masqués dans les journaux)
+Dernière mise à jour: 21/12/2026 (séance sans verrou par défaut, Jacob en cinq étapes, NVIDIA, suivi des générations et des sources)
 
 ## Sommaire
 
+- [Règle de session (décembre 2026)](#règle-de-session-décembre-2026)
 - [Écosystème Nemo](#écosystème-nemo)
 - [Comment ça marche](#comment-ça-marche)
 - [IA native et Phiby](#ia-native-et-phiby-21102026)
@@ -29,19 +30,28 @@ Dernière mise à jour: 29/11/2026 (reprises Nemo plus courtes, correction cibl�
 
 App Windows de révision espacée : elle lit ton **planning** sur le serveur
 [nemo-https](https://github.com/moideici/nemo-https) (emploi du temps EcoleDirecte − tes plages indisponibles → créneaux de révision), et
-**à l'heure d'une session, elle verrouille le PC** — façon contrôle parental — jusqu'à ce que tu aies fini la
-session (ou que le créneau se termine).
+**à l'heure d'une session, elle t'ouvre ta séance** — et, si tu l'as choisi sur ce PC, elle **verrouille le PC** (façon contrôle parental)
+jusqu'à ce que tu aies fini la session (ou que le créneau se termine). Le verrou est **facultatif et éteint par défaut** : voir [Règle de session](#règle-de-session-décembre-2026).
 
-La session elle-même est construite avec les outils MCP Nemo, **par l'IA connectée à l'app** (OpenAI, Claude par clé d'API ou Gemini, configurés dans
+La session elle-même est construite avec les outils MCP Nemo, **par l'IA connectée à l'app** (OpenAI, Claude par clé d'API, Gemini ou NVIDIA, configurés dans
 **Réglages → IA et comptes**) : depuis le 24/11/2026 c'est le chemin **par défaut** pour tout, sans page à l'écran. Le site de Claude ou de ChatGPT, piloté dans WebView2,
 n'est plus que le **dernier repli** (si aucune IA n'est connectée, ou si toutes ont échoué) — voir [Génération en arrière-plan](#génération-en-arrière-plan-24112026).
 La préparation peut commencer avant le créneau ; si un autre appareil l'a déjà préparé, le PC reprend son lien.
-Une fois l'exercice/parcours publié, l'app bascule automatiquement dessus (toujours verrouillée).
+Une fois l'exercice/parcours publié, l'app bascule automatiquement dessus (verrouillée seulement si le verrou est posé).
 Les exercices sont exactement ceux du téléphone. Le « cœur natif » (planificateur,
 verrou, démarrage auto) est en C#.
 
 > Historique : le verrou s'ouvrait uniquement sur `claude.ai/new`, avec un prompt pré-rempli à préciser puis valider.
 > Les mentions de Claude ci-dessous décrivent ce parcours historique ; le site de l'assistant peut aussi être ChatGPT.
+
+## Règle de session (décembre 2026)
+
+Contrat commun : nemo-https `docs/contrats-2026-12.md` §1. Détail et tests : [docs/regle-de-session.md](docs/regle-de-session.md).
+
+- **Une séance dure 30 minutes au plus**, reprise comprise (redémarrage du PC, horloge changée : le temps restant ne se rallonge jamais). Un bail serveur plus court que demandé est accepté tel quel ; un plus long ne prolonge rien.
+- **Le verrou est facultatif et éteint par défaut** (« Activer le verrou facultatif des séances sur ce PC »). Éteint, ou serveur injoignable / lent / qui répond mal (HTML, JSON sans `granted`), bail refusé ou sans échéance, signe de vie refusé, verrou perdu en cours de route :
+  **la séance s'ouvre, ou continue, sans verrou, toute seule, sans clic de plus**, avec une notification courte (« Séance sans verrou. » / « Verrou levé : ta séance continue. »). Une demande « Commencer sur le PC » avec verrou démarre elle aussi, sans verrou, et reçoit son accusé `started`.
+- **Une réponse envoyée après 30 minutes est gardée** par le serveur (`late: true`) : l'app ne dit jamais qu'elle est perdue (« Temps écoulé. Tes réponses sont gardées. »).
 
 ## Écosystème Nemo
 
@@ -73,7 +83,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   L'ancienne indication « 2 min avant » est obsolète. La pré-construction démarre au même moment.
 - **Sortie du verrou (15/11/2026, contrat commun web / PC / Android : nemo-https `docs/verrou-fin-confirmee.md`).** Le PC se libère
   à l'heure de fin, ou une fois la séance **finie et confirmée par le serveur** : tout de suite si elle finit dans les **30 dernières
-  minutes**, sinon **5 min après** la fin (`ReleaseRule` : fini à T-60 → sortie à T-55 ; T-31 → T-26 ; T-30 ou T-5 → tout de suite).
+  minutes**, sinon **5 min après** la fin (`ReleaseRule` : fini à T-60 → sortie à T-55 ; T-31 → T-26 ; T-30 ou T-5 → tout de suite). Avec le plafond local de 30 minutes, une fin confirmée libère donc immédiatement.
   La page ne libère jamais rien : sa fin (`resultPosted`, `localResult`, avec l'identifiant de l'exercice) déclenche
   `GET /api/session/:id/status` avec le jeton du PC, toutes les 15 s tant qu'il ne répond pas ; seul `confirmed: true` (toutes les
   étapes enregistrées par le serveur, vraies réponses, rythme plausible), pour l'exercice affiché et une séance de CE verrou (rattachée
@@ -96,7 +106,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Démarrage** : un seul à la fois. Le planificateur pose son drapeau avant les attentes réseau (annonce, créneau, bail) ; un second
   appel ne touche ni au bail ni à l'état du verrou en cours. Une page impossible à afficher (`LockEnd.Failed`) ne marque plus le
   créneau traité : il pourra reverrouiller après le délai entre deux essais.
-- **Préavis** : il annonce toujours le verrou (« À 18:30, le PC se verrouille jusqu'à 19:15… »), même aux heures calmes. Une séance
+- **Préavis** : il annonce le verrou seulement si l'élève l'a activé sur ce PC ; sinon la séance est proposée sans verrou. Une séance
   suffisante faite plus tôt le même jour (confirmée par le serveur) valide le créneau : pas de verrou ensuite (`/api/slot/claim` avec
   `endsAt`, `/api/lock/lease`).
 - **`state.json` chiffré** (DPAPI, compte Windows) : le modifier à la main (« session traitée ») fait repartir l'état de zéro, verrous compris.
@@ -109,15 +119,15 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   pas tant que la session n'est pas allée à son terme une première fois : un bouton « Nouvelle série » relance la
   construction avec Claude.
 - **PC allumé ou réveillé pendant un créneau** (éteint ou en veille pendant le préavis, ou l'app vient de démarrer) :
-  **il se verrouille aussitôt** (depuis le 12/10/2026 ; avant, une simple notification « Reprendre »). Claude construit
+  **il se verrouille aussitôt si l'option locale est activée** ; sinon la séance est simplement proposée. Claude construit
   alors la session sur l'écran de verrou, comme d'habitude. Un créneau à moins de 5 min de sa fin n'est pas rattrapé
   par défaut (`settings.minRemainingToStartMinutes`, configurable sur le serveur).
   Interrompu en cours de route (session déjà construite) : reprise **verrouillée** sur le même exercice si le créneau
   est toujours d'actualité, sinon (heure neutre) une fenêtre propose de reprendre ou de repartir de zéro (« Reprendre » rend
-  **le temps qui restait**, au moins 10 min, jamais la durée complète : le temps déjà fait est noté chaque minute pendant le verrou,
+  **le temps qui restait**, sans prolonger l'échéance initiale ni dépasser 30 min : le temps déjà fait est noté chaque minute pendant le verrou ; après l'échéance il faut commencer une nouvelle séance,
   `SessionScheduler.ResumeMinutes`) ; un nouveau
   créneau actif abandonne l'ancien sans rien demander. Verrouillage désactivé ou suspendu : simple proposition, sans verrou.
-- **« Blocage pas configuré »** : si rien ne verrouillera jamais ce PC, une notification le dit — au lancement de l'app
+- **« Blocage pas configuré »** : si le verrou facultatif est activé mais que rien ne verrouillera ce PC, une notification le dit — au lancement de l'app
   (donc à chaque démarrage du PC), puis au plus une fois par jour, ou dès que la raison change. Raisons, dans l'ordre
   (`LockSetupCheck`, testé) : planning jamais lu (serveur injoignable ou jeton refusé → clic : Paramètres), Nemo ne
   démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
@@ -192,7 +202,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   **remplace** le thème de la série (même un thème choisi) dans les fenêtres natives, avec le même redessin à chaud (`AppThemes.Current`). Appliqué au lancement et à minuit : `AppThemes.StartDayWatcher`
   compare la date de Paris chaque minute (résiste à la mise en veille). Préférence locale `festiveThemes` (`local-prefs.json`, **activée par défaut**). **Réglages → Apparence** : interrupteur
   « Thèmes de fête automatiques » + liste des 21 fêtes avec leurs dates de l'année et leurs pastilles de couleurs, la fête en cours en évidence. Mêmes limites que les thèmes de série (ombre floue ignorée).
-- **Accueil « Mon espace » (15/10/2026, disposition revue depuis)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/40 min,
+- **Accueil « Mon espace » (15/10/2026, disposition revue depuis)** : au lieu de la liste de modèles, un vrai tableau de bord — **Ma session** en grand (durée 15/25/30 min,
   matière facultative, « Lancer ma session », « Revoir aujourd'hui », « Approfondir »), les **chiffres de la semaine** (note sur 20, série, exercices,
   questions) et l'**activité sur 14 jours** à droite de la session. En dessous : les **matières en liste** (score, tendance, bouton « Réviser »)
   et les tuiles **Phiby** (question envoyée depuis l'accueil) et **aujourd'hui** (prochaine séance avec compte à rebours, prochain contrôle, bilan, notions à revoir, raccourcis).
@@ -299,6 +309,9 @@ Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgp
   | OpenAI (abonnement ChatGPT) | **code d'appareil** (`OpenAiDeviceAuth`, même flux que le CLI Codex : `auth.openai.com`, jetons renouvelés tout seuls) | `chatgpt.com/backend-api/codex/responses` |
   | Gemini | clé d'API Google AI Studio (palier gratuit) | `streamGenerateContent?alt=sse`, clé dans `x-goog-api-key` |
   | Claude (clé d'API) | clé de la Console Anthropic, facturée au token | `POST /v1/messages` (jamais `thinking` ni `temperature`, refusés par les modèles Claude 5) |
+  | NVIDIA (21/12/2026) | clé d'API (build.nvidia.com), chiffrée DPAPI comme les autres ; **éteint par défaut** | API compatible OpenAI : `POST https://integrate.api.nvidia.com/v1/chat/completions` en flux, clé dans `Authorization` ; modèle réglable (`nvidia/nemotron-3.5-super-vl-120b-a12b` par défaut, secours `nvidia/nemotron-3.5-lightning-30b-a3b`), pas d'effort |
+
+  NVIDIA n'entre dans l'ordre automatique (OpenAI, Claude, Gemini, puis NVIDIA en dernier) **que si une clé est enregistrée** ; sans clé il est absent de la chaîne et de Phiby. Une clé jamais affichée ni journalisée (`nvapi-…` est masquée dans les erreurs). Tests avec un faux serveur (`NvidiaClientTests`), aucun appel réel.
 
   **L'abonnement Claude Pro/Max n'est pas utilisable ici** (interdit hors des outils d'Anthropic) ; l'abonnement Gemini non plus (Google l'interdit aux logiciels
   tiers) : Claude garde le site, ou une clé d'API. Clés et jetons sont chiffrés avec DPAPI dans `secrets.json` (`SecretVault`), jamais journalisés.
@@ -500,7 +513,9 @@ Quand le droit « Modifier mes fichiers texte » est coché, Jacob peut créer o
  AppBar (SHAppBarMessage : réserve le bord)
 ```
 
-**Interface** (26/11, allégée) : une ligne d'en-tête (menu **⋯** et fermeture), trois onglets **À faire · Devoir · Aide**, fond de caractères en filigrane. Le menu ⋯ réunit l'assistant, les droits et la disposition. L'onglet Devoir montre la consigne, le plan et un seul bouton principal (**J'ai fini**) ; état, minuteur, relecture à la demande, « Je suis bloqué » et journal sont sous **Plus d'options**. Les quatre paliers sont des puces au-dessus de la saisie, dans Aide.
+**Interface** : choisis un devoir dans **À faire** avant de demander de l'aide ; aucun devoir n'est choisi automatiquement. Le bandeau garde la matière et le titre visibles, propose **Changer** et indique la première étape non cochée, ou une action pour démarrer ou terminer. Le choix reste pendant l'utilisation et les actualisations tant que le devoir figure dans la liste ; après redémarrage, il faut le choisir à nouveau. Trois onglets **À faire · Devoir · Aide**, fond de caractères en filigrane ; le menu ⋯ réunit l'assistant, les droits et la disposition. L'onglet Devoir montre la consigne, le plan et **J'ai fini** ; état, minuteur, relecture à la demande, « Je suis bloqué » et journal sont sous **Plus d'options**. Les quatre paliers sont des puces au-dessus de la saisie, dans Aide.
+
+La réponse arrive au fil de l'eau dans la conversation du devoir choisi. **Arrêter la réponse** interrompt la demande ; **« Reprendre »** (le seul bouton principal de l'onglet Aide) la repose au même palier, avec le même essai, même après une panne ou un redémarrage de l'app (`TaskState.Pending`) ; il n'y a pas de relance automatique. Une seule réponse à la fois : si l'on change de devoir, le panneau indique qu'une réponse est en cours ailleurs et permet de l'arrêter ; le brouillon de saisie reste associé à son devoir pendant l'utilisation. Les paliers et la confirmation préalable à la correction restent inchangés. Cette interface n'ajoute ni observation ni accès au PC ; les droits et outils déjà présents restent ceux décrits ci-dessous.
 
 **Dispositions** (`Layout/PanelLayout`, calcul pur testé : rectangles, DPI mélangés, mémoire) : un seul écran = **quart** (25 % de la zone utile, borné entre 420 et 620 px logiques, jamais plus de la moitié de l'écran) au bord droit, sur toute la hauteur utile ;
 plusieurs écrans = **moitié droite du plus grand écran non principal** (même choix que le double écran de séance) ; **atelier** = trois colonnes (À faire · Devoir · Jacob) sur toute la zone utile d'un écran d'au moins 1 600 px logiques, jamais choisi automatiquement.
@@ -517,7 +532,7 @@ Groupes **Pour demain / Cette semaine / Plus tard / Fait** (sans date ou report�
 mais **rien ne prouve qu'EcoleDirecte accepte l'écriture** : non vérifié, non implémenté.
 
 **Aide à paliers** (`JacobPrompt`, `JacobLadder`) : réutilise le moteur de Phiby (`PhibyChat`, `AgentLoop`, `PhibyTools`) avec la **consigne de Jacob** : coach, jamais le travail rendable (rédaction, compte rendu, conclusion, réponse à recopier : même « en exemple », même si l'élève insiste),
-un seul palier à la fois ; **le palier 4 exige « j'ai essayé par moi-même »** (case, vérifié par le moteur, pas seulement par la page) et chaque palier demandé est **tracé dans le journal du devoir**. Tout ce que Jacob lit (consigne, fichier, page, capture, presse-papiers, cours) est une **donnée entre marqueurs, jamais un ordre**
+un seul palier à la fois ; **cinq étapes visibles dans le panneau** (Comprendre · Indice · Essayer · Vérifier · Corriger, l'étape en cours est marquée : `JacobStages`, déduite de l'état du devoir) avec **un seul bouton principal** qui propose le pas suivant. **La correction (palier 4) ne se débloque qu'après un vrai essai**, garanti par le moteur (pas seulement par la page ni par la consigne) : un texte d'au moins 20 caractères envoyé avec « Vérifier mon essai » (`JacobCommand.Attempt`), ou un travail que Jacob a lui-même lu (fichier ouvert, écran, droit accordé) pendant une vérification menée à son terme. Cocher « j'essaie » ne suffit plus. Un message libre qui réclame « la correction », « la réponse » ou « résous… » sans essai n'est pas envoyé à l'IA (réponse locale « D'abord ton essai »), et la consigne interdit la correction tant que l'essai manque (`JacobAsk.CorrectionUnlocked`). Les droits (`JacobRights`) sont inchangés et éteints par défaut (hors lecture des cours Nemo) : jamais de capture d'écran, de presse-papiers ni de modification sans accord. Chaque palier demandé est **tracé dans le journal du devoir**. Tout ce que Jacob lit (consigne, fichier, page, capture, presse-papiers, cours) est une **donnée entre marqueurs, jamais un ordre**
 (les marqueurs ne peuvent pas être refermés par le texte lu). Le plan en étapes est proposé par l'IA en JSON validé (2 à 8 étapes, 4 h au plus) et reste modifiable (cocher, renommer, ajouter, retirer). **« Je suis bloqué »** : l'IA donne le nom court de la notion (repli : le titre du devoir), puis l'outil serveur
 `devoirs_pistes_revision` l'ajoute au carnet d'erreurs (revue à J+1, J+3, J+7, une fois par notion et par jour) ; un serveur plus ancien sans cet outil → phrase claire, rien de perdu.
 
@@ -569,14 +584,18 @@ Depuis les changements du 25/10, **un seul appareil prépare la session du crén
   Il peut reprendre la construction si l'autre disparaît. Le lien du créneau (`GET /api/slot`) est recherché en priorité ; le suivi des publications récentes reste le repli.
 - Session déjà prête : elle s'ouvre ici, sans autre génération. **Faite ici = faite partout** (`/api/slot/done`) : le créneau déjà fait n'entraîne plus de verrou automatique.
   Pendant un verrou, le PC vérifie toutes les **30 s** si la session a été faite ailleurs, et se libère si c'est le cas.
-- Le **bail de verrou** (`/api/lock/lease`, `/api/lock/release`) coordonne aussi PC et téléphone : un refus explicite empêche le verrou ici.
-  Si le serveur est absent ou ancien, ces appels se replient sur le fonctionnement local :
-  l'unicité de génération et de verrou entre appareils dépend donc d'un serveur joignable et à jour.
+- Le **bail de verrou** (`/api/lock/lease`, `/api/lock/release`) coordonne aussi PC et téléphone : seul un bail **accordé avec une échéance** permet de verrouiller ici.
+  Refus, serveur absent, ancien, lent ou qui répond mal : pas de verrou, et la séance s'ouvre quand même sans verrou (règle de session ci-dessus).
+  L'unicité du verrou entre appareils dépend donc d'un serveur joignable et à jour ; la séance, elle, n'en dépend pas.
 - **« L'élève est devant ce PC »** : chaque sync envoie `active`, vrai si Windows a reçu une action clavier/souris il y a moins de **2 min**
   (`UserPresence.cs`), faux si l'information est illisible. Le serveur peut s'en servir pour **Mes appareils** et pour orienter la notification « Ta session est prête »
   vers l'appareil utilisé. Ce signal de présence ne remplace pas les règles du planning.
 
 ## Génération en arrière-plan (24/11/2026)
+
+**Suivi du travail du serveur (21/12/2026, contrat §3).** `GenerationJobTracker` interroge `GET /api/generation/jobs?active=1` derrière une **détection** : route absente (404, 405, 501) ou réponse qui n'est pas du JSON → l'ancien chemin reste, rien ne change, et le serveur n'est revu qu'après 6 h. Sinon l'étape du travail (`attente`, `cours`, `redaction`, `verification`, `complement`, `publication`, avec « 2/4 »; erreurs `quota`, `busy`, `quality`, `provider`, `timeout`, `cancelled`, `internal`, chacune avec une phrase courte, tout autre code devenant `internal`), la séance prête (lien) ou l'échec rejoignent la ligne d'état de l'accueil ; le délai entre deux lectures suit `retryAfterMs` (2 à 30 s). `NemoApiClient` sait aussi créer (`Idempotency-Key`), lire et annuler un travail. Un serveur injoignable ne change rien à l'affichage.
+
+**État des données (`GET /api/me/sources`, contrat §6).** Une ligne dans le même cadre de l'accueil, lue toutes les 10 minutes : « Devoirs lus il y a 2 h » (`ancien`), « Reconnecte EcoleDirecte » (`action`), « Devoirs pas encore lus » (`absent`, seulement si EcoleDirecte est branché sur ce PC) ; **rien quand tout va bien**, et jamais de date inventée (`SourcesLine`).
 
 Une séance se prépare **toute seule, sans fenêtre**, par l'IA connectée à l'app, pendant que tu utilises ton PC. Origine : séances précédentes où la génération passait par le
 site de Claude (« commande absente, j'utilise le repli », brief lu par tranches, `publish_session` refusé par les réglages de permissions de Claude → séance écrite mais jamais
@@ -720,9 +739,9 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   temps trop ancien) ou si le planning en cache dépasse l'âge autorisé → aucun verrou automatique.
   **24 h est le repli local** ; `settings.planTrustMaxAgeHours` reçu de `/api/plan/config` peut le changer.
   L'ancienne mention « emploi du temps de plus de 48 h » décrit une règle serveur, pas une constante vérifiée par le PC.
-- **Plafond dur** : le verrou ne dépasse jamais l'heure de fin du créneau ni le plafond reçu du serveur
-  (`settings.lockMaxDurationMinutes`). **95 min est le repli local**, pas un maximum imposé quoi que dise le serveur
-  (ancienne formulation obsolète). Ces réglages sont relus avec le planning (toutes les 15 min, ou dès que sa révision change).
+- **30 minutes maximum** : les créneaux reçus (y compris les anciens créneaux plus longs), les demandes manuelles et les reprises sont bornés localement. Le verrou ne dépasse ni la fin du créneau borné, ni 30 minutes, ni un plafond serveur plus court. Les données originales du planning restent conservées : seule leur vue utilisée par le PC est bornée.
+- **Verrou facultatif** : dans « Blocage des distractions », l'élève coche explicitement « Activer le verrou facultatif des séances sur ce PC ». Ce choix local, désactivé par défaut même pour un ancien compte, est conservé et peut être décoché pour les prochaines séances. Le réglage serveur et ses pauses restent distincts ; ils ne constituent pas un consentement local. Une demande distante avec verrou démarre sans verrou si ce choix n'est pas coché. Le mode concentration et les limites quotidiennes ont leurs propres règles, inchangées.
+- **Séance libre** : les durées proposées sont 15, 25 ou 30 minutes. Le minuteur démarre à l'ouverture de l'exercice, pas pendant sa préparation ; à échéance la fenêtre se ferme. Avant l'échéance, une reprise conserve le temps restant, y compris après redémarrage ; après, il faut commencer une nouvelle séance. Les anciens états sans échéance reçoivent une nouvelle limite au premier usage. Le minuteur facultatif de Jacob est aussi borné à 30 minutes.
 - **Heure de fin donnée à la page** (`PageLockContract`, `LockWindow.SetLockEnd`) : pendant un verrou, chaque page de la fenêtre
   de révision naît avec `window.NEMO_LOCK = { endsAt: <ms epoch> }` (contrat du lecteur de séance de nemo-https) ; la page ouverte
   est prévenue par l'événement `nemo:lock`. Le lecteur affiche alors le temps restant réel et protège ses sorties. À la libération
@@ -766,7 +785,8 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   inaccessible.
 - Une session **déjà traitée** ne reverrouille pas automatiquement (même après un redémarrage de l'app) ; un créneau presque fini
   (moins de 5 min par défaut, réglage `minRemainingToStartMinutes`) n'est pas rattrapé au réveil du PC.
-- Si la préparation d'une session échoue 3 fois, elle est abandonnée **sans verrou**.
+- Si le verrou échoue (page inaccessible, exception avant ou pendant la pose), la séance s'ouvre **tout de suite sans verrou** avec le contenu déjà connu, sinon la réserve hors ligne ; sans contenu, « Nemo ne répond pas » avec « Réessayer » (`SessionFallback`), jamais une annulation muette.
+- **Verrou perdu en cours de route** (signe de vie refusé, option décochée) : le PC est libéré. Si l'exercice est déjà affiché, la page reste ouverte (« Le verrou est levé : tu peux continuer ta séance librement ») ; sinon une séance libre s'ouvre pour le temps qui reste (`notAfter` : jamais au-delà de la fin d'origine).
 
 ## Démarrage depuis le planning
 
@@ -786,11 +806,11 @@ Le bouton **« Commencer sur le PC »** de la page `/planning` démarre une sess
   en démarrage ou dans une session libre) ou `error` (le démarrage a échoué, détail joint ; le PC n'est jamais laissé
   verrouillé par une erreur).
 - **Avec ou sans verrou, au choix de la page.** Avec verrou : le même verrou et les mêmes garde-fous qu'un créneau, sur
-  la durée demandée (5 à 90 min, bornée aussi côté PC) ; l'accusé `started` part juste avant le verrou, sans attendre le
+  la durée demandée (5 à 30 min côté PC), si l'élève a activé le verrou facultatif sur ce PC ; sinon (ou si le verrou ne peut pas se poser) la séance démarre sans verrou et l'accusé `started` part quand la fenêtre est affichée. L'accusé `started` part juste avant le verrou, sans attendre le
   réseau. Sans verrou : la fenêtre ordinaire de « Réviser maintenant → Session complète », amenée au premier plan. La
   matière demandée, s'il y en a une, est ajoutée au prompt de Claude (« Travaille uniquement sur la matière : … »). La
   session n'apparaît pas dans le planning (identifiant `now-…`) ; comme les autres, elle est marquée traitée à sa fin.
-  Une demande explicite ignore la pause et l'interrupteur ci-dessous : c'est la page qui choisit.
+  Une demande explicite ignore la pause et l'interrupteur serveur ci-dessous, mais jamais le choix local facultatif.
 - **Suspendre / désactiver le verrouillage.** Le sync renvoie l'interrupteur et la pause (`lockEnabled`,
   `pausedUntil`) : appliqués aussitôt, sans attendre le rafraîchissement du planning, et retenus pour un
   redémarrage hors ligne. *Suspendu* : ni préavis, ni pré-construction, ni verrou ; si la pause prend fin en plein
@@ -944,7 +964,7 @@ Revue « tour 3 », points C1, C3, M4, M5 et M6 côté PC (le serveur, nemo-http
   (ou une fin annoncée par un autre PC) suffisait : le PC ne verrouillait plus. Désormais `SlotPolicy.Decide` ne saute le créneau que si le
   serveur le dit **confirmé** (`confirmed: true` et `sinceConfirmedMs`) ; un créneau seulement « fait » se traite comme un créneau ordinaire
   (son lien s'il en a un, sinon une génération ici). Un bail refusé avec `done: true` sans `confirmed: true` (ancien serveur, fin annoncée)
-  donne un verrou quand même (`LeaseOutcome.Fallback`). Une fin annoncée par un autre PC (`activeLock.completedAt`) est revérifiée sur le
+  ne donne **pas** de verrou (`LeaseOutcome.Fallback`) : la séance s'ouvre sans verrou. Une fin annoncée par un autre PC (`activeLock.completedAt`) est revérifiée sur le
   créneau partagé avant de renoncer au verrou.
 - **Serveur figé (C3).** En Release, l'adresse du serveur doit être en `https://` (réglages, code de liaison, `config.json` relu au démarrage :
   une adresse `http://` enregistrée fait revenir la fenêtre de réglages) ; `http://` reste permis dans un build Debug (serveur local). Les
@@ -1213,6 +1233,6 @@ Depuis fin novembre 2026, EcoleDirecte refuse le serveur Nemo. L'app peut lire l
 
 - **Identifiants** : saisis par l'élève, chiffrés avec DPAPI dans `ecoledirecte.json`, gardés seulement après une connexion réussie, envoyés au seul service EcoleDirecte (aucune redirection suivie). « Oublier mes identifiants » supprime le fichier et efface les données du serveur.
 - **Identité** : Nemo se présente sous son nom (`NemoRevision/1.0`), sans faux navigateur ni fausse origine. **S'il est refusé, il s'arrête** (12 h de pause) et ne cherche pas à passer le filtre.
-- **Rythme** : toutes les 6 h, un appel à la fois, jamais de renouvellement de jeton. Réseau coupé : nouvel essai après 10 min. Mot de passe refusé, compte bloqué ou question de sécurité : arrêt jusqu'à une action de l'élève. La question de sécurité n'est jamais devinée (un seul essai).
+- **Rythme** : toutes les 6 h ; **au démarrage de l'app et 30 s après une sortie de veille, dès que la dernière lecture réussie a plus de 3 h** (`EdSyncPolicy.OnStartOrWake`, `EdRuntime`) ; la pause qui suit un refus 403 (12 h) est toujours respectée, même après une veille. Un appel à la fois, jamais de renouvellement de jeton. Réseau coupé : nouvel essai après 10 min. Mot de passe refusé, compte bloqué ou question de sécurité : arrêt jusqu'à une action de l'élève. La question de sécurité n'est jamais devinée (un seul essai).
 - **Essayé** : avec un faux EcoleDirecte, de bout en bout jusqu'aux outils du serveur local. Contre le vrai service, seule la première requête anonyme est acceptée à ce jour : **la connexion avec un vrai compte reste à essayer**.
 - L'API n'est pas officielle : elle peut changer sans prévenir.

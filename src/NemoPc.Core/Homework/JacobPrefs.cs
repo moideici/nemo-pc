@@ -66,7 +66,7 @@ public sealed record JacobPrefs
         DefaultLayout = PanelModes.Parse(DefaultLayout) is { } mode ? PanelModes.Id(mode) : "auto",
         Memory = (Memory ?? new()).Where(kv => !string.IsNullOrWhiteSpace(kv.Key) && kv.Value is not null && PanelModes.Parse(kv.Value.Mode) is not null)
             .ToDictionary(kv => kv.Key, kv => new PanelMemoryEntry(PanelModes.Id(PanelModes.Parse(kv.Value.Mode)!.Value), kv.Value.WidthDip is >= PanelLayout.MinResizeDip and <= PanelLayout.MaxResizeDip ? kv.Value.WidthDip : null)),
-        FocusMinutes = Math.Clamp(FocusMinutes, 5, 90)
+        FocusMinutes = Scheduling.SessionDuration.Clamp(FocusMinutes)
     };
 
     /// <summary>La disposition demandée par les réglages quand rien n'est retenu (null = automatique).</summary>

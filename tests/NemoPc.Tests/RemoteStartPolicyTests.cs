@@ -20,11 +20,19 @@ public class RemoteStartPolicyTests
     [Fact]
     public void Un_pc_libre_accepte_avec_verrou_si_la_page_le_demande()
     {
-        var decision = RemoteStartPolicy.Decide(PcState.Idle, Request(lockScreen: true, minutes: 45, subject: "Maths"));
+        var decision = RemoteStartPolicy.Decide(PcState.Idle, Request(lockScreen: true, minutes: 45, subject: "Maths"), true);
         Assert.Equal(RemoteStartKind.StartLocked, decision.Kind);
-        Assert.Equal(45, decision.Minutes);
+        Assert.Equal(30, decision.Minutes);
         Assert.Equal("Maths", decision.Subject);
         Assert.Null(decision.Reason);
+    }
+
+    [Fact]
+    public void Un_verrou_distant_sans_consentement_local_demarre_sans_verrou()
+    {
+        Assert.Equal(RemoteStartKind.StartFree, RemoteStartPolicy.Decide(PcState.Idle, Request()).Kind);
+        Assert.Equal(RemoteStartKind.StartLocked, RemoteStartPolicy.Decide(PcState.Idle, Request(), true).Kind);
+        Assert.Equal(RemoteStartKind.StartFree, RemoteStartPolicy.Decide(PcState.Idle, Request(lockScreen: false)).Kind);
     }
 
     [Fact]
@@ -56,13 +64,14 @@ public class RemoteStartPolicyTests
     [InlineData(0, 5)]
     [InlineData(4, 5)]
     [InlineData(5, 5)]
-    [InlineData(45, 45)]
-    [InlineData(90, 90)]
-    [InlineData(91, 90)]
-    [InlineData(500, 90)]
-    public void Les_minutes_sont_bornees_entre_5_et_90(int asked, int expected)
+    [InlineData(30, 30)]
+    [InlineData(45, 30)]
+    [InlineData(90, 30)]
+    [InlineData(91, 30)]
+    [InlineData(500, 30)]
+    public void Les_minutes_sont_bornees_entre_5_et_30(int asked, int expected)
     {
-        Assert.Equal(expected, RemoteStartPolicy.Decide(PcState.Idle, Request(minutes: asked)).Minutes);
+        Assert.Equal(expected, RemoteStartPolicy.Decide(PcState.Idle, Request(minutes: asked), true).Minutes);
         Assert.Equal(expected, RemoteStartPolicy.Decide(PcState.Idle, Request(lockScreen: false, minutes: asked)).Minutes);
     }
 
@@ -76,7 +85,7 @@ public class RemoteStartPolicyTests
     public void La_matiere_est_nettoyee_sur_une_ligne_ou_absente(string? raw, string? expected)
     {
         Assert.Equal(expected, RemoteStartPolicy.NormalizeSubject(raw));
-        Assert.Equal(expected, RemoteStartPolicy.Decide(PcState.Idle, Request(subject: raw)).Subject);
+        Assert.Equal(expected, RemoteStartPolicy.Decide(PcState.Idle, Request(subject: raw), true).Subject);
     }
 
     [Fact]
@@ -115,25 +124,25 @@ public class RemoteStartPolicyTests
         var session = RemoteStartPolicy.BuildSession(Request(minutes: 40), now);
         Assert.Equal("2026-09-28", session.Date);
         Assert.Equal("12:00", session.Start);
-        Assert.Equal("12:40", session.End);
-        Assert.Equal(40, session.Minutes);
+        Assert.Equal("12:30", session.End);
+        Assert.Equal(30, session.Minutes);
         Assert.Equal(now, session.StartsAt);
-        Assert.Equal(now.AddMinutes(40), session.EndsAt);
+        Assert.Equal(now.AddMinutes(30), session.EndsAt);
 
         var capped = RemoteStartPolicy.BuildSession(Request(minutes: 500), now);
-        Assert.Equal(90, capped.Minutes);
-        Assert.Equal(now.AddMinutes(90), capped.EndsAt);
+        Assert.Equal(30, capped.Minutes);
+        Assert.Equal(now.AddMinutes(30), capped.EndsAt);
         Assert.Equal(5, RemoteStartPolicy.BuildSession(Request(minutes: 1), now).Minutes);
     }
 
     [Fact]
-    public void Le_verrou_d_une_session_a_la_demande_ne_depasse_jamais_90_minutes_ni_le_plafond_serveur()
+    public void Le_verrou_d_une_session_a_la_demande_ne_depasse_jamais_30_minutes_ni_le_plafond_serveur()
     {
         var now = LocalNoon();
         var huge = RemoteStartPolicy.BuildSession(Request(minutes: 5000), now);
 
-        // plafond par défaut (95 min) : c'est la borne de la demande (90) qui joue
-        Assert.Equal(now.AddMinutes(90), new LockSession(huge, now).EndsAt);
+        // même une demande très longue est bornée à 30 minutes
+        Assert.Equal(now.AddMinutes(30), new LockSession(huge, now).EndsAt);
         // plafond réglé plus bas sur /planning : le plus court des deux l'emporte, comme pour un créneau programmé
         Assert.Equal(now.AddMinutes(30), new LockSession(huge, now, TimeSpan.FromMinutes(30)).EndsAt);
     }

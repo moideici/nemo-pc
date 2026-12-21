@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using NemoPc.Core.Api;
+using NemoPc.Core.Locking;
 using NemoPc.Core.Models;
 using NemoPc.Core.Scheduling;
 using NemoPc.Core.Storage;
@@ -79,30 +80,74 @@ public class SharedGuardsTests : IDisposable
     [InlineData(405)]
     [InlineData(500)]
     [InlineData(401)]
-    public async Task Bail_route_absente_ou_erreur_on_verrouille_comme_avant(int status)
+    public async Task Bail_route_absente_ou_erreur_on_ne_verrouille_pas(int status)
     {
         var (api, _) = Make(_ => Json((HttpStatusCode)status, """{"error":"nope"}"""));
         var r = await LockLease.AcquireAsync(api, "s1", "d1", EndsAt);
         Assert.Equal(LeaseOutcome.Fallback, r.Outcome);
-        Assert.True(r.ShouldLock);
+        Assert.False(r.ShouldLock);
     }
 
     [Fact]
-    public async Task Bail_serveur_injoignable_ou_reponse_sans_champ_on_verrouille()
+    public async Task Bail_serveur_injoignable_ou_reponse_sans_champ_on_ne_verrouille_pas()
     {
         var (down, _) = Make((HttpRequestMessage _) => throw new HttpRequestException("réseau coupé"));
-        Assert.True((await LockLease.AcquireAsync(down, "s1", "d1", EndsAt)).ShouldLock);
+        Assert.False((await LockLease.AcquireAsync(down, "s1", "d1", EndsAt)).ShouldLock);
 
         var (odd, _) = Make(_ => Json(HttpStatusCode.OK, "{}"));
         var r = await LockLease.AcquireAsync(odd, "s1", "d1", EndsAt);
         Assert.Equal(LeaseOutcome.Fallback, r.Outcome);
 
         var (html, _) = Make(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") });
-        Assert.True((await LockLease.AcquireAsync(html, "s1", "d1", EndsAt)).ShouldLock);
+        Assert.False((await LockLease.AcquireAsync(html, "s1", "d1", EndsAt)).ShouldLock);
     }
 
     [Fact]
-    public async Task Bail_delai_depasse_on_verrouille_sans_attendre()
+    public async Task Bail_accorde_sans_echeance_ne_verrouille_pas_mais_reste_a_rendre()
+    {
+        var (api, _) = Make(_ => Json(HttpStatusCode.OK, """{"granted":true}"""));
+        var r = await LockLease.AcquireAsync(api, "s1", "d1", EndsAt);
+        Assert.False(r.ShouldLock);
+        Assert.True(r.Acquired);
+    }
+
+    private static LockSession Session30(DateTimeOffset start) =>
+        new(new PlanSession { Id = "s1", StartsAt = start, EndsAt = start.AddMinutes(30), Minutes = 30 }, start);
+
+    [Fact]
+    public async Task Bail_plus_court_que_demande_est_accepte_tel_quel_et_ne_rallonge_jamais()
+    {
+        var (api, _) = Make(_ => Json(HttpStatusCode.OK, "{\"granted\":true,\"until\":\"" + Now.AddMinutes(12).ToString("O") + "\"}"));
+        var r = await LockLease.AcquireAsync(api, "s1", "d1", Now.AddMinutes(30));
+        Assert.True(r.ShouldLock);
+        var session = Session30(Now);
+        Assert.True(session.ApplyLease(r.Until, Now));
+        Assert.Equal(Now.AddMinutes(12), session.EndsAt);
+        // Un bail plus long ne prolonge pas la séance de 30 minutes.
+        var longer = Session30(Now);
+        Assert.True(longer.ApplyLease(Now.AddMinutes(40), Now));
+        Assert.Equal(Now.AddMinutes(30), longer.EndsAt);
+        // Échéance déjà passée : pas de verrou.
+        Assert.False(Session30(Now).ApplyLease(Now.AddMinutes(-1), Now));
+        // Une seconde échéance plus lointaine (reprise, horloge changée) ne rallonge rien.
+        var again = Session30(Now);
+        Assert.True(again.ApplyLease(Now.AddMinutes(10), Now));
+        again.ApplyLease(Now.AddMinutes(25), Now.AddMinutes(1));
+        Assert.Equal(Now.AddMinutes(10), again.EndsAt);
+    }
+
+    [Fact]
+    public async Task Signe_de_vie_perdu_en_cours_de_route_rend_la_main()
+    {
+        var calls = 0;
+        var (api, _) = Make(_ => ++calls < 3 ? Json(HttpStatusCode.OK, """{"ok":true}""") : Json(HttpStatusCode.InternalServerError, "{}"));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.False(await LockHeartbeat.RunAsync(api, "s1", "d1", cts.Token, TimeSpan.FromMilliseconds(20)));
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public async Task Bail_delai_depasse_pas_de_verrou_sans_attendre()
     {
         var (api, _) = MakeAsync(async r => { await Task.Delay(TimeSpan.FromSeconds(30), r.Options.TryGetValue(CtKey, out var ct) ? ct : default); return Json(HttpStatusCode.OK, """{"granted":false}"""); });
         var watch = System.Diagnostics.Stopwatch.StartNew();

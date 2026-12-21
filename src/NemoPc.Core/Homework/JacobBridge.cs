@@ -30,6 +30,10 @@ public abstract record JacobCommand
     public sealed record PlanAsk(string Id) : JacobCommand;
     public sealed record Ladder(string Id, int Level) : JacobCommand;
     public sealed record Tried(string Id, bool Value) : JacobCommand;
+    /// <summary>L'essai écrit de l'élève, envoyé pour vérification.</summary>
+    public sealed record Attempt(string Id, string Text) : JacobCommand;
+    /// <summary>Reprendre l'aide interrompue, au même palier.</summary>
+    public sealed record Resume(string Id) : JacobCommand;
     public sealed record Chat(string Id, string Text) : JacobCommand;
     public sealed record Finish(string Id) : JacobCommand;
     public sealed record Review(string Id) : JacobCommand;
@@ -56,7 +60,7 @@ public static class JacobBridge
     public static readonly IReadOnlyList<string> PageTypes =
     [
         "ready", "refresh", "hide", "settings", "stop", "resizeStart", "resizeEnd", "select", "layout", "status", "stepToggle", "stepAdd", "stepRemove", "stepRename", "planAsk", "ladder",
-        "tried", "chat", "finish", "review", "resolve", "submit", "blocked", "right", "autoReview", "focus", "move", "openReview", "link", "assistant", "showSite"
+        "tried", "attempt", "resume", "chat", "finish", "review", "resolve", "submit", "blocked", "right", "autoReview", "focus", "move", "openReview", "link", "assistant", "showSite"
     ];
 
     public const int MaxMessageChars = 8000;
@@ -93,6 +97,8 @@ public static class JacobBridge
                 "planAsk" when Id() is { } id => new JacobCommand.PlanAsk(id),
                 "ladder" when Id() is { } id && Range("level", 0, 3) is { } level => new JacobCommand.Ladder(id, level),
                 "tried" when Id() is { } id => new JacobCommand.Tried(id, Bool(r, "value")),
+                "attempt" when Id() is { } id && Text(r, "text", MaxChatChars) is { Length: > 0 } text => new JacobCommand.Attempt(id, text),
+                "resume" when Id() is { } id => new JacobCommand.Resume(id),
                 "chat" when Id() is { } id && Text(r, "text", MaxChatChars) is { Length: > 0 } text => new JacobCommand.Chat(id, text),
                 "finish" when Id() is { } id => new JacobCommand.Finish(id),
                 "review" when Id() is { } id => new JacobCommand.Review(id),
@@ -151,7 +157,7 @@ public sealed record ReviewUi(string State, StoredReview? Stored, string? Messag
 public sealed record JacobStateInput(
     DateTimeOffset Now, HomeworkView List, string? SelectedId, IReadOnlyList<JacobChatMessage> Chat, AssistantStatus Assistant, JacobPrefs Prefs,
     string LayoutMode, bool CanHalf, bool CanWorkshop, string? LayoutNote, string Hotkey, bool ChatBusy, bool PlanBusy, bool ListBusy, string? Notice,
-    IReadOnlyDictionary<string, ReviewUi> Reviews, int UnseenReviews, bool Dark, string Accent, bool Calm)
+    IReadOnlyDictionary<string, ReviewUi> Reviews, int UnseenReviews, bool Dark, string Accent, bool Calm, string? ChatTaskId = null)
 {
     public DateOnly Today => DateOnly.FromDateTime(Now.LocalDateTime);
 }
@@ -214,7 +220,7 @@ public static class JacobStateBuilder
             groups,
             selected = selected is null ? null : Detail(selected, input, today),
             chat = input.Chat.Select(m => new { me = m.Me, tag = m.Tag, text = m.Text }).ToList(),
-            busy = new { chat = input.ChatBusy, plan = input.PlanBusy, list = input.ListBusy },
+            busy = new { chat = input.ChatBusy, chatTaskId = input.ChatTaskId, plan = input.PlanBusy, list = input.ListBusy },
             unseenReviews = input.UnseenReviews,
             notice = input.Notice
         };
@@ -254,7 +260,9 @@ public static class JacobStateBuilder
             level = state.Level, tried = state.Tried, spentMinutes = (int)Math.Round(state.SpentSeconds / 60.0), blockedSent = state.BlockedSent,
             journal = state.Journal.TakeLast(12).Select(j => new { at = j.At.ToLocalTime().ToString("d MMM HH:mm", CultureInfo.GetCultureInfo("fr-FR")), kind = j.Kind, text = j.Text }).ToList(),
             review,
-            ladder = JacobLadder.Labels.Select((label, i) => new { label, subtitle = JacobLadder.Subtitles[i], locked = i == 3 && !state.Tried, reached = state.Level >= i }).ToList()
+            ladder = JacobLadder.Labels.Select((label, i) => new { label, subtitle = JacobLadder.Subtitles[i], locked = i == 3 && !JacobLadder.HasRealAttempt(state), reached = state.Level >= i }).ToList(),
+            stage = JacobStages.Current(state), stages = JacobStages.Labels, attempt = JacobLadder.HasRealAttempt(state),
+            resume = state.Pending is { } pending ? new { level = pending.Level, label = JacobLadder.Labels[Math.Clamp(pending.Level, 0, 3)] } : null
         };
     }
 

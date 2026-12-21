@@ -6,6 +6,8 @@ namespace NemoPc.Core.EcoleDirecte;
 public static class EdSyncPolicy
 {
     public static readonly TimeSpan Every = TimeSpan.FromHours(6);
+    /// <summary>Au démarrage de l'app et à la sortie de veille : relire si la dernière lecture réussie a plus de 3 h (le serveur garde une lecture valable 7 h).</summary>
+    public static readonly TimeSpan OnStartOrWake = TimeSpan.FromHours(3);
     public static readonly TimeSpan AfterFailure = TimeSpan.FromHours(3);
     /// <summary>Réseau coupé (réveil du PC, Wi-Fi pas encore là) : rien n'a atteint le service, on réessaie vite.</summary>
     public static readonly TimeSpan AfterNetwork = TimeSpan.FromMinutes(10);
@@ -14,8 +16,9 @@ public static class EdSyncPolicy
     /// <summary>Même « Lire maintenant » ne repart pas plus vite.</summary>
     public static readonly TimeSpan ManualSpacing = TimeSpan.FromMinutes(2);
 
-    public static bool AutoDue(EdState state, DateTimeOffset now) =>
-        state.Halt is null && !(state.NextAllowed > now) && (state.LastSuccess is not { } last || now - last >= Every) &&
+    /// <param name="startOrWake">Premier tour après le démarrage ou la sortie de veille : le seuil passe de 6 h à 3 h. La pause après un refus (403) et l'arrêt restent respectés.</param>
+    public static bool AutoDue(EdState state, DateTimeOffset now, bool startOrWake = false) =>
+        state.Halt is null && !(state.NextAllowed > now) && (state.LastSuccess is not { } last || now - last >= (startOrWake ? OnStartOrWake : Every)) &&
         !(state.LastAttempt is { } attempt && now - attempt < ManualSpacing);
 
     /// <summary>Pourquoi « Lire maintenant » ne part pas, ou null. Après un refus, la pause vaut aussi à la demande.</summary>
@@ -176,15 +179,15 @@ public sealed class EdService
     }, ct);
 
     /// <summary>Appelé régulièrement : lit si c'est l'heure, sinon réessaie seulement un envoi resté en attente.</summary>
-    public Task<bool> TickAsync(CancellationToken ct)
+    public Task<bool> TickAsync(CancellationToken ct, bool startOrWake = false)
     {
         // Rien à faire : aucun événement (un écran de réglages en cours de saisie ne doit pas se redessiner toutes les cinq minutes).
-        var due = _store.Account() is not null && EdSyncPolicy.AutoDue(_store.State, _now());
+        var due = _store.Account() is not null && EdSyncPolicy.AutoDue(_store.State, _now(), startOrWake);
         if (!due && (_pendingPush is null || _pushProblem is null)) return Task.FromResult(false);
         return ExclusiveAsync(async () =>
         {
             if (_store.Account() is not { } account) return false;
-            if (EdSyncPolicy.AutoDue(_store.State, _now()))
+            if (EdSyncPolicy.AutoDue(_store.State, _now(), startOrWake))
             {
                 await LoginAndReadAsync(account, ct).ConfigureAwait(false);
                 return true;

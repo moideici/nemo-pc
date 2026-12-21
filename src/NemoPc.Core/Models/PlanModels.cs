@@ -69,7 +69,7 @@ public sealed record Plan
     public TimetableInfo Timetable { get; init; } = new();
     public List<PlanDay> Days { get; init; } = new();
 
-    public IEnumerable<PlanSession> AllSessions => Days.SelectMany(d => d.Sessions).OrderBy(s => s.StartsAt);
+    public IEnumerable<PlanSession> AllSessions => Days.SelectMany(d => d.Sessions).Select(Scheduling.SessionDuration.Bounded).OrderBy(s => s.StartsAt);
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -164,7 +164,7 @@ public sealed record PlanConfig
 public sealed record RemoteStartRequest
 {
     public string Id { get; init; } = "";
-    /// <summary>Durée demandée (5 à 90 côté serveur ; <c>RemoteStartPolicy</c> la borne aussi, ceinture et bretelles).</summary>
+    /// <summary>Durée demandée (le PC la borne à 5–30 minutes, même si le serveur accepte davantage).</summary>
     public int Minutes { get; init; }
     /// <summary>Matière demandée (null = au choix de Claude).</summary>
     public string? Subject { get; init; }

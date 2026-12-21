@@ -261,7 +261,8 @@ public class JacobSiteBridgeTests
         Assert.DoesNotContain("capture_ecran", first);
         Assert.Contains(JacobData.Open, first);
         Assert.EndsWith("MON MESSAGE : Un indice ?", first);
-        Assert.Equal("[Jacob] Et après ?", window.Sent[1].Prompt);
+        Assert.Equal("[Jacob · correction interdite tant qu'il n'a pas fait de vrai essai] Et après ?", window.Sent[1].Prompt);
+        Assert.Equal("[Jacob] Et après ?", SiteJacobPrompt.FollowUp(new JacobAsk("t", item, "Et après ?", null, CorrectionUnlocked: true)));
         Assert.Equal("Voici un **indice**.", text.ToString()); // la réponse du site arrive dans Jacob
         Assert.All(window.Followed, f => Assert.True(f.WantReply));
         window.Answer = new SiteAnswer(null, SiteNeed.Unreadable);

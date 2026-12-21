@@ -316,7 +316,8 @@ internal sealed class HomeWindow : Window
             AskPhiby: question => _tray.OnAskPhiby?.Invoke(question),
             UpdateNow: () => _tray.OnUpdateNow?.Invoke(),
             OpenGenerated: url => _runner.OpenReadySession(url),
-            RetryGeneration: () => _ = _runner.StartFreeSessionAsync(BuildReason.FreeNormal, _home.Minutes, Subject(), Seen())),
+            RetryGeneration: () => _ = _runner.StartFreeSessionAsync(BuildReason.FreeNormal, _home.Minutes, Subject(), Seen()),
+            DataLine: _runner.DataStateLine),
             _home, _tray.NextSessionText, () => _runner.IsLocked, _taught, () => _tray.PhibyHotkeyText());
         _page.Margin = new Thickness(32, 24, 28, 32);
         _page.Children.Add(dashboard.Build());
@@ -404,6 +405,13 @@ internal sealed class HomeWindow : Window
     {
         _page.Margin = new Thickness(36, 28, 36, 32);
         Heading("Blocage des distractions", "Mode concentration, jeux et sites bloqués pendant tes séances, et limites de temps sur ce PC.");
+        var sessionLock = new StackPanel();
+        var optIn = new CheckBox { Content = "Activer le verrou facultatif des séances sur ce PC", IsChecked = _runner.SessionLockOptIn, Margin = new Thickness(0, 4, 0, 4) };
+        optIn.Checked += (_, _) => _runner.SetSessionLockOptIn(true);
+        optIn.Unchecked += (_, _) => _runner.SetSessionLockOptIn(false);
+        sessionLock.Children.Add(optIn);
+        sessionLock.Children.Add(Ui.Hint("Désactivé par défaut. Activé, le planning peut verrouiller ce PC pendant 30 minutes au plus. Tu peux décocher ce choix ici pour les prochaines séances. Les règles de concentration et limites ci-dessous sont séparées.", 8));
+        _page.Children.Add(Ui.Panel("Verrou des séances (facultatif)", null, sessionLock));
         var focus = new StackPanel();
         focus.Children.Add(Live(() => string.IsNullOrEmpty(_tray.FocusStatusText()) ? "Aucun mode concentration actif." : _tray.FocusStatusText()));
         var bypass = Action("Utiliser un bypass de 5 minutes", () => { if (_tray.BypassState().Enabled) _tray.OnBypass?.Invoke(); });

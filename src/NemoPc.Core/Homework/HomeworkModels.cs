@@ -52,8 +52,14 @@ public sealed record TaskState
     public int SpentSeconds { get; init; }
     /// <summary>Le plus haut palier d'aide demandé (0 indice … 3 correction) ; -1 = aucun.</summary>
     public int Level { get; init; } = -1;
-    /// <summary>« J'ai essayé par moi-même » : condition du palier 4.</summary>
+    /// <summary>« J'ai essayé par moi-même » : l'élève le dit ; ça ne suffit pas à débloquer la correction (voir <see cref="JacobLadder.HasRealAttempt"/>).</summary>
     public bool Tried { get; init; }
+    /// <summary>Longueur du plus long essai écrit envoyé à Jacob (le texte, lui, n'est pas gardé ici).</summary>
+    public int AttemptChars { get; init; }
+    /// <summary>Jacob a vraiment lu le travail (fichier ouvert ou écran, droit accordé) pendant une vérification menée à son terme.</summary>
+    public bool AttemptRead { get; init; }
+    /// <summary>Une aide demandée mais pas arrivée au bout (arrêtée, échouée, app fermée) : « Reprendre » la repose au même endroit.</summary>
+    public PendingHelp? Pending { get; init; }
     public List<JournalEntry> Journal { get; init; } = [];
     /// <summary>La dernière relecture par l'IA (résultat et remarques déjà corrigées).</summary>
     public StoredReview? Review { get; init; }
@@ -63,6 +69,9 @@ public sealed record TaskState
     public bool BlockedSent { get; init; }
     public DateTimeOffset Touched { get; init; }
 }
+
+/// <summary>L'aide interrompue : le palier demandé et, pour « Vérifier », l'essai écrit par l'élève.</summary>
+public sealed record PendingHelp(int Level, string? Attempt = null);
 
 /// <summary>Où en est une relecture, pour la page et pour le fichier.</summary>
 public sealed record StoredReview(string State, ReviewResult? Result, IReadOnlyList<int> Resolved, DateTimeOffset At, string? Error = null, bool Seen = false);

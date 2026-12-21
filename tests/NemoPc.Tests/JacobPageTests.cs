@@ -25,7 +25,7 @@ public class JacobPageTests
         {
             ["select"] = """{"id":"a|b|1"}""", ["layout"] = """{"mode":"atelier"}""", ["status"] = """{"id":"a","status":"done"}""", ["stepToggle"] = """{"id":"a","index":0}""",
             ["stepAdd"] = """{"id":"a","label":"Relire","minutes":10}""", ["stepRemove"] = """{"id":"a","index":0}""", ["stepRename"] = """{"id":"a","index":0,"label":"Relire"}""", ["planAsk"] = """{"id":"a"}""",
-            ["ladder"] = """{"id":"a","level":2}""", ["tried"] = """{"id":"a","value":true}""", ["chat"] = """{"id":"a","text":"Bonjour"}""", ["finish"] = """{"id":"a"}""", ["review"] = """{"id":"a"}""",
+            ["ladder"] = """{"id":"a","level":2}""", ["tried"] = """{"id":"a","value":true}""", ["attempt"] = """{"id":"a","text":"Mon essai"}""", ["resume"] = """{"id":"a"}""", ["chat"] = """{"id":"a","text":"Bonjour"}""", ["finish"] = """{"id":"a"}""", ["review"] = """{"id":"a"}""",
             ["resolve"] = """{"id":"a","index":1,"value":true}""", ["submit"] = """{"id":"a"}""", ["blocked"] = """{"id":"a"}""", ["right"] = """{"key":"screen","value":true}""", ["autoReview"] = """{"value":false}""",
             ["focus"] = """{"id":"a","seconds":60}""", ["move"] = """{"id":"a","dir":-1}""", ["openReview"] = """{"id":"a"}""", ["link"] = """{"url":"https://example.org"}""",
             ["assistant"] = """{"id":"claude-site"}"""
@@ -67,6 +67,23 @@ public class JacobPageTests
         foreach (var sample in new[] { "Dérivées", "Exercices 12", "EcoleDirecte à 17", "Compte rendu", "burger", "croquis", "Princesse" })
             Assert.DoesNotContain(sample, Js, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("DEMO", Js);
+    }
+
+    [Fact]
+    public void Le_contexte_la_prochaine_etape_et_l_arret_sont_accessibles_sans_annonces_a_chaque_fragment()
+    {
+        Assert.DoesNotContain("Devoir choisi : ", Js);
+        Assert.DoesNotContain("Lis la consigne, puis demande un indice", Js);
+        Assert.Contains("Prochaine étape : ", Js);
+        Assert.Contains("h.steps.find", Js);
+        Assert.Contains("data-act=\"choose\"", Js);
+        Assert.Contains("data-act=\"stop\"", Js);
+        Assert.Contains("aria-current=", Js);
+        Assert.Contains("id=\"work-heading\" tabindex=\"-1\"", Js);
+        Assert.Contains("id=\"chat-status\" class=\"sr-only\" role=\"status\"", Js);
+        Assert.DoesNotContain("id=\"msgs\" aria-live=", Js);
+        Assert.Contains("S.drafts[S.draftId]", Js);
+        Assert.Contains("st.busy.chatTaskId", Js);
     }
 
     [Fact]

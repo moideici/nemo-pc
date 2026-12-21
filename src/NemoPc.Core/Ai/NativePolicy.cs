@@ -19,8 +19,8 @@ public sealed record NativeAdvice(AdviceKind Kind, string Title, string Text);
 /// </summary>
 public static class NativePolicy
 {
-    /// <summary>L'ordre de repli entre fournisseurs : OpenAI, puis Claude (clé), puis Gemini en tout dernier recours.</summary>
-    public static readonly string[] FallbackOrder = [AiProviders.OpenAi, AiProviders.ClaudeApi, AiProviders.Gemini];
+    /// <summary>L'ordre de repli entre fournisseurs : OpenAI, puis Claude (clé), puis Gemini, puis NVIDIA en tout dernier recours. Un fournisseur sans clé n'est jamais « prêt » : NVIDIA reste absent tant qu'on ne lui en donne pas.</summary>
+    public static readonly string[] FallbackOrder = [AiProviders.OpenAi, AiProviders.ClaudeApi, AiProviders.Gemini, AiProviders.Nvidia];
 
     /// <summary>Les fournisseurs à essayer, dans l'ordre : celui que l'élève a choisi (s'il est natif et prêt), puis les autres déjà connectés. Vide = site seulement.</summary>
     public static IReadOnlyList<string> Chain(AiPrefs prefs, Func<string, bool> isReady)
@@ -50,7 +50,7 @@ public static class NativePolicy
         return null;
     }
 
-    public static string Short(string providerId) => providerId switch { AiProviders.OpenAi => "OpenAI", AiProviders.Gemini => "Gemini", AiProviders.ClaudeApi => "Claude (clé d'API)", _ => providerId };
+    public static string Short(string providerId) => providerId switch { AiProviders.OpenAi => "OpenAI", AiProviders.Gemini => "Gemini", AiProviders.ClaudeApi => "Claude (clé d'API)", AiProviders.Nvidia => "NVIDIA", _ => providerId };
 
     /// <summary>Une seule notification d'avertissement par jour (et jamais en boucle) : vrai si <paramref name="lastAdvice"/> n'est pas aujourd'hui.</summary>
     public static bool ShouldAdviseToday(string? lastAdvice, DateTimeOffset now) => !string.Equals(lastAdvice, now.ToLocalTime().ToString("yyyy-MM-dd"), StringComparison.Ordinal);

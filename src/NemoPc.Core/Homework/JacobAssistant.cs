@@ -10,7 +10,7 @@ public enum AssistantKind { Native, Site }
 public sealed record AssistantStatus(string Id, string Label, AssistantKind Kind, bool Ready, string? Reason);
 
 /// <summary>Un message de l'élève à Jacob, dans le contexte d'un devoir.</summary>
-public sealed record JacobAsk(string TaskId, HomeworkItem Item, string Text, string? StudentName, bool DueSoon = false);
+public sealed record JacobAsk(string TaskId, HomeworkItem Item, string Text, string? StudentName, bool DueSoon = false, bool CorrectionUnlocked = false);
 
 /// <summary>
 /// La COUTURE de l'assistant (plan §7 : « un seul assistant par conversation, trois façons de le brancher »). Tout ce que Jacob demande à une IA passe par là : la conversation avec paliers,
@@ -92,7 +92,7 @@ public sealed class NativeJacobAssistant : IJacobAssistant
         var attempts = _attempts();
         if (attempts.Count == 0) throw new LlmException("Aucune IA n'est connectée : connecte-en une dans Réglages → IA et comptes.", authProblem: false);
         var rights = _rights();
-        var system = JacobPrompt.Build(rights, !string.IsNullOrWhiteSpace(_coursesFolder()), ask.StudentName, ask.Item, _now(), ask.DueSoon);
+        var system = JacobPrompt.Build(rights, !string.IsNullOrWhiteSpace(_coursesFolder()), ask.StudentName, ask.Item, _now(), ask.DueSoon, ask.CorrectionUnlocked);
         var chat = ChatFor(ask.TaskId);
         for (var i = 0; i < attempts.Count; i++)
         {

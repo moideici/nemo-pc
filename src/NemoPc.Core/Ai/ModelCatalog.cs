@@ -72,6 +72,17 @@ public static class ModelCatalogParser
             .ToList();
     }
 
+    /// <summary>API compatible OpenAI (<c>GET /models</c>) : <c>{data:[{id}]}</c>. Les modèles d'embedding, de reranking, d'image et de sécurité ne servent pas à converser.</summary>
+    public static IReadOnlyList<CatalogModel> OpenAiCompatible(string json)
+    {
+        if (Root(json) is not { } root || root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) return [];
+        return data.EnumerateArray().Select(m => Str(m, "id"))
+            .Where(id => !string.IsNullOrWhiteSpace(id) && !NotChat.IsMatch(id!))
+            .Select(id => new CatalogModel(id!, id!)).DistinctBy(m => m.Id).OrderBy(m => m.Id, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static readonly Regex NotChat = new(@"embed|rerank|guard|safety|reward|clip|vision-?encoder|image|diffusion|asr|tts|parse|retriev|nv-ingest|translate", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly Regex GeminiNotChat = new(@"embedding|tts|image|imagen|veo|live|native-audio|audio|aqa|computer-use|robotics|learnlm|gemma|vision$|exp-", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>
