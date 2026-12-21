@@ -184,6 +184,43 @@ public class EcoleDirectePcTests
     }
 
     [Fact]
+    public async Task Au_demarrage_et_a_la_sortie_de_veille_on_relit_apres_trois_heures_pas_avant()
+    {
+        using var rig = new Rig();
+        await rig.Service.ConnectAsync("eleve", Password, CancellationToken.None);
+        rig.Now += TimeSpan.FromHours(2.5);
+        Assert.False(await rig.Service.TickAsync(CancellationToken.None, startOrWake: true));
+        rig.Now += TimeSpan.FromHours(1); // 3 h 30 depuis la dernière lecture réussie
+        Assert.False(await rig.Service.TickAsync(CancellationToken.None)); // un tour ordinaire attend toujours six heures
+        Assert.True(await rig.Service.TickAsync(CancellationToken.None, startOrWake: true));
+        Assert.Equal(2, rig.Pushed.Count);
+    }
+
+    [Fact]
+    public async Task Apres_un_403_la_sortie_de_veille_respecte_la_pause_et_ne_relit_pas()
+    {
+        using var rig = new Rig();
+        rig.Store.SaveAccount(new EdAccount("eleve", Password, null));
+        rig.Ed.GtkStatus = 403;
+        Assert.True(await rig.Service.TickAsync(CancellationToken.None, startOrWake: true));
+        rig.Now += TimeSpan.FromHours(4);
+        Assert.False(await rig.Service.TickAsync(CancellationToken.None, startOrWake: true));
+        Assert.Single(rig.Ed.Requests);
+        Assert.False(EdSyncPolicy.AutoDue(rig.Store.State, rig.Now, startOrWake: true));
+    }
+
+    [Fact]
+    public void Le_demarrage_et_la_veille_sont_branches_sur_la_lecture()
+    {
+        var runtime = File.ReadAllText(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", "src", "NemoPc", "EcoleDirecte", "EdRuntime.cs")));
+        Assert.Contains("PowerModes.Resume", runtime);
+        Assert.Contains("_startOrWake = true", runtime);
+        Assert.Contains("TickAsync(CancellationToken.None, startOrWake)", runtime);
+    }
+
+    private static string Here([System.Runtime.CompilerServices.CallerFilePath] string here = "") => here;
+
+    [Fact]
     public async Task Un_refus_403_arrete_tout_sans_insister_ni_meme_envoyer_l_identifiant()
     {
         using var rig = new Rig();
