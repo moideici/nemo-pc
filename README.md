@@ -309,7 +309,7 @@ Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgp
   | OpenAI (abonnement ChatGPT) | **code d'appareil** (`OpenAiDeviceAuth`, même flux que le CLI Codex : `auth.openai.com`, jetons renouvelés tout seuls) | `chatgpt.com/backend-api/codex/responses` |
   | Gemini | clé d'API Google AI Studio (palier gratuit) | `streamGenerateContent?alt=sse`, clé dans `x-goog-api-key` |
   | Claude (clé d'API) | clé de la Console Anthropic, facturée au token | `POST /v1/messages` (jamais `thinking` ni `temperature`, refusés par les modèles Claude 5) |
-  | NVIDIA (21/12/2026) | clé d'API (build.nvidia.com), chiffrée DPAPI comme les autres ; **éteint par défaut** | API compatible OpenAI : `POST https://integrate.api.nvidia.com/v1/chat/completions` en flux, clé dans `Authorization` ; modèle réglable (`meta/llama-3.3-70b-instruct` par défaut), pas d'effort |
+  | NVIDIA (21/12/2026) | clé d'API (build.nvidia.com), chiffrée DPAPI comme les autres ; **éteint par défaut** | API compatible OpenAI : `POST https://integrate.api.nvidia.com/v1/chat/completions` en flux, clé dans `Authorization` ; modèle réglable (`nvidia/nemotron-3.5-super-vl-120b-a12b` par défaut, secours `nvidia/nemotron-3.5-lightning-30b-a3b`), pas d'effort |
 
   NVIDIA n'entre dans l'ordre automatique (OpenAI, Claude, Gemini, puis NVIDIA en dernier) **que si une clé est enregistrée** ; sans clé il est absent de la chaîne et de Phiby. Une clé jamais affichée ni journalisée (`nvapi-…` est masquée dans les erreurs). Tests avec un faux serveur (`NvidiaClientTests`), aucun appel réel.
 
@@ -785,7 +785,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   inaccessible.
 - Une session **déjà traitée** ne reverrouille pas automatiquement (même après un redémarrage de l'app) ; un créneau presque fini
   (moins de 5 min par défaut, réglage `minRemainingToStartMinutes`) n'est pas rattrapé au réveil du PC.
-- Si la préparation d'une session échoue 3 fois, elle est abandonnée **sans verrou**.
+- Si le verrou échoue (page inaccessible, exception avant ou pendant la pose), la séance s'ouvre **tout de suite sans verrou** avec le contenu déjà connu, sinon la réserve hors ligne ; sans contenu, « Nemo ne répond pas » avec « Réessayer » (`SessionFallback`), jamais une annulation muette.
 - **Verrou perdu en cours de route** (signe de vie refusé, option décochée) : le PC est libéré. Si l'exercice est déjà affiché, la page reste ouverte (« Le verrou est levé : tu peux continuer ta séance librement ») ; sinon une séance libre s'ouvre pour le temps qui reste (`notAfter` : jamais au-delà de la fin d'origine).
 
 ## Démarrage depuis le planning

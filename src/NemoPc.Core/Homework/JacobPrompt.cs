@@ -123,8 +123,19 @@ public static class JacobLadder
     /// <summary>Le palier 4 (index 3) exige un vrai essai ; les autres, rien. Un palier inconnu n'existe pas.</summary>
     public static bool CanRequest(int level, bool realAttempt) => level is >= 0 and <= 3 && (level < 3 || realAttempt);
 
+    // Seulement les demandes EXPLICITES de faire le travail à sa place. Un mot seul (« solution », « réponse », « rédiger ») est une question légitime ; la consigne reste la seconde barrière.
     private static readonly System.Text.RegularExpressions.Regex AnswerRequest = new(
-        @"\b(correction|corrig[ée]|solution|la r[ée]ponse|les r[ée]ponses|r[ée]sous|r[ée]sout|fais[- ]moi|fait[s]? (?:mon|le|ce) (?:devoir|exercice)|[ée]cris[- ]moi|r[ée]dige)\b",
+        @"\b(?:" +
+        @"(?:donne|file|passe|envoie|montre|dis|balance)(?:[- ]moi)?\s+(?:directement\s+)?(?:la|les|le|une|ta|toute\s+la)\s+(?:r[ée]ponses?|corrig[ée]s?|corrections?|solutions?)" +
+        @"|fais[- ]moi\s+(?:mon|ma|le|la|l'|ce|cet|cette)" +
+        @"|fais\s+(?:mon|ma|le|la|l'|ce|cet|cette)\s*(?:devoir|exercice|exo|dm|dissertation|r[ée]daction|question)" +
+        @"|r[ée]sous(?:[- ]moi)?\s+(?:la|le|l'|cet|cette|ce|mon|ma|les|tout)" +
+        @"|r[ée]dige[- ]moi" +
+        @"|r[ée]dige\s+(?:mon|ma|le|la|l'|ce|cet|cette)\s*(?:devoir|dissertation|r[ée]daction|intro\w*|conclusion|compte[- ]rendu|commentaire|texte)" +
+        @"|[ée]cris[- ]moi" +
+        @"|[ée]cris[- ]le\s+(?:pour\s+moi|[àa]\s+ma\s+place)" +
+        @"|[àa]\s+ma\s+place" +
+        @")",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     /// <summary>Un message libre qui réclame la réponse ou la correction : sans essai, il n'est pas envoyé à l'IA (garde du code, en plus de la consigne).</summary>

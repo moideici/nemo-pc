@@ -112,7 +112,8 @@ public class NvidiaClientTests
     public void NVIDIA_est_eteint_par_defaut_absent_de_l_ordre_automatique_tant_qu_aucune_cle_n_est_donnee()
     {
         Assert.True(AiProviders.NvidiaInfo.IsNative);
-        Assert.Equal("meta/llama-3.3-70b-instruct", AiProviders.NvidiaInfo.DefaultModel);
+        Assert.Equal("nvidia/nemotron-3.5-super-vl-120b-a12b", AiProviders.NvidiaInfo.DefaultModel);
+        Assert.Equal("nvidia/nemotron-3.5-lightning-30b-a3b", AiProviders.NvidiaInfo.Models[1].Id);
         Assert.Empty(AiPrefs.Default.Accounts);
         var allReadyButNvidia = NativePolicy.Chain(AiPrefs.Default, id => id != AiProviders.Nvidia);
         Assert.DoesNotContain(AiProviders.Nvidia, allReadyButNvidia);

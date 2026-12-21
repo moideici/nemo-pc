@@ -48,10 +48,32 @@ public class JacobStagesTests
         Assert.False(JacobLadder.CanRequest(3, JacobLadder.HasRealAttempt(rig.Store.Get(rig.MathsId))));
     }
 
+    public static TheoryData<string> Explicit => new()
+    {
+        "Donne-moi la correction", "donne-moi la réponse", "Donne moi la solution", "Fais-moi mon exercice", "fais mon devoir de maths", "Résous la question 2",
+        "résous-moi l'exercice 3", "Rédige-moi une dissertation", "rédige ma conclusion", "écris-le à ma place", "Écris-moi le compte rendu", "passe-moi directement le corrigé"
+    };
+
+    public static TheoryData<string> Legitimate => new()
+    {
+        "Qu'est-ce qu'une solution aqueuse ?", "Je ne comprends pas la réponse du prof", "Comment on rédige une introduction ?", "Comment on résout une équation du second degré ?",
+        "Pourquoi cette solution est-elle saturée ?", "C'est quoi une solution tampon en chimie ?", "Comment écrire une conclusion de dissertation ?", "Peux-tu m'expliquer la correction du prof ?",
+        "Comment rédiger un commentaire composé ?", "Quelle méthode pour résoudre un système ?", "Je bloque sur la question 2, un indice ?", "Dans le texte, quelle est la réponse de Candide à Pangloss ?",
+        "Explique-moi la différence entre solution et mélange", "Comment faire un plan de dissertation ?"
+    };
+
+    [Theory]
+    [MemberData(nameof(Explicit))]
+    public void Une_demande_explicite_de_faire_le_travail_est_reconnue(string text) => Assert.True(JacobLadder.AsksForAnswer(text), text);
+
+    [Theory]
+    [MemberData(nameof(Legitimate))]
+    public void Une_question_legitime_n_est_pas_bloquee(string text) => Assert.False(JacobLadder.AsksForAnswer(text), text);
+
     [Theory]
     [InlineData("Donne-moi la correction")]
-    [InlineData("Quelle est la réponse ?")]
-    [InlineData("Résous l'exercice 3")]
+    [InlineData("Donne-moi la réponse")]
+    [InlineData("Résous la question 2")]
     [InlineData("fais-moi mon devoir")]
     public async Task Un_message_libre_qui_reclame_la_reponse_sans_essai_n_arrive_pas_a_l_IA(string text)
     {

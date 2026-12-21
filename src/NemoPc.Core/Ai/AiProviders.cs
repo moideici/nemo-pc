@@ -79,8 +79,8 @@ public static class AiProviders
     /// <summary>NVIDIA (API compatible OpenAI) : éteint tant qu'aucune clé n'est donnée, donc absent de l'ordre automatique. Le modèle se règle à la main ; pas d'effort.</summary>
     public static readonly ProviderInfo NvidiaInfo = new(
         Nvidia, "NVIDIA (clé d'API)", ProviderKind.Native, AuthKind.ApiKey,
-        [new("meta/llama-3.3-70b-instruct", "Llama 3.3 70B"), new("nvidia/llama-3.1-nemotron-70b-instruct", "Nemotron 70B"), new("meta/llama-3.1-8b-instruct", "Llama 3.1 8B")],
-        ["auto"], "meta/llama-3.3-70b-instruct", "auto");
+        [new("nvidia/nemotron-3.5-super-vl-120b-a12b", "Nemotron 3.5 Super"), new("nvidia/nemotron-3.5-lightning-30b-a3b", "Nemotron 3.5 Lightning")],
+        ["auto"], "nvidia/nemotron-3.5-super-vl-120b-a12b", "auto");
 
     public static IReadOnlyList<ProviderInfo> All { get; } = [ClaudeWebInfo, ChatGptWebInfo, OpenAiInfo, GeminiInfo, ClaudeApiInfo, NvidiaInfo];
     public static IReadOnlyList<ProviderInfo> Natives { get; } = All.Where(p => p.IsNative).ToList();

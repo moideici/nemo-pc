@@ -21,9 +21,6 @@ namespace NemoPc;
 /// </summary>
 internal sealed class SessionRunner
 {
-    private const int MaxStartAttempts = 3;
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(60);
-
     private readonly AppConfig _config;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly NemoApiClient _api;
@@ -39,8 +36,6 @@ internal sealed class SessionRunner
     private readonly TrayController _tray;
     private readonly LockController _lock = new();
     private readonly bool _devEscape;
-    private readonly Dictionary<string, int> _attempts = new();
-    private readonly Dictionary<string, DateTimeOffset> _nextAttempt = new();
     /// <summary>Sessions actives déjà proposées (notification affichée) en attente d'un clic — évite de spammer
     /// une notification à chaque tick de 15 s tant que ce n'est pas cliqué. Volontairement en mémoire seulement :
     /// au pire, un redémarrage de l'app la re-propose une fois, ce qui est très bien.</summary>
@@ -1082,7 +1077,6 @@ internal sealed class SessionRunner
                         () => _ = CustomizeUpcomingSessionAsync(action.Session));
                 break;
             case ActionKind.Start:
-                if (_nextAttempt.TryGetValue(action.Session!.Id, out var retryAt) && now < retryAt) return;
                 Log.Info($"Session {action.Session.Id} : démarrage du verrou (créneau {action.Session.StartsAt.ToLocalTime():HH:mm}–{action.Session.EndsAt.ToLocalTime():HH:mm}).");
                 _launching = true; // AVANT les attentes réseau de l'annonce et du créneau : jamais deux démarrages du même créneau
                 try { await BeginSharedSessionAsync(action.Session); }
@@ -1205,15 +1199,43 @@ internal sealed class SessionRunner
         session = SessionDuration.Bounded(session);
         // Verrou facultatif : éteint, en panne ou perdu, la séance s'ouvre quand même, sans verrou et sans clic de plus.
         // Jamais plus de 30 minutes depuis le début de la séance, reprise comprise (le plafond vient de la séance bornée).
+        var hardEnd = session.EndsAt; // fin d'origine, raccourcie par le bail : la séance libre ne la dépasse jamais
+        var announced = false; // le démarrage à distance a déjà été annoncé (accusé « started » parti)
+        var fallbackDone = false; // une seule séance libre de repli : jamais deux fenêtres
         Task FreeInsteadAsync(string why, string? exerciseUrl)
         {
             Log.Info($"Session {session.Id} : {why} — séance sans verrou.");
             _state.MarkHandled(session.Id, DateTimeOffset.Now);
-            var left = (session.EndsAt - ServerNow()).TotalMinutes;
+            var left = (hardEnd - ServerNow()).TotalMinutes;
             var minutes = SessionDuration.Clamp((int)Math.Ceiling(Math.Max(left, 0)));
             if (onFree is null) _tray.Notify("Nemo", "Séance sans verrou.");
-            return RunFreeWindowAsync(BuildReason.FreeNormal, exerciseUrl, subject, minutes, onShown: onFree, onFailed: onFailed,
+            return RunFreeWindowAsync(BuildReason.FreeNormal, exerciseUrl, subject, minutes, onShown: announced ? null : onFree, onFailed: onFailed,
                 notAfter: ServerNow() + TimeSpan.FromMinutes(minutes));
+        }
+        // Le verrou a échoué (page inaccessible, exception) : la séance s'ouvre tout de suite sans verrou, avec le contenu déjà connu, sinon la réserve hors ligne ;
+        // sans contenu, on le dit honnêtement avec « Réessayer ». N'avertit l'appelant (démarrage à distance) que si même la séance libre est impossible.
+        async Task OpenFallbackAsync(string why, Exception? error)
+        {
+            if (fallbackDone) return;
+            fallbackDone = true;
+            _state.MarkHandled(session.Id, DateTimeOffset.Now);
+            var known = _state.LoadResumable() is { } r && r.Session.Id == session.Id ? r.ExerciseUrl : resumeExerciseUrl;
+            var plan = SessionFallback.Decide(known, _state.LoadReserveExercise(), DateTimeOffset.Now, hardEnd - ServerNow(), ReserveMaxAge);
+            _state.ClearResumable();
+            switch (plan.Kind)
+            {
+                case FallbackKind.OpenKnown or FallbackKind.OpenReserve:
+                    await FreeInsteadAsync(why, plan.Url);
+                    break;
+                case FallbackKind.Ended:
+                    Log.Info($"Session {session.Id} : {why} — le temps est écoulé.");
+                    break;
+                default:
+                    Log.Warn($"Session {session.Id} : {why} — aucun contenu, proposition de réessayer.");
+                    if (onFailed is not null) onFailed(error ?? new InvalidOperationException("Nemo ne répond pas."));
+                    else _tray.NotifyActionable("Nemo", "Nemo ne répond pas. Clique pour réessayer.", () => _ = RunFreeWindowAsync(BuildReason.FreeNormal, null, subject));
+                    break;
+            }
         }
         if (!_state.SessionLockOptIn)
         {
@@ -1261,15 +1283,18 @@ internal sealed class SessionRunner
             leaseHeld = lease.Acquired;
             if (!lease.ShouldLock || !lockSession.ApplyLease(lease.Until, lockClock.Now))
             {
+                fallbackDone = true;
                 await FreeInsteadAsync(lease.ShouldLock ? "bail déjà échu" : lease.DeniedMessage, resumeExerciseUrl);
                 return;
             }
             if (!_state.SessionLockOptIn || !await LockHeartbeat.SendAsync(_api, session.Id, _state.DeviceId)
                 || !_state.SessionLockOptIn || lockClock.Now >= lockSession.EndsAt)
             {
+                fallbackDone = true;
                 await FreeInsteadAsync("verrou indisponible ou désactivé", resumeExerciseUrl);
                 return;
             }
+            hardEnd = lockSession.EndsAt;
             _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
             _activeLockClock = lockClock;
             heartbeat = new CancellationTokenSource();
@@ -1280,6 +1305,7 @@ internal sealed class SessionRunner
                     authorityLost = true;
             }
             _ = WatchHeartbeatAsync(heartbeat.Token);
+            announced = onStarted is not null;
             if (onStarted is not null) onStarted(lockSession);
             else _tray.Notify("Séance de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès la fin confirmée de ta séance.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync,
@@ -1306,15 +1332,13 @@ internal sealed class SessionRunner
                 onReleased: () => heartbeat.Cancel());
             lockRan = true;
 
-            // Page impossible à afficher (WebView2) : PAS « traitée » — le créneau pourra reverrouiller plus tard, après le délai habituel
-            // entre deux essais (critique tour 2 : après Failed puis MarkHandled, plus aucun verrou n'était reposé).
+            // Page impossible à afficher (WebView2) : plus de nouvel essai sous verrou, la séance s'ouvre sans verrou tout de suite.
             if (end == LockEnd.Failed)
             {
-                _nextAttempt[session.Id] = DateTimeOffset.Now + RetryDelay;
-                _attempts[session.Id] = _attempts.GetValueOrDefault(session.Id) + 1;
-                if (_attempts[session.Id] >= MaxStartAttempts) _state.MarkHandled(session.Id, DateTimeOffset.Now);
+                await OpenFallbackAsync("page inaccessible sous verrou", null);
+                return;
             }
-            else _state.MarkHandled(session.Id, DateTimeOffset.Now);
+            _state.MarkHandled(session.Id, DateTimeOffset.Now);
             _state.ClearResumable();
             if (end == LockEnd.AuthorityLost && !_lock.ResultsShown)
             {
@@ -1352,21 +1376,16 @@ internal sealed class SessionRunner
             }
             _ = RefreshPlanAsync();
         }
-        catch (Exception ex) when (onFailed is not null && !lockRan)
-        {
-            Log.Error($"Session {session.Id} (à la demande) : démarrage impossible", ex);
-            onFailed(ex);
-        }
         catch (Exception ex)
         {
-            var attempts = _attempts.GetValueOrDefault(session.Id) + 1;
-            _attempts[session.Id] = attempts;
-            _nextAttempt[session.Id] = DateTimeOffset.Now + RetryDelay;
-            Log.Error($"Session {session.Id} : démarrage impossible (essai {attempts}/{MaxStartAttempts})", ex);
-            if (attempts >= MaxStartAttempts)
+            Log.Error($"Session {session.Id} : démarrage sous verrou impossible", ex);
+            // Après un verrou déjà passé, rien à rouvrir ; avant ou pendant la pose, la séance s'ouvre sans verrou.
+            if (!lockRan && fallbackDone)
+                _tray.Notify("Nemo", UserMessage.Sentence("Impossible d'ouvrir la séance", ex)); // la séance libre elle-même a échoué : seul cas où l'on prévient
+            else if (!lockRan)
             {
-                _state.MarkHandled(session.Id, DateTimeOffset.Now);
-                _tray.Notify("Séance de révision annulée", "Impossible de préparer la séance (serveur en panne). Le PC n'est pas verrouillé.");
+                try { await OpenFallbackAsync("exception avant ou pendant la pose du verrou", ex); }
+                catch (Exception inner) { Log.Error($"Session {session.Id} : même la séance libre est impossible", inner); onFailed?.Invoke(inner); }
             }
         }
         finally

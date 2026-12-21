@@ -325,7 +325,7 @@ internal sealed class NativeBuildRun : IDisposable
         {
             AiProviders.Gemini => "gemini-2.5-flash-lite",
             AiProviders.ClaudeApi => "claude-haiku-5-5",
-            AiProviders.Nvidia => "meta/llama-3.1-8b-instruct",
+            AiProviders.Nvidia => "nvidia/nemotron-3.5-lightning-30b-a3b",
             _ => current.Model
         };
         return new ModelEffort(cheapest, info.HasEffort("medium") ? "medium" : current.Effort);
