@@ -14,8 +14,9 @@ public sealed class SecretVault
     private readonly ISecretProtector _protector;
     private readonly object _gate = new();
     private Dictionary<string, string> _items;
-    private DateTime _seenWrite;
-    private long _seenLength;
+    // Empreinte du CONTENU vu en dernier : la date et la taille ne suffisent pas (deux jetons de même longueur écrits dans la même
+    // milliseconde passaient inaperçus, et l'autre processus gardait un jeton de renouvellement déjà consommé).
+    private string? _seenHash;
     // Plusieurs processus Nemo partagent ce fichier : sans verrou commun ni relecture, l'un écrasait les jetons renouvelés par l'autre
     // (le jeton de renouvellement n'est valable qu'une fois : « connexion refusée » ensuite).
     private readonly Mutex _shared;
@@ -29,23 +30,22 @@ public sealed class SecretVault
         _shared = new Mutex(false, @"Local\NemoPcSecrets-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToLowerInvariant())))[..16]);
     }
 
-    private void Remember()
+    private static string? HashOfFile(string path)
     {
-        var info = new FileInfo(_path);
-        _seenWrite = info.Exists ? info.LastWriteTimeUtc : default;
-        _seenLength = info.Exists ? info.Length : -1;
+        try { return File.Exists(path) ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))) : null; }
+        catch (IOException) { return "?"; } // fichier en cours d'écriture : on relira au prochain appel
+        catch (UnauthorizedAccessException) { return "?"; }
     }
+
+    private void Remember() => _seenHash = HashOfFile(_path);
 
     /// <summary>Relit le fichier s'il a changé depuis (un autre processus y a écrit).</summary>
     private void Refresh()
     {
-        var info = new FileInfo(_path);
-        var write = info.Exists ? info.LastWriteTimeUtc : default;
-        var length = info.Exists ? info.Length : -1;
-        if (write == _seenWrite && length == _seenLength) return;
+        var hash = HashOfFile(_path);
+        if (hash == "?" || hash == _seenHash) return;
         _items = Load(_path);
-        _seenWrite = write;
-        _seenLength = length;
+        _seenHash = hash;
     }
 
     /// <summary>
