@@ -304,6 +304,10 @@ public partial class App : System.Windows.Application
         var modelsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
         modelsTimer.Tick += (_, _) => { modelsTimer.Stop(); AiRuntime.RefreshStaleModelsInBackground(); };
         modelsTimer.Start();
+        // Une fois le démarrage fini, ses allocations ne servent plus : un seul ramassage complet (puis plus rien) rend la mémoire au système.
+        var settleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        settleTimer.Tick += (_, _) => { settleTimer.Stop(); GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true); };
+        settleTimer.Start();
         _ = CheckForUpdateAsync(config);
         // Lancement normal : l'animation de démarrage, et l'accueil s'ouvre pendant qu'elle s'efface. Au démarrage de Windows (--tray) : rien, Nemo reste discret.
         if (BuildFlags.DevEnvironment("NEMO_SHOT_HOME") is { Length: > 0 } shotPath)

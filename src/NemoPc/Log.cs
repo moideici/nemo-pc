@@ -27,8 +27,9 @@ internal static class Log
             {
                 if (!ExistingLogsSanitized)
                 {
-                    SanitizeExistingLogs();
                     ExistingLogsSanitized = true;
+                    // Le nettoyage de l'ancien journal (jusqu'à 2 Mo relus) se fait après le démarrage, pas dans la première ligne écrite.
+                    _ = Task.Run(() => { lock (Gate) SanitizeExistingLogs(); });
                 }
                 if (level != "INFO")
                 {
@@ -57,13 +58,13 @@ internal static class Log
 
     private static readonly Regex QuerySecret = new(
         "(?i)([?&](?:key|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret|auth|authorization)=)[^&#\\s]+",
-        RegexOptions.Compiled);
+        RegexOptions.None);
     private static readonly Regex BearerSecret = new(
         "(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*",
-        RegexOptions.Compiled);
+        RegexOptions.None);
     private static readonly Regex NamedSecret = new(
         "(?i)\\b(?:token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret)\\s*[:=]\\s*['\"]?[^&\\s,;'\"<>]+",
-        RegexOptions.Compiled);
+        RegexOptions.None);
 
     internal static string RedactSecrets(string message)
     {

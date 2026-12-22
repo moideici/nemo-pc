@@ -16,6 +16,11 @@
     <StartupObject>NemoPc.Program</StartupObject>
     <!-- WFO0003 : conseil WinForms sur le DPI, sans objet ici (le manifeste est requis pour WPF per-monitor). -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <!-- Légèreté (voir docs/perf-windows.md) : code précompilé à la publication (démarrage plus court ; le CI publie avec -r win-x64),
+         pas de ramasse-miettes en tâche de fond ni de profilage du JIT pour une app qui dort presque tout le temps. -->
+    <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
 
   <!-- Build de mesure (scripts/perf.ps1) : instance isolée, jamais publiée par la CI. -->

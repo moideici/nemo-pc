@@ -17,9 +17,9 @@ internal static class BuildFlags
 #if NEMO_PERF
     /// <summary>Build de mesure (<c>-p:NemoPerfProbe=true</c>, scripts/perf.ps1), jamais celui de la CI : une instance isolée (dossier de
     /// données, serveur et port de test par variables d'environnement) qui ne touche ni au fichier hosts, ni au démarrage avec Windows.</summary>
-    public const bool PerfProbe = true;
+    public static readonly bool PerfProbe = true;
 #else
-    public const bool PerfProbe = false;
+    public static readonly bool PerfProbe = false;
 #endif
 
     public static string? DevEnvironment(string name) =>

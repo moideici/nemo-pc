@@ -21,6 +21,8 @@ internal sealed class FocusRunner
     private static readonly TimeSpan ModeCheckInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan EnforceInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan LimitCheckInterval = TimeSpan.FromSeconds(5);
+    /// <summary>Sans aucune limite de temps, rien à compter : le passage ne sert plus qu'à rattraper le changement de jour et le fichier hosts.</summary>
+    private static readonly TimeSpan LimitIdleInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan LimitSaveInterval = TimeSpan.FromSeconds(15);
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
@@ -94,14 +96,15 @@ internal sealed class FocusRunner
         _limitTimer.Tick += (_, _) => LimitTick();
         _configTimer.Start();
         _modeTimer.Start();
-        _enforceTimer.Start();
+        UpdatePaces(); // le minuteur d'application des règles (2 s) ne tourne que quand il y a quelque chose à appliquer
         _limitTimer.Start();
         // « Ouvrir l'app » depuis le site Nemo : ce que le lien demande (voir LocalOpenRequest pour la validation du chemin et
         // LocalOpenPolicy pour qui peut demander) est lancé par OpenHandler (SessionRunner), sinon la fenêtre principale s'ouvre.
         _blocklistServer.Start(
             CurrentBlockedDomains,
             target => OpenHandler?.Invoke(target) ?? OpenHome(),
-            _serverUrl);
+            _serverUrl,
+            int.TryParse(BuildFlags.DevEnvironment("NEMO_PC_PORT"), out var testPort) ? testPort : LocalBlocklistServer.DefaultPort);
         _ = RefreshConfigAsync();
         // Ancienne tâche de blocage (NemoPc.exe élevé depuis le dossier de l'élève) : remplacée par le surveillant protégé.
         _ = Task.Run(HostsBlocker.MigrateLegacyIfNeeded);
@@ -153,6 +156,7 @@ internal sealed class FocusRunner
         try
         {
             _config = await _api.GetFocusConfigAsync();
+            UpdatePaces();
             await RefreshEmergencyAsync();
         }
         catch (NemoApiException ex)
@@ -183,6 +187,7 @@ internal sealed class FocusRunner
                 if (mode is not null) FocusToast.Show(school: mode == "inclusion", ending: false);
                 else if (previous is not null) FocusToast.Show(school: previous == "inclusion", ending: true);
             }
+            UpdatePaces();
             if (mode == "inclusion" && previous != "inclusion")
             {
                 Log.Info("Mode inclusion démarré.");
@@ -216,6 +221,19 @@ internal sealed class FocusRunner
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
+    /// <summary>Règles à appliquer toutes les 2 s : mode inclusion, app dont la limite est écoulée, ou fin d'un bypass à guetter.
+    /// Rien de tout cela (le cas courant) : le minuteur est arrêté. Limites : 5 s s'il y en a, 15 s sinon.</summary>
+    private void UpdatePaces()
+    {
+        var enforce = _bypassUntil is not null || _activeMode == "inclusion" || _exhaustedIds.Count > 0;
+        if (enforce != _enforceTimer.IsEnabled) _enforceTimer.IsEnabled = enforce;
+        var limitInterval = _config.Limits.Count > 0 ? LimitCheckInterval : LimitIdleInterval;
+        if (_limitTimer.Interval == limitInterval) return;
+        // Une limite apparaît : le compte repart d'ici, le temps écoulé pendant le rythme lent n'est pas rattrapé.
+        if (limitInterval == LimitCheckInterval) _limits.Update(_config.Limits, new HashSet<string>(), DateTimeOffset.Now, paused: true);
+        _limitTimer.Interval = limitInterval;
+    }
+
     private void Enforce()
     {
         if (_isLocked()) return;
@@ -225,6 +243,7 @@ internal sealed class FocusRunner
             _bypassUntil = null;
             _tray.Notify("Mode concentration", "Le bypass est terminé, les règles reprennent.");
             SyncHosts();
+            UpdatePaces();
         }
         EnforceExhaustedApps();
         if (_activeMode != "inclusion") return;
@@ -245,6 +264,7 @@ internal sealed class FocusRunner
         var active = paused || limits.Count == 0 ? new HashSet<string>() : LimitProbe.ActiveIds(limits);
         var events = _limits.Update(limits, active, now, paused);
         _exhaustedIds = _limits.ExhaustedIds(limits);
+        UpdatePaces();
         foreach (var e in events) Announce(e);
         if (events.Count > 0 || (active.Count > 0 && now - _lastLimitSave >= LimitSaveInterval)) SaveLimits(now);
         SyncHosts();
@@ -333,6 +353,7 @@ internal sealed class FocusRunner
             }
             if (outcome.Kind == EmergencyKind.GrantedLocal) Log.Warn("Bypass accordé d'après le compteur local (serveur indisponible).");
             _bypassUntil = DateTimeOffset.Now + TimeSpan.FromMinutes(outcome.Minutes);
+            UpdatePaces();
             _tray.Notify("Mode concentration", $"Bypass activé pour {outcome.Minutes} min.");
             SyncHosts(); // bypass actif : DesiredBlockedDomains() est vide, tout est débloqué
         }

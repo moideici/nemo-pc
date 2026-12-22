@@ -2,14 +2,14 @@
 #   powershell -File scripts/perf.ps1 -Label avant
 #   powershell -File scripts/perf.ps1 -Label apres -SkipBuild    (réutilise artifacts/perf-apres)
 #
-# Isolation : build Release avec -p:NemoPerfProbe=true (jamais celui de la CI), lancé avec NEMO_PC_DATA = dossier temporaire,
+# Isolation : publication Release (comme la CI) avec -p:NemoPerfProbe=true (jamais celui de la CI), lancé avec NEMO_PC_DATA = dossier temporaire,
 # faux serveur Nemo local (scripts/perf-fake-server.mjs) et port local de blocage à part. Le fichier hosts, le surveillant,
 # le démarrage avec Windows et %LOCALAPPDATA%\NemoPc ne sont jamais touchés ; l'app installée peut tourner à côté.
 # Seuls les processus lancés ici sont arrêtés.
 param(
     [string]$Label = 'run',
     [int]$IdleSeconds = 120,
-    [int]$ColdRuns = 3,
+    [int]$ColdRuns = 5,
     [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -100,7 +100,8 @@ try {
     New-Item -ItemType Directory -Force $work | Out-Null
     if (-not $SkipBuild) {
         Write-Host "Build Release (sonde de mesure) -> $bin"
-        & dotnet build (Join-Path $root 'src\NemoPc\NemoPc.csproj') -c Release -p:NemoPerfProbe=true -o $bin --nologo -v q | Out-Host
+        # Même commande de publication que la CI (pc-build.yml), plus la sonde de mesure.
+        & dotnet publish (Join-Path $root 'src\NemoPc\NemoPc.csproj') -c Release -r win-x64 --self-contained false -p:NemoPerfProbe=true -o $bin --nologo -v q | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'build en échec' }
     }
     if (-not (Test-Path (Join-Path $bin 'NemoPc.exe'))) { throw "NemoPc.exe introuvable dans $bin" }
@@ -176,8 +177,8 @@ try {
         cpuPercentSteady_webview2 = [math]::Round(100 * ($snap1.WvCpu - $snapMid.WvCpu) / $steadyS, 2)
         wakeupsPerMin_app = [math]::Round(($snap1.AppSwitches - $snapMid.AppSwitches) * 60 / $steadyS)
         wakeupsPerMin_webview2 = [math]::Round(($snap1.WvSwitches - $snapMid.WvSwitches) * 60 / $steadyS)
-        logBytesPerHour = [math]::Round(($logSize1 - $logSizeMid) * 3600 / $steadyS)
-        logBytesPerHourWhole = [math]::Round(($logSize1 - $logSize0) * 3600 / $wholeS)
+        logBytesPerHourSteady = [math]::Round(($logSize1 - $logSizeMid) * 3600 / $steadyS)
+        logBytesAtStartup = $logSize0
         logLinesTotal = $logLines
         serverRequestsPerMin = $reqPerMin
         pingFirstMs = $firstPing.Ms
