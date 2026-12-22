@@ -88,7 +88,7 @@
     [/fran[cç]ais|lettre|litt[ée]r/i, "#F1E6EE"], [/hist|g[ée]o|emc/i, "#F2EBD9"], [/angl/i, "#E8E6F4"], [/espagnol|lv2|allemand|italien|langue/i, "#E8E6F4"],
     [/philo/i, "#ECE6F4"], [/nsi|info/i, "#E3EEDF"], [/[ée]co|ses/i, "#F2EBD9"]
   ];
-  const AUTO_COLOR = "color-mix(in srgb, var(--accent) 22%, #FFFFFF)";
+  const AUTO_COLOR = "var(--rose-300)"; // le rose de Phiby quand aucune matière n'est choisie
   const OTHER_COLOR = "#E9ECEF";
   function subjectColor(name) {
     if (!name) return AUTO_COLOR;

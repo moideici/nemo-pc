@@ -352,7 +352,7 @@ internal static class PhibyWindowSettingsUi
     }
 
     private static UIElement Seg(IReadOnlyList<string> labels, int selected, Action<int> onChange, double size = 14) =>
-        Ui.Segmented(labels, selected, onChange, Charte.Rose, size);
+        Ui.Segmented(labels, selected, onChange, Charte.PhibyRose, size);
 
     private static CheckBox Check(string text, bool on, Action<bool> onChange)
     {
@@ -426,13 +426,13 @@ internal static class PhibyWindowSettingsUi
             var (x, y, w, h) = PhibyLayout.Preview(Prefs);
             var panel = new Rectangle
             {
-                Width = w * W, Height = h * H, Fill = Charte.B(Charte.Rose), Stroke = Charte.LineBrush, StrokeThickness = 2, RadiusX = 3, RadiusY = 3,
+                Width = w * W, Height = h * H, Fill = Charte.B(Charte.PhibyRose), Stroke = Charte.LineBrush, StrokeThickness = 2, RadiusX = 3, RadiusY = 3,
                 Opacity = Prefs.Opacity / 100.0
             };
             Canvas.SetLeft(panel, x * W);
             Canvas.SetTop(panel, y * H);
             _canvas.Children.Add(panel);
-            var label = new TextBlock { Text = "Phiby", FontFamily = Charte.Body, FontSize = 11, Foreground = Charte.FixedInkBrush };
+            var label = new TextBlock { Text = "Phiby", FontFamily = Charte.Body, FontSize = 11, Foreground = Charte.InkOn(Charte.PhibyRose) };
             Canvas.SetLeft(label, x * W + 6);
             Canvas.SetTop(label, y * H + 4);
             _canvas.Children.Add(label);

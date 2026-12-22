@@ -561,14 +561,19 @@ html.slide.side-left #app { right: auto; left: 0; }
   --card: #FFFFFF;
   --muted: #555B68;
   --line: #DCDAD3;
-  --rose-50: color-mix(in srgb, var(--accent) 5%, var(--card));
-  --rose-100: color-mix(in srgb, var(--accent) 9%, var(--card));
-  --rose-200: color-mix(in srgb, var(--accent) 14%, var(--card));
-  --rose-300: color-mix(in srgb, var(--accent) 22%, var(--card));
-  --rose-400: var(--accent);
-  --rose-500: var(--accent);
-  --rose-600: color-mix(in srgb, var(--accent) 80%, var(--ink));
-  --rose-800: color-mix(in srgb, var(--accent) 45%, var(--ink));
+  /* Le rose de Phiby (charte V1 du 01/10/2026, `--pink: #FF99C1`) : indépendant de l'accent choisi dans Réglages → Apparence, qui ne teinte plus que les
+     anneaux de focus. Le texte sur un fond rose est TOUJOURS l'encre fixe (9,1:1 sur 400, plus sur 300/200) ; le rose en TEXTE (liens, puces) est
+     --rose-text : #A82761 sur fond clair (6,7:1), le rose lui-même sur fond sombre (9:1). */
+  --rose-50: #FFF4F9;
+  --rose-100: #FFE3EE;
+  --rose-200: #FFC8DE;
+  --rose-300: #FFAACD;
+  --rose-400: #FF99C1;
+  --rose-500: #F2679F;
+  --rose-600: #A82761;
+  --rose-800: #7A1F4A;
+  --rose-text: #A82761;
+  --rose-ink: #11161F;
   --corail: #FF8A6D; /* la bulle de la marque, comme le logo */
   --jaune: color-mix(in srgb, var(--accent) 14%, var(--card));
   --vert: #DCEFE4;
@@ -584,10 +589,11 @@ html.slide.side-left #app { right: auto; left: 0; }
   --muted: #A2A7B2;
   --line: #2A2D35;
   --vert: #14352A;
-  --rose-50: color-mix(in srgb, var(--accent) 6%, var(--card));
-  --rose-100: color-mix(in srgb, var(--accent) 10%, var(--card));
-  --rose-200: color-mix(in srgb, var(--accent) 16%, var(--card));
-  --rose-300: color-mix(in srgb, var(--accent) 24%, var(--card));
+  --rose-50: #2A1A28;
+  --rose-100: #3A2133;
+  --rose-200: #55304A;
+  --rose-600: #FF99C1;
+  --rose-text: #FF99C1;
   --jaune: color-mix(in srgb, var(--accent) 16%, var(--card));
   --ciel: color-mix(in srgb, var(--accent) 12%, var(--card));
   --shadow: none;
@@ -596,7 +602,10 @@ html.slide.side-left #app { right: auto; left: 0; }
 *, *::before, *::after { box-shadow: none !important; }
 .popover, .lay-menu, .slash { box-shadow: 0 8px 28px rgba(0, 0, 0, .14) !important; }
 /* En-tête calme : fond carte, trait fin dessous, pas de dégradé animé ni de texte encre fixe. */
-.hdr { background: var(--card); animation: none; color: var(--ink); }
+.hdr { background: linear-gradient(115deg, var(--rose-400) 0%, var(--rose-300) 100%); animation: none; color: var(--rose-ink); }
+.pill.on, .popover .go, .send { color: var(--rose-ink); }
+.md a, .md li::marker, .md .math-error, .math-error { color: var(--rose-text); }
+.msg.bot .bubble { border-left: 4px solid var(--rose-400); }
 .icon-btn:hover, .icon-btn:active { transform: none; }
 /* Choix du fournisseur, du modèle et de l'effort : rangés sous « Avancé » (par défaut, Phiby choisit). */
 details.advanced { margin-top: 4px; }
@@ -610,5 +619,4 @@ details.advanced[open] > summary::before { content: "▾ "; }
 body.t-config .composer details.advanced, body.t-gen .composer details.advanced, body.t-report .composer details.advanced, body.t-history .composer details.advanced, body.t-run .composer details.advanced { display: none; }
 :root { --focus-ring: color-mix(in srgb, var(--accent) 70%, var(--ink)); }
 :root.dark { --focus-ring: color-mix(in srgb, var(--accent) 70%, var(--ink)); }
-.send { color: var(--on-accent); }
 .plus:hover, .send:hover:not(:disabled) { transform: none; }

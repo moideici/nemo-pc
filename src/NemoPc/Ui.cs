@@ -30,7 +30,7 @@ internal static class Ui
             {
                 var on = i == current;
                 borders[i].Box.Background = on ? Charte.B(fill) : Charte.CardBrush;
-                borders[i].Text.Foreground = on ? Charte.FixedInkBrush : Charte.InkBrush;
+                borders[i].Text.Foreground = on ? Charte.InkOn(fill) : Charte.InkBrush;
                 borders[i].Text.FontWeight = on ? FontWeights.ExtraBold : FontWeights.Bold;
             }
         }
@@ -209,12 +209,12 @@ internal static class Ui
     {
         var box = new StackPanel();
         var heading = Charte.Title(title, 20);
-        if (fill is not null) heading.Foreground = Charte.FixedInkBrush;
+        if (fill is { } f0) heading.Foreground = Charte.InkOn(f0);
         box.Children.Add(heading);
         if (!string.IsNullOrEmpty(description))
         {
             var copy = Charte.Body14(description, muted: fill is null);
-            if (fill is not null) copy.Foreground = Charte.FixedInkBrush;
+            if (fill is { } f1) copy.Foreground = Charte.InkOn(f1);
             copy.Margin = new Thickness(0, 8, 0, 0);
             box.Children.Add(copy);
         }
