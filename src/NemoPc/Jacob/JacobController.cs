@@ -314,6 +314,7 @@ internal sealed class JacobController : IJacobHost, IDisposable
         UpdateBridge();
         _name ??= await SafeNameAsync();
         PlaceNow(activate);
+        Pace();
         MarkDirty();
         _ = _engine.RefreshAsync(force: false);
         _ = RefreshExamsAsync();
@@ -505,7 +506,22 @@ internal sealed class JacobController : IJacobHost, IDisposable
     }
 
     /// <summary>Deux fois par seconde (très léger) : Jacob se retire pendant un verrou ou une séance ouverte et revient ensuite ; la fenêtre que l'élève utilisait est retenue (celle que Jacob regardera).</summary>
+    private static readonly TimeSpan WatchFast = TimeSpan.FromMilliseconds(500), WatchCalm = TimeSpan.FromSeconds(2);
+
+    /// <summary>Rien d'ouvert (ni fenêtre, ni pont, ni reprise en attente) : la fenêtre utilisée est relue à chaque ouverture (voir OpenAsync), donc 2 s suffisent.</summary>
+    private void Pace()
+    {
+        var wanted = _window is { IsVisible: true } || _bridge is not null || _resumeAfterBlock ? WatchFast : WatchCalm;
+        if (_watch.Interval != wanted) _watch.Interval = wanted;
+    }
+
     private void Watch()
+    {
+        try { WatchCore(); }
+        finally { Pace(); }
+    }
+
+    private void WatchCore()
     {
         if (_disposed) return;
         UpdateBridge(); // se ferme au début d'un verrou, après deux heures sans usage, et se rouvre ensuite

@@ -25,6 +25,8 @@
   <ItemGroup>
     <!-- Texte des prompts Claude : logique pure (aucune dépendance WPF), compilée ici plutôt que d'ajouter tout le projet WPF aux tests. -->
     <Compile Include="..\..\src\NemoPc\ClaudeBuildPrompt.cs" Link="Linked\ClaudeBuildPrompt.cs" />
+    <!-- Serveur local de l'extension Zen : seul le journal (stub dans Linked\LogStub.cs) vient de l'app. -->
+    <Compile Include="..\..\src\NemoPc\Focus\LocalBlocklistServer.cs" Link="Linked\LocalBlocklistServer.cs" />
   </ItemGroup>
 
   <ItemGroup>

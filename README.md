@@ -1180,6 +1180,17 @@ En build Debug seulement : `NEMO_PC_DATA` redirige le dossier de données de l'a
 `NEMO_PC_URL` / `NEMO_PC_TOKEN` fournissent la configuration sans passer par la fenêtre de paramètres, et les variables `WEBVIEW2_*` sont
 transmises aux WebView2. Le binaire Release les ignore.
 
+### Légèreté et mesure (22/12/2026)
+
+- **Phiby ne se charge plus au démarrage** : sa page (WebView2, six processus) est créée à la première ouverture (raccourci, menu, accueil), pas 4 s après le lancement.
+  Les réveils de l'app au repos sont rares : Phiby regarde l'écran toutes les 500 ms (150 ms seulement si le survol du bord est réglé), Jacob toutes les 2 s tant que rien n'est ouvert,
+  les règles du mode concentration (2 s) ne tournent que pendant un mode inclusion, un bypass ou une app à fermer, les limites de temps toutes les 15 s quand il n'y en a aucune.
+- **Serveur local de l'extension Zen** : une requête par tâche (un `/open` lent ne retient plus `/blocklist` ni `/ping`), la liste est lue à chaque requête, jamais gardée.
+- **Publication précompilée** (ReadyToRun) sans ramasse-miettes en arrière-plan : démarrage plus court ; un ramassage complet 30 s après le lancement.
+- **Mesurer** : `powershell -File scripts/perf.ps1 -Label x` (environ 3 min) publie une version de mesure (`-p:NemoPerfProbe=true`, jamais celle de la CI), la lance dans un
+  dossier de données temporaire, contre un faux serveur local (`scripts/perf-fake-server.mjs`) et sur un autre port local, sans toucher au fichier hosts, au surveillant ni au démarrage avec Windows,
+  puis écrit `artifacts/perf-x.json`. Résultats et méthode : [docs/perf-windows.md](docs/perf-windows.md).
+
 ## Structure
 
 - `src/NemoPc.Core` — logique pure, sans interface : `SessionScheduler` (quand prévenir / verrouiller),

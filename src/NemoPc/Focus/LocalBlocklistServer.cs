@@ -14,7 +14,7 @@ namespace NemoPc.Focus;
 internal sealed class LocalBlocklistServer
 {
     // Port fixe choisi arbitrairement, documenté ici et côté extension (zen-extension/background.js).
-    private const int Port = 58734;
+    public const int DefaultPort = 58734;
 
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -22,16 +22,18 @@ internal sealed class LocalBlocklistServer
     /// <param name="onOpen">appelé (sur n'importe quel thread) quand une page du site Nemo demande « Ouvrir l'app » ou suit un lien : reçoit la cible déjà validée
     /// (voir LocalOpenRequest), lance l'action sur le thread de l'interface et renvoie ce qui a été lancé (ou le refus)</param>
     /// <param name="serverUrl">adresse du serveur Nemo configuré : seule son origine peut demander l'ouverture (voir LocalOpenPolicy)</param>
-    public void Start(Func<IReadOnlyList<string>> getCurrentDomains, Func<OpenTarget, OpenOutcome>? onOpen = null, string? serverUrl = null)
+    /// <param name="port">un autre port que <see cref="DefaultPort"/> : essais seulement</param>
+    public void Start(Func<IReadOnlyList<string>> getCurrentDomains, Func<OpenTarget, OpenOutcome>? onOpen = null, string? serverUrl = null, int port = DefaultPort)
     {
         try
         {
             var listener = new HttpListener();
-            listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
             listener.Start();
             _listener = listener;
             _cts = new CancellationTokenSource();
-            _ = ServeLoopAsync(listener, getCurrentDomains, onOpen, serverUrl, _cts.Token);
+            _ = Task.Run(() => BlocklistJson([])); // le sérialiseur est chauffé avant la première requête de l'extension
+            _ = ServeLoopAsync(listener, port, getCurrentDomains, onOpen, serverUrl, _cts.Token);
         }
         catch (Exception ex)
         {
@@ -49,7 +51,7 @@ internal sealed class LocalBlocklistServer
         _listener = null;
     }
 
-    private static async Task ServeLoopAsync(HttpListener listener, Func<IReadOnlyList<string>> getCurrentDomains, Func<OpenTarget, OpenOutcome>? onOpen, string? serverUrl, CancellationToken ct)
+    private static async Task ServeLoopAsync(HttpListener listener, int port, Func<IReadOnlyList<string>> getCurrentDomains, Func<OpenTarget, OpenOutcome>? onOpen, string? serverUrl, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && listener.IsListening)
         {
@@ -68,18 +70,26 @@ internal sealed class LocalBlocklistServer
                 continue;
             }
 
-            try
+            // Une requête par tâche : un /open lent ne retient plus /blocklist ni /ping derrière lui (la boucle ne fait qu'accepter).
+            _ = Task.Run(() =>
             {
-                HandleRequest(context, getCurrentDomains(), onOpen, serverUrl);
-            }
-            catch (Exception ex)
-            {
-                Log.Warn("Serveur local de blocage (extension Zen) : réponse impossible : " + ex.Message);
-            }
+                try
+                {
+                    HandleRequest(context, port, getCurrentDomains, onOpen, serverUrl);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("Serveur local de blocage (extension Zen) : réponse impossible : " + ex.Message);
+                    try { context.Response.Abort(); } catch (Exception) { /* connexion déjà fermée */ }
+                }
+            });
         }
     }
 
-    private static void HandleRequest(HttpListenerContext context, IReadOnlyList<string> domains, Func<OpenTarget, OpenOutcome>? onOpen, string? serverUrl)
+    /// <summary>Le corps de /blocklist : {"domains":[…]} (la liste est lue à chaque requête, jamais gardée).</summary>
+    private static string BlocklistJson(IReadOnlyList<string> domains) => "{\"domains\":" + JsonSerializer.Serialize(domains) + "}";
+
+    private static void HandleRequest(HttpListenerContext context, int port, Func<IReadOnlyList<string>> getCurrentDomains, Func<OpenTarget, OpenOutcome>? onOpen, string? serverUrl)
     {
         // Plus de « * » : seuls le site Nemo configuré, l'extension et les programmes locaux lisent ce serveur (voir LocalServerAccess).
         var origin = context.Request.Headers["Origin"];
@@ -92,7 +102,7 @@ internal sealed class LocalBlocklistServer
             context.Response.AddHeader("Access-Control-Allow-Private-Network", "true");
         }
 
-        if (!LocalServerAccess.IsLocalHost(context.Request.Headers["Host"], Port) || !LocalServerAccess.MayRead(path, origin, serverUrl))
+        if (!LocalServerAccess.IsLocalHost(context.Request.Headers["Host"], port) || !LocalServerAccess.MayRead(path, origin, serverUrl))
         {
             context.Response.StatusCode = path is "/blocklist" or "/ping" or "/open" ? 403 : 404;
         }
@@ -132,8 +142,7 @@ internal sealed class LocalBlocklistServer
         }
         else if (context.Request.HttpMethod == "GET" && context.Request.Url?.AbsolutePath == "/blocklist")
         {
-            var json = JsonSerializer.Serialize(new { domains });
-            var bytes = Encoding.UTF8.GetBytes(json);
+            var bytes = Encoding.UTF8.GetBytes(BlocklistJson(getCurrentDomains()));
             context.Response.ContentType = "application/json";
             context.Response.ContentLength64 = bytes.Length;
             context.Response.OutputStream.Write(bytes, 0, bytes.Length);
