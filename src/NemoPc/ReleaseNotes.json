@@ -1,5 +1,23 @@
 [
   {
+    "id": "2026-12-22-seance-finie-reste",
+    "date": "2026-12-22",
+    "title": "Ta séance finie reste ouverte",
+    "highlights": [
+      { "icon": "●", "title": "Le bilan reste", "text": "À la fin, la page reste là jusqu'à ce que tu la fermes." },
+      { "icon": "●", "title": "Si tu étais bloqué", "text": "Le blocage se lève, même si tu as fini sur un autre appareil." }
+    ]
+  },
+  {
+    "id": "2026-12-22-nemo-plus-leger",
+    "date": "2026-12-22",
+    "title": "Nemo est plus léger",
+    "highlights": [
+      { "icon": "●", "title": "Moins de mémoire et de batterie", "text": "Phiby ne se charge plus au démarrage : il s'ouvre à ton premier raccourci. Nemo se réveille aussi bien moins souvent quand tu ne l'utilises pas." },
+      { "icon": "●", "title": "Démarrage plus court", "text": "L'app se lance plus vite. Rien d'autre ne change." }
+    ]
+  },
+  {
     "id": "2026-12-22-moins-de-redaction",
     "date": "2026-12-22",
     "title": "Moins de rédaction, au bon moment",

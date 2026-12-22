@@ -795,11 +795,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
 - **Fin de session hors ligne** : le résultat est enregistré dans la file d'envoi de la page et signalé à l'app tout de
   suite (`localResult`) ; le PC se libère seulement quand le serveur confirme la fin (plus de libération au bout de 45 s :
   hors ligne, le verrou tient jusqu'à l'heure de fin). Un arrêt volontaire (« Terminer maintenant ») ne libère jamais rien.
-- **À la fin d'une session menée jusqu'au bout, Claude est à un clic** : « Retour à Claude » ouvre la conversation qui a
-  construit la session si elle est connue (c'est là que Claude reçoit le résultat et débriefe), sinon une nouvelle
-  conversation (même profil WebView2 que le verrou, donc déjà connectée). Une session finie sur un AUTRE PC (verrou
-  partagé) ouvre Claude directement, comme avant. Jamais quand le créneau se termine simplement ou que la page était
-  inaccessible.
+- **Une séance finie ne se ferme jamais (22/12/2026)** : à la fin (résultat confirmé, finie ici, finie sur un autre appareil, créneau ou temps écoulé), un éventuel blocage se lève (bail rendu, écrans libérés, sites débloqués) et la page de fin reste affichée telle quelle jusqu'à ce que l'élève ferme la fenêtre ; sans verrou, ce n'est qu'une fenêtre normale. Rien ne s'ouvre tout seul (ni Claude ni ChatGPT : « Retour à… » reste un clic), pas de retour forcé à l'accueil. Finie sur un autre appareil : ce PC se débloque sans fermer la page en cours (avant, `End()` la fermait). Fenêtre libre : l'expiration du temps ne la ferme plus si la séance est finie. Règles dans `EndOfSessionPolicy` (testées).
 - Une session **déjà traitée** ne reverrouille pas automatiquement (même après un redémarrage de l'app) ; un créneau presque fini
   (moins de 5 min par défaut, réglage `minRemainingToStartMinutes`) n'est pas rattrapé au réveil du PC.
 - Si le verrou échoue (page inaccessible, exception avant ou pendant la pose), la séance s'ouvre **tout de suite sans verrou** avec le contenu déjà connu, sinon la réserve hors ligne ; sans contenu, « Nemo ne répond pas » avec « Réessayer » (`SessionFallback`), jamais une annulation muette.
@@ -1183,6 +1179,17 @@ compté ni bloqué pendant un verrou de révision ou un bypass.
 En build Debug seulement : `NEMO_PC_DATA` redirige le dossier de données de l'app (jamais celui du surveillant, qui ne lit aucune variable),
 `NEMO_PC_URL` / `NEMO_PC_TOKEN` fournissent la configuration sans passer par la fenêtre de paramètres, et les variables `WEBVIEW2_*` sont
 transmises aux WebView2. Le binaire Release les ignore.
+
+### Légèreté et mesure (22/12/2026)
+
+- **Phiby ne se charge plus au démarrage** : sa page (WebView2, six processus) est créée à la première ouverture (raccourci, menu, accueil), pas 4 s après le lancement.
+  Les réveils de l'app au repos sont rares : Phiby regarde l'écran toutes les 500 ms (150 ms seulement si le survol du bord est réglé), Jacob toutes les 2 s tant que rien n'est ouvert,
+  les règles du mode concentration (2 s) ne tournent que pendant un mode inclusion, un bypass ou une app à fermer, les limites de temps toutes les 15 s quand il n'y en a aucune.
+- **Serveur local de l'extension Zen** : une requête par tâche (un `/open` lent ne retient plus `/blocklist` ni `/ping`), la liste est lue à chaque requête, jamais gardée.
+- **Publication précompilée** (ReadyToRun) sans ramasse-miettes en arrière-plan : démarrage plus court ; un ramassage complet 30 s après le lancement.
+- **Mesurer** : `powershell -File scripts/perf.ps1 -Label x` (environ 3 min) publie une version de mesure (`-p:NemoPerfProbe=true`, jamais celle de la CI), la lance dans un
+  dossier de données temporaire, contre un faux serveur local (`scripts/perf-fake-server.mjs`) et sur un autre port local, sans toucher au fichier hosts, au surveillant ni au démarrage avec Windows,
+  puis écrit `artifacts/perf-x.json`. Résultats et méthode : [docs/perf-windows.md](docs/perf-windows.md).
 
 ## Structure
 

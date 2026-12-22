@@ -37,6 +37,7 @@ internal static class HostsBlocker
     /// le fil d'interface (une invite UAC peut apparaître la première fois). Vrai seulement si le surveillant a CONFIRMÉ.</summary>
     public static bool RequestApply(IReadOnlyList<string> domains)
     {
+        if (BuildFlags.PerfProbe) return true; // instance de mesure : jamais le vrai surveillant ni le vrai fichier hosts
         try
         {
             var (accepted, rejected) = HostsDomains.Sanitize(domains);
@@ -72,6 +73,7 @@ internal static class HostsBlocker
     /// Les fichiers d'échange de l'ancien mécanisme sont effacés.</summary>
     public static void MigrateLegacyIfNeeded()
     {
+        if (BuildFlags.PerfProbe) return;
         try
         {
             foreach (var name in new[] { "hosts-domains.json", "hosts-domains.json.tmp", "hosts-watch.stop" })

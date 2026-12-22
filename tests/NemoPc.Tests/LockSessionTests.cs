@@ -69,11 +69,11 @@ public class LockSessionTests
     public void Regle_pure_releaseAt()
     {
         Assert.Equal(T, ReleaseRule.ReleaseAt(T, null));
-        Assert.Equal(T.AddMinutes(-55), ReleaseRule.ReleaseAt(T, T.AddMinutes(-60)));
+        Assert.Equal(T.AddMinutes(-60), ReleaseRule.ReleaseAt(T, T.AddMinutes(-60))); // fin confirmée : sortie tout de suite
         Assert.Equal(T.AddMinutes(-30), ReleaseRule.ReleaseAt(T, T.AddMinutes(-30)));
         Assert.Equal(T, ReleaseRule.ReleaseAt(T, T.AddMinutes(3)));
         Assert.Equal(TimeSpan.FromMinutes(30), ReleaseRule.Window);
-        Assert.Equal(TimeSpan.FromMinutes(5), ReleaseRule.Delay);
+        Assert.Equal(TimeSpan.Zero, ReleaseRule.Delay);
     }
 
     [Theory]

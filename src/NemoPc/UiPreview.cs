@@ -56,6 +56,7 @@ internal static class UiPreview
             "resume" => new ResumeChoiceWindow("Ta séance de révision (17:25)"),
             "cover" => new CoverWindow(Forms.Screen.PrimaryScreen!),
             "lockbar" => BuildLockBar(),
+            "fin" => BuildEnd(),
             "generation" => BuildGeneration(),
             "home" => BuildHome(),
             "splash" => new SplashWindow(),
@@ -427,6 +428,18 @@ internal static class UiPreview
             if (child is T t) yield return t;
             foreach (var d in Descendants<T>(child)) yield return d;
         }
+    }
+
+    /// <summary>La fin d'une séance finie ailleurs : fenêtre ordinaire (plus de verrou), bandeau de fin, rien ne se ferme.</summary>
+    private static Window BuildEnd()
+    {
+        var w = new LockWindow(locked: true, "Séance de révision") { Width = 1400, Height = 400, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        w.Loaded += (_, _) =>
+        {
+            w.EnterResultsMode("Séance finie sur un autre appareil : le PC est libéré, ta page reste ouverte.");
+            w.WindowState = WindowState.Normal;
+        };
+        return w;
     }
 
     private static Window BuildLockBar()

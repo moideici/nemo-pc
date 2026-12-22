@@ -114,19 +114,26 @@ internal sealed class PhibyController : IDisposable
         ApplyHotkey(notify: true);
         _watchTimer.Tick += (_, _) => Watch();
         _watchTimer.Start();
-        // Préchauffage : la page se charge hors de l'écran pendant que Nemo démarre, pour que le raccourci ouvre le panneau instantanément.
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-        timer.Tick += (_, _) => { timer.Stop(); if (AiRuntime.Prefs.Phiby.Enabled) _ = EnsureWindowAsync(); };
-        timer.Start();
+        // Pas de préchauffage : la page (WebView2, six processus) n'est créée qu'à la première ouverture.
     }
 
     /// <summary>
     /// Surveille deux choses, 6 fois par seconde (très léger) : le curseur collé au bord de l'écran (option « s'ouvrir au survol », après 0,4 s) et
     /// l'ouverture d'une séance (réglage « quand une séance est ouverte » : se réduire, se cacher, mode focus).
     /// </summary>
+    private static readonly TimeSpan WatchFast = TimeSpan.FromMilliseconds(150), WatchCalm = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>150 ms seulement quand le curseur au bord de l'écran doit ouvrir le panneau (option « survol », panneau caché) ; sinon 500 ms : le reste (séance ouverte, verrou) n'a pas besoin de plus.</summary>
+    private void SetWatchPace(bool fast)
+    {
+        var wanted = fast ? WatchFast : WatchCalm;
+        if (_watchTimer.Interval != wanted) _watchTimer.Interval = wanted;
+    }
+
     private void Watch()
     {
         var prefs = PhibyWindowSettings.Current;
+        SetWatchPace(false);
         WatchFocus(prefs);
         // Un verrou commence : la visionneuse se vide et se cache (et la politique d'adresses refuse tout hors de la liste éducative).
         if (_isLocked()) _browser?.CloseForLock();
@@ -139,6 +146,7 @@ internal sealed class PhibyController : IDisposable
             if (busyMode == "hide" && _window.IsVisible) _ = _window.SlideOutAsync();
         }
         if (!prefs.EdgeHover || busyMode == "hide" || (_window?.IsVisible ?? false)) { _edgeSince = null; return; }
+        SetWatchPace(true);
         var cursor = Forms.Cursor.Position;
         var b = Forms.Screen.FromPoint(cursor).Bounds;
         if (!PhibyLayout.AtHotEdge(prefs, new PixelRect(b.X, b.Y, b.Width, b.Height), cursor.X, cursor.Y)) { _edgeSince = null; _edgeArmed = true; return; }
