@@ -17,6 +17,13 @@ public static class AiHealthCheck
     /// <summary>Les outils sans lesquels une session ne peut pas être construite.</summary>
     public static readonly string[] RequiredTools = ["prepare_full_session", "publish_session"];
 
+    /// <summary>Chaque besoin, avec ce que dit l'élève et les noms acceptés (ancien OU nouveau : Nemo a regroupé ses outils, un renommage ne doit plus casser l'app).</summary>
+    public static readonly (string Need, string[] Names)[] RequiredNeeds =
+    [
+        ("préparer une séance", ["prepare_full_session", "prepare"]),
+        ("publier une séance", ["publish_session"]),
+    ];
+
     public static async Task<IReadOnlyList<HealthStep>> RunAsync(ILlmClient client, ModelEffort choice, Func<CancellationToken, Task<IReadOnlyList<string>>> listNemoTools,
         Action<HealthStep>? report, CancellationToken ct)
     {
@@ -46,10 +53,10 @@ public static class AiHealthCheck
         try
         {
             var tools = await listNemoTools(ct).ConfigureAwait(false);
-            var missing = RequiredTools.Where(t => !tools.Contains(t)).ToList();
+            var missing = RequiredNeeds.Where(n => !n.Names.Any(tools.Contains)).Select(n => n.Need).ToList();
             Done(missing.Count == 0
                 ? new HealthStep(ToolsStep, true, $"{tools.Count} outils disponibles.")
-                : new HealthStep(ToolsStep, false, "Il manque : " + string.Join(", ", missing) + "."));
+                : new HealthStep(ToolsStep, false, "Nemo ne sait pas encore " + string.Join(" ni ", missing) + " avec ce compte. Réessaie dans un moment ; si ça dure, mets Nemo PC à jour."));
         }
         catch (LlmException ex)
         {

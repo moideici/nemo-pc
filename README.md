@@ -353,7 +353,7 @@ Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgp
   demander** et passe en pause 10 min (1 h si la connexion est refusée) ; une erreur en plein milieu d'une réponse n'est jamais rejouée ailleurs (réponse coupée ou doublée). Les anciens secrets uniques
   (un seul compte ChatGPT, une clé par fournisseur) deviennent « Compte principal » au premier lancement. Pour un 2e compte ChatGPT, se déconnecter de ChatGPT dans le navigateur avant d'ouvrir la page du code.
 - **Migrer de l'ancien système ChatGPT** (`MigrationWindow`, `ChatGptMigration`, `AiHealthCheck`) : UN bouton (Réglages → IA et comptes, proposé tant que ChatGPT passe par son site). Il connecte le compte (code
-  d'appareil), pose une vraie question au modèle, joint les vrais outils Nemo (`prepare_full_session` et `publish_session` doivent exister), puis bascule sessions et Phiby sur OpenAI avec le modèle équivalent
+  d'appareil), pose une vraie question au modèle, joint les vrais outils Nemo (`prepare_full_session` ou `prepare`, et `publish_session`, doivent exister : l'ancien ou le nouveau nom suffit), puis bascule sessions et Phiby sur OpenAI avec le modèle équivalent
   (réglage « plus petit » → le plus petit modèle du catalogue, effort faible ; « réflexion » → le premier modèle proposé, effort élevé ; sinon le premier et l'effort par défaut).
   L'ancien exemple fixe « gpt-5-mini / gpt-5.1 » ne décrit plus le choix avec catalogue ; les noms de secours ne servent qu'en l'absence de liste.
   **Rien n'est basculé si le test échoue**, l'ancien système reste le repli, et la migration s'annule d'un clic.
