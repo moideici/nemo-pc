@@ -71,5 +71,5 @@ public static class PhibyPrompt
     public static bool IsReadOnlyNemoTool(string name) =>
         name.StartsWith("get_", StringComparison.Ordinal) || name.StartsWith("list_", StringComparison.Ordinal) ||
         name.StartsWith("read_", StringComparison.Ordinal) || name.StartsWith("search_", StringComparison.Ordinal) ||
-        name is "suggest_focus" or "suggest_daily_review" or "suggest_variation";
+        name is "suggest_focus" or "suggest_daily_review" or "suggest_variation" or "get_insight";
 }

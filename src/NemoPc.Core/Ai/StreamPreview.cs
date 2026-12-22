@@ -79,10 +79,10 @@ public sealed class StreamPreview
     {
         "publish_session" or "publish_exercise" => "Écriture de ta séance",
         "edit_session_draft" => "Correction ciblée du brouillon",
-        "create_followup_exercise" => "Écriture d'un exercice de rattrapage",
-        "wait_for_result" => "Attente de ton résultat",
-        "suggest_focus" or "suggest_daily_review" or "get_stats" or "get_grades" or "list_homework" or "get_agenda" or "get_profile" => "Lecture de ton suivi",
-        _ when tool.StartsWith("prepare_", StringComparison.Ordinal) => "Préparation du plan de ta séance",
+        "create_followup_exercise" or "get_followup" => "Écriture d'un exercice de rattrapage",
+        "wait_for_result" or "get_result" => "Attente de ton résultat",
+        "suggest_focus" or "suggest_daily_review" or "get_stats" or "get_insight" or "get_school" or "get_grades" or "list_homework" or "get_agenda" or "get_profile" => "Lecture de ton suivi",
+        _ when tool == "prepare" || tool.StartsWith("prepare_", StringComparison.Ordinal) => "Préparation du plan de ta séance",
         _ when tool.StartsWith("read_", StringComparison.Ordinal) || tool.StartsWith("list_", StringComparison.Ordinal) || tool.StartsWith("search_", StringComparison.Ordinal) => "Lecture de tes cours",
         "" => "Écriture",
         _ => tool
