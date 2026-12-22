@@ -1981,7 +1981,7 @@ internal sealed class SessionRunner
             {
                 window.RestrictNavigation = true;
                 window.ShowGenerationWaiting();
-                native.PreviewChanged += text => window.Dispatcher.BeginInvoke(() => window.SetGenerationPreview(text));
+                native.PreviewChanged += text => window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => window.SetGenerationPreview(text));
                 Action giveUp = native.GiveUp;
                 window.AssistantInsteadRequested += giveUp;
                 Action connectAccount = () => AiSettingsUi.ConnectAnotherAccount(window);

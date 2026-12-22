@@ -24,6 +24,9 @@ public sealed record AgentToolStarted(string Name, string ArgumentsJson) : Agent
 /// <param name="ArgumentsJson">Les arguments de l'appel (pour savoir, par exemple, qu'une publication était un dryRun).</param>
 /// <param name="FullText">Le résultat complet de l'outil (<paramref name="Summary"/> n'en garde que le début).</param>
 public sealed record AgentToolFinished(string Name, bool Ok, string Summary, string? ArgumentsJson = null, string? FullText = null) : AgentEvent;
+/// <summary>Un appel au modèle commence (un aller-retour de la boucle) ; <see cref="AgentModelFinished"/> dit s'il a abouti. Observés, jamais déduits.</summary>
+public sealed record AgentModelStarted(string Model) : AgentEvent;
+public sealed record AgentModelFinished(string Model, bool Ok) : AgentEvent;
 public sealed record AgentFinished(bool Truncated, bool StepLimit) : AgentEvent;
 
 /// <summary>
@@ -58,16 +61,26 @@ public sealed class AgentLoop
             var parts = new List<LlmPart>();
             var calls = new List<ToolCallPart>();
             var truncated = false;
-            await foreach (var evt in _client.StreamAsync(request, ct).ConfigureAwait(false))
+            report(new AgentModelStarted(model));
+            var modelOk = false;
+            try
             {
-                switch (evt)
+                await foreach (var evt in _client.StreamAsync(request, ct).ConfigureAwait(false))
                 {
-                    case TextDelta delta: text.Append(delta.Text); report(new AgentText(delta.Text)); break;
-                    case ThinkingEvent thinking: parts.Add(thinking.Thinking); break;
-                    case ToolArgsDelta args: report(new AgentToolArgs(args.Name, args.Delta)); break;
-                    case ToolCallEvent call: calls.Add(call.Call); break;
-                    case DoneEvent done: truncated = done.Truncated; break;
+                    switch (evt)
+                    {
+                        case TextDelta delta: text.Append(delta.Text); report(new AgentText(delta.Text)); break;
+                        case ThinkingEvent thinking: parts.Add(thinking.Thinking); break;
+                        case ToolArgsDelta args: report(new AgentToolArgs(args.Name, args.Delta)); break;
+                        case ToolCallEvent call: calls.Add(call.Call); break;
+                        case DoneEvent done: truncated = done.Truncated; break;
+                    }
                 }
+                modelOk = true;
+            }
+            finally
+            {
+                report(new AgentModelFinished(model, modelOk));
             }
             if (text.Length > 0) parts.Add(new TextPart(text.ToString()));
             parts.AddRange(calls);

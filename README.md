@@ -218,8 +218,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   bilan de la semaine (pages du site dans la fenêtre intégrée). Les commandes portent `appareil:pc` (le serveur adapte la forme à un grand écran).
 - **Modèles de session** : session complète, revoir aujourd'hui ou approfondir, avec durée et matière facultative.
   Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
-  `GenerationView` montre le texte de génération en direct derrière deux jeux pour patienter (**Bulles**, **Paires**) ;
-  `StreamPreview` rend aussi lisibles les arguments d'outils reçus en flux. La séance s'ouvre dès sa publication.
+  `GenerationView` montre le journal des actions réelles de l'assistant (plus de jeux : supprimés le 22/12/2026). La séance s'ouvre dès sa publication.
   **Sous verrou** (18/11/2026), ce texte est aussi branché : pendant la construction lancée par le verrou, et pendant une pré-construction
   native encore en cours à l'heure du créneau (`SessionRunner.WatchPendingPreview` → `LockController.AwaitPendingBuildAsync`).
   Avant, seul le mode libre l'affichait : sous verrou, l'écran d'attente restait vide.
@@ -228,7 +227,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   dernière publication. L'attente d'une publication compare l'heure du serveur, plus celle du PC (`RecentExercisePolicy`, testée) : un PC en
   avance ne manque plus sa session, un PC en retard ne prend plus celle d'un autre créneau.
   **Pré-construction native** : une erreur passagère est retentée une fois (15 s) ; si elle échoue encore, la main revient au verrou, qui
-  construit à l'écran (texte en direct) au lieu de passer par une WebView2 cachée hors de l'écran. Le site de l'assistant reste utilisé
+  construit à l'écran (journal des actions) au lieu de passer par une WebView2 cachée hors de l'écran. Le site de l'assistant reste utilisé
   en arrière-plan seulement quand aucun fournisseur natif n'est connecté (ou choisi « Site seulement », voir ci-dessous).
   Quand la pré-construction n'aboutit pas, une notification le dit (« ta séance se construira à l'écran à l'heure du créneau ») ; un clic dessus relance la préparation de ce créneau (`RetryBackgroundPreWarm`, ignoré si le verrou a déjà démarré).
   **Cause réelle de l'échec en arrière-plan (constatée par `--test-prewarm`, 18/11/2026)** : le « plus petit modèle » retombait sur `gpt-5-mini`,
@@ -252,8 +251,18 @@ nemo-https (serveur)                      nemo-pc (ce PC)
     (le connecteur Nemo y marche ; sur ChatGPT gratuit il est « indisponible » et rien ne peut être publié).
   - **Modèle relancé** s'il s'arrête sans publier (jusqu'à 2 relances : `SessionBuildAgent.PublishNudge`) ; en arrière-plan le plus petit modèle tourne à l'effort **moyen**, plus bas.
   - **OAuth ChatGPT** : les requêtes Responses annoncent le numéro de client déjà utilisé pour le catalogue des modèles ; un 401 de jeton déclenche un renouvellement forcé puis un nouvel essai, tandis qu'un refus `invalid_api_key` garde le jeton OAuth intact (un refresh ne corrige pas ce refus). Les renouvellements simultanés d'un même compte sont regroupés. Une seule requête de génération par profil peut appeler un modèle à la fois, quel que soit le PC ; le bail est renouvelé pendant le flux et l'appel échoue si le serveur Nemo ne peut pas le garantir. Le journal masque les clés `sk-…` renvoyées par le serveur et conserve son identifiant de requête pour le diagnostic.
-  - **Lecteur de génération** (`GenerationFeed` + `GenerationView`) : à gauche tout ce que fait l'assistant, ligne par ligne et en couleur — fournisseur, modèle, effort, chaque outil
-    et son résultat (✓ / ✗ avec le message du serveur), bascules de compte ou de fournisseur (⇄), texte écrit en direct ; « Copier le journal » pour le partager.
+  - **Journal de génération** (`GenerationFeed` + `GenerationView`) : une ligne par action RÉELLE, dans l'ordre où elle a eu lieu — chaque appel d'outil MCP (nom lisible, début,
+    durée, → en cours / ✓ réussi / ✗ refusé), chaque appel au modèle, chaque nouvel essai ou bascule de compte ou de fournisseur (⇄). Une ligne naît d'un événement observé
+    (`AgentToolStarted`, `AgentModelStarted`…) et se ferme par l'événement de fin du même appel : aucune étape déduite. Ni arguments, ni résultat d'outil, ni texte du modèle,
+    ni jeton. « Copier le journal » pour le partager. **Pas de gel** (22/12/2026) : avant, chaque fragment de texte reconstruisait tout le journal puis les 500 dernières lignes
+    de la fenêtre ; maintenant les fragments ne touchent pas le journal, `ChangeCoalescer` limite l'envoi à l'interface à ~5 par seconde (priorité Background) et la vue ne
+    retouche que les lignes changées.
+  - **Langue** (`LanguagePolicy`) : tout prompt système (séance, Phiby, Jacob, relecture) impose le français, sauf en cours de langue vivante où la consigne de l'exercice dit la langue.
+    Après coup, comme `languageProblem` du serveur : une publication surtout en anglais est refusée UNE fois par `BuildToolGuard` (le modèle réécrit), une réponse de Phiby ou Jacob
+    détectée non française est redemandée UNE fois (`PhibyChat`). Les étapes d'une matière de langue sont ignorées.
+  - **Son « séance prête »** (`ReadySound`, `Assets/Sounds/seance-prete.wav`) : joué sur un autre fil quand une séance est publiée (pas pour un échec, une annulation ni la
+    détection des contrôles). Réglage « Son quand la séance est prête » (IA et comptes, activé par défaut), coupé en mode Concentration et pendant les heures calmes
+    (`ReadySoundPolicy`).
   - **« Connecter un autre compte »** : accueil (page « Ma séance »), réglages (IA et comptes) et écran d'attente hors verrou (`AiSettingsUi.ConnectAnotherAccount`).
   - Le bouton « Passer par Claude à la place » abandonne la génération native et ouvre le site de Claude.
   **Contrainte de temps retirée** (côté serveur nemo-https, 18/11/2026) : plus de « trop-rapide », plus de durée minimale du créneau, plus de refus « séance trop courte » ; la fin n'est
