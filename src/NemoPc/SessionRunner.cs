@@ -182,12 +182,27 @@ internal sealed class SessionRunner
     }
 
     public bool IsLocked => _lock.IsLocked;
+    /// <summary>L'interrupteur « Bloquer le PC pendant mes séances » : la valeur du serveur, retenue ici pour un démarrage hors ligne.</summary>
     public bool SessionLockOptIn => _state.SessionLockOptIn;
-    public void SetSessionLockOptIn(bool value)
+
+    /// <summary>
+    /// Allume ou éteint le blocage : on l'écrit sur le SERVEUR (une seule source, la même que sur le site) puis on le suit ici. Hors ligne ou refusé
+    /// (séance bloquée en cours) : rien ne change, et la raison est rendue pour être dite.
+    /// </summary>
+    public async Task<(bool Ok, string? Error)> SetSessionLockAsync(bool value)
     {
-        _state.SetSessionLockOptIn(value);
-        _schedulerOptions = _schedulerOptions with { LocalLockOptIn = value };
-        if (!value) NoteNoAutoStart(ServerNow(), ServerNow());
+        try
+        {
+            var settings = (await _api.SetLockEnabledAsync(value)).Settings;
+            _lockPrefsSyncedAt = DateTimeOffset.Now;
+            ApplyLockPreferences(settings.LockEnabled, settings.PausedUntil);
+            return (true, null);
+        }
+        catch (NemoApiException ex)
+        {
+            Log.Warn("Interrupteur du blocage non enregistré : " + ex.Message);
+            return (false, ex.Status == 0 ? "Nemo ne répond pas : le réglage n'a pas changé." : ex.Message);
+        }
     }
 
     /// <summary>Pour la page Diagnostic : quand le planning a été obtenu pour la dernière fois (null = jamais), et l'erreur de synchro en cours.</summary>
@@ -630,12 +645,15 @@ internal sealed class SessionRunner
     /// toutes les 15 min ou quand sa révision change) et les retient pour un redémarrage hors ligne. N'a AUCUN effet sur un verrou déjà en cours.</summary>
     private void ApplyLockPreferences(bool lockEnabled, DateTimeOffset? pausedUntil)
     {
-        if (_schedulerOptions.LockEnabled == lockEnabled && _schedulerOptions.PausedUntil == pausedUntil) return;
-        _schedulerOptions = _schedulerOptions with { LockEnabled = lockEnabled, PausedUntil = pausedUntil };
+        // Une seule source : le choix local suit le serveur (avant, deux interrupteurs pouvaient se contredire sans que l'élève le voie).
+        var optInChanged = _state.SessionLockOptIn != lockEnabled;
+        if (!LockSwitch.Differs(_schedulerOptions, _state.SessionLockOptIn, lockEnabled, pausedUntil)) return;
+        _schedulerOptions = LockSwitch.Follow(_schedulerOptions, lockEnabled, pausedUntil);
         Log.Info($"Verrouillage : {(lockEnabled ? "activé" : "désactivé")}, " +
                  (pausedUntil is { } until ? $"suspendu jusqu'à {until.ToLocalTime():dd/MM HH:mm}." : "pas de pause."));
         try
         {
+            if (optInChanged) _state.SetSessionLockOptIn(lockEnabled);
             _state.SaveLockPrefs(new LockPrefs(lockEnabled, pausedUntil));
         }
         catch (Exception ex)
@@ -643,6 +661,7 @@ internal sealed class SessionRunner
             // Jamais d'exception d'ici : un sync qui vient de réclamer une demande doit toujours pouvoir la traiter.
             Log.Warn("Réglages du verrouillage non enregistrés : " + ex.Message);
         }
+        if (optInChanged && !lockEnabled) NoteNoAutoStart(ServerNow(), ServerNow());
     }
 
     private PcState CurrentPcState() => RemoteStartPolicy.StateOf(_lock.IsLocked, _starting || _choosing > 0, _freeWindows > 0);

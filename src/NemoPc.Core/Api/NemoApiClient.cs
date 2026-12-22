@@ -206,6 +206,20 @@ public sealed class NemoApiClient : IGenerationLeaseClient, IGenerationJobsApi
     public Task<PlanConfig> GetPlanConfigAsync(CancellationToken ct = default) =>
         SendAsync<PlanConfig>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/plan/config"), Plan.Json, ct);
 
+    /// <summary>
+    /// L'interrupteur « Bloquer le PC pendant mes séances » : le réglage du SERVEUR (<c>settings.lockEnabled</c>, le même que sur le site, Moi et
+    /// Planning). On n'envoie que lui (+ la fin d'une suspension quand on l'allume) ; le serveur refuse d'éteindre pendant une séance bloquée.
+    /// </summary>
+    public Task<PlanConfig> SetLockEnabledAsync(bool enabled, CancellationToken ct = default)
+    {
+        object settings = enabled ? new { lockEnabled = true, pausedUntil = (string?)null } : new { lockEnabled = false };
+        var request = new HttpRequestMessage(HttpMethod.Put, $"{_config.ServerUrl}/api/plan/config")
+        {
+            Content = JsonContent.Create(new { settings })
+        };
+        return SendAsync<PlanConfig>(request, Plan.Json, ct);
+    }
+
     /// <summary>Règles et créneaux du mode concentration (voir /focus, focusPlan.js côté nemo-https).</summary>
     public Task<Core.Focus.FocusConfig> GetFocusConfigAsync(CancellationToken ct = default) =>
         SendAsync<Core.Focus.FocusConfig>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/focus/config"), Plan.Json, ct);

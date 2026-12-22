@@ -23,7 +23,7 @@ internal sealed class HomeWindow : Window
     [
         new("Accueil", "Réviser", Charte.Jaune, "⌂"),
         new("Ma séance", "Réviser", Charte.Corail, "▶"),
-        new("Phiby", "Réviser", Charte.Rose, "✦"),
+        new("Phiby", "Réviser", Charte.PhibyRose, "✦"),
         new("Jacob", "Réviser", Charte.Ciel, "✎"),
         new("Planning", "Organiser", Charte.Ciel, "▦"),
         new("Distractions", "Organiser", Charte.Vert, "◍"),
@@ -401,17 +401,38 @@ internal sealed class HomeWindow : Window
         _page.Children.Add(row);
     }
 
+    /// <summary>La carte « Blocage pendant les séances » : l'interrupteur unique (réglage du serveur). Isolée pour l'aperçu (--preview blocage).</summary>
+    internal static UIElement SessionLockPanel(Func<bool> current, Func<bool, Task<(bool Ok, string? Error)>> save)
+    {
+        var sessionLock = new StackPanel();
+        // UN interrupteur, celui du site (Moi et Planning) : il s'écrit sur le serveur, ce PC le suit. Éteint par défaut.
+        var optIn = new CheckBox { Content = "Bloquer le PC pendant mes séances", IsChecked = current(), Foreground = Charte.InkBrush, FontFamily = Charte.Body, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 4, 0, 4) };
+        var lockNote = Ui.Hint("", 4);
+        var changing = false;
+        async void Change(bool value)
+        {
+            if (changing) return;
+            changing = true;
+            optIn.IsEnabled = false;
+            lockNote.Text = "";
+            var (ok, error) = await save(value);
+            if (!ok) { optIn.IsChecked = !value; lockNote.Text = error ?? "Le réglage n'a pas changé."; }
+            optIn.IsEnabled = true;
+            changing = false;
+        }
+        optIn.Checked += (_, _) => Change(true);
+        optIn.Unchecked += (_, _) => Change(false);
+        sessionLock.Children.Add(optIn);
+        sessionLock.Children.Add(Ui.Hint("Ton PC se bloque pendant ta séance, 30 minutes au plus. Si le blocage ne peut pas se poser, la séance s'ouvre quand même. C'est le même réglage que sur le site.", 8));
+        sessionLock.Children.Add(lockNote);
+        return Ui.Panel("Blocage pendant les séances", null, sessionLock);
+    }
+
     private void Protection()
     {
         _page.Margin = new Thickness(36, 28, 36, 32);
         Heading("Blocage des distractions", "Mode concentration, jeux et sites bloqués pendant tes séances, et limites de temps sur ce PC.");
-        var sessionLock = new StackPanel();
-        var optIn = new CheckBox { Content = "Activer le verrou facultatif des séances sur ce PC", IsChecked = _runner.SessionLockOptIn, Margin = new Thickness(0, 4, 0, 4) };
-        optIn.Checked += (_, _) => _runner.SetSessionLockOptIn(true);
-        optIn.Unchecked += (_, _) => _runner.SetSessionLockOptIn(false);
-        sessionLock.Children.Add(optIn);
-        sessionLock.Children.Add(Ui.Hint("Désactivé par défaut. Activé, le planning peut verrouiller ce PC pendant 30 minutes au plus. Tu peux décocher ce choix ici pour les prochaines séances. Les règles de concentration et limites ci-dessous sont séparées.", 8));
-        _page.Children.Add(Ui.Panel("Verrou des séances (facultatif)", null, sessionLock));
+        _page.Children.Add(SessionLockPanel(() => _runner.SessionLockOptIn, _runner.SetSessionLockAsync));
         var focus = new StackPanel();
         focus.Children.Add(Live(() => string.IsNullOrEmpty(_tray.FocusStatusText()) ? "Aucun mode concentration actif." : _tray.FocusStatusText()));
         var bypass = Action("Utiliser un bypass de 5 minutes", () => { if (_tray.BypassState().Enabled) _tray.OnBypass?.Invoke(); });
