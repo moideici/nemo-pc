@@ -1,4 +1,4 @@
-# Mesure de légèreté de l'app PC (voir docs/perf-windows.md). Reproductible, isolée, environ 2 min 30.
+# Mesure de légèreté de l'app PC (voir docs/perf-windows.md). Reproductible, isolée, environ 3 min 30 (démarrages à froid, puis 2 min de repos).
 #   powershell -File scripts/perf.ps1 -Label avant
 #   powershell -File scripts/perf.ps1 -Label apres -SkipBuild    (réutilise artifacts/perf-apres)
 #
@@ -112,16 +112,7 @@ try {
     $serverClock = [Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Milliseconds 700
 
-    # --- instance au repos (lancée comme au démarrage de Windows : --tray) ---
-    $idle = Start-App 'idle' $idlePort @('--tray')
-    while (-not (Test-LogLine $idle 'Démarré (') -and $idle.Clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 100 }
-    $trayReadyMs = [math]::Round($idle.Clock.Elapsed.TotalMilliseconds)
-    $t0 = [Diagnostics.Stopwatch]::StartNew()   # le « repos » se compte depuis ici
-    $snap0 = Get-Snapshot $idle.Process.Id
-    $logSize0 = (Get-Item $idle.Log).Length
-    $serverT0 = $serverClock.Elapsed.TotalMilliseconds
-
-    # --- démarrages à froid, pendant que l'autre instance reste au repos (processus indépendants) ---
+    # --- démarrages à froid, l'un après l'autre (rien d'autre de lancé par ce script pendant la mesure) ---
     $cold = @()
     for ($i = 1; $i -le $ColdRuns; $i++) {
         $app = Start-App "cold$i" (58810 + $i) @()
@@ -135,6 +126,15 @@ try {
         Stop-Tree $app.Process.Id
         Start-Sleep -Milliseconds 500
     }
+
+    # --- instance au repos (lancée comme au démarrage de Windows : --tray) ---
+    $idle = Start-App 'idle' $idlePort @('--tray')
+    while (-not (Test-LogLine $idle 'Démarré (') -and $idle.Clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 100 }
+    $trayReadyMs = [math]::Round($idle.Clock.Elapsed.TotalMilliseconds)
+    $t0 = [Diagnostics.Stopwatch]::StartNew()   # le « repos » se compte depuis ici
+    $snap0 = Get-Snapshot $idle.Process.Id
+    $logSize0 = (Get-Item $idle.Log).Length
+    $serverT0 = $serverClock.Elapsed.TotalMilliseconds
 
     # --- repos : instantané à 60 s, sondes du serveur local, instantané à $IdleSeconds ---
     function Wait-Until([double]$s) { while ($t0.Elapsed.TotalSeconds -lt $s) { Start-Sleep -Milliseconds 200 } }
@@ -165,6 +165,7 @@ try {
         idleSeconds = [math]::Round($wholeS)
         coldStartHomeMs = @($cold | ForEach-Object { $_.HomeMs })
         coldStartHomeMedianMs = Get-Median ($cold | ForEach-Object { $_.HomeMs })
+        coldStartHomeMinMs = ($cold | ForEach-Object { $_.HomeMs } | Measure-Object -Minimum).Minimum
         coldStartRunnerMedianMs = Get-Median ($cold | ForEach-Object { $_.StartedMs })
         trayReadyMs = $trayReadyMs
         privateMB_app = [math]::Round($snap1.AppPrivateMB)
