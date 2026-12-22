@@ -306,7 +306,7 @@ Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgp
 
   | Fournisseur | Connexion | Appel |
   |---|---|---|
-  | OpenAI (abonnement ChatGPT) | **code d'appareil** (`OpenAiDeviceAuth`, même flux que le CLI Codex : `auth.openai.com`, jetons renouvelés tout seuls) | `chatgpt.com/backend-api/codex/responses` |
+  | OpenAI (abonnement ChatGPT) | **navigateur** (`OpenAiBrowserLogin` : PKCE, écoute `127.0.0.1:1455` puis `1457`, `/auth/callback`, comme « Sign in with ChatGPT » du CLI Codex) ou **code d'appareil** (`OpenAiDeviceAuth`) ; `auth.openai.com`, jetons renouvelés tout seuls (une panne passagère ne déconnecte pas ; le coffre est relu et verrouillé entre processus) | `chatgpt.com/backend-api/codex/responses` |
   | Gemini | clé d'API Google AI Studio (palier gratuit) | `streamGenerateContent?alt=sse`, clé dans `x-goog-api-key` |
   | Claude (clé d'API) | clé de la Console Anthropic, facturée au token | `POST /v1/messages` (jamais `thinking` ni `temperature`, refusés par les modèles Claude 5) |
   | NVIDIA (21/12/2026) | clé d'API (build.nvidia.com), chiffrée DPAPI comme les autres ; **éteint par défaut** | API compatible OpenAI : `POST https://integrate.api.nvidia.com/v1/chat/completions` en flux, clé dans `Authorization` ; modèle réglable (`nvidia/nemotron-3.5-super-vl-120b-a12b` par défaut, secours `nvidia/nemotron-3.5-lightning-30b-a3b`), pas d'effort |

@@ -1,11 +1,13 @@
 [
   {
-    "id": "2026-12-22-modeles-nvidia",
+    "id": "2026-12-22-modeles-et-chatgpt",
     "date": "2026-12-22",
-    "title": "Les modèles se lisent à nouveau",
+    "title": "Modèles et connexion ChatGPT réparés",
     "highlights": [
       { "icon": "●", "title": "« Actualiser les modèles » marche", "text": "Pour NVIDIA et les autres fournisseurs. Si la lecture échoue, Nemo dit pourquoi et garde une liste de secours." },
-      { "icon": "●", "title": "NVIDIA : que des modèles qui discutent", "text": "Les Nemotron recommandés sont en tête." }
+      { "icon": "●", "title": "NVIDIA : que des modèles qui discutent", "text": "Les Nemotron recommandés sont en tête." },
+      { "icon": "●", "title": "Connexion dans le navigateur", "text": "Un clic ouvre la page d'OpenAI. Rien ne s'ouvre ? « Copier le lien ». Le code reste possible." },
+      { "icon": "●", "title": "Tu restes connecté", "text": "Une coupure réseau ou une panne d'OpenAI ne te déconnecte plus. Les erreurs disent quoi faire." }
     ]
   },
   {

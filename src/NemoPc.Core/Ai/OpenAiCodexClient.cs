@@ -46,23 +46,34 @@ public sealed class OpenAiCodexClient : ILlmClient, IModelLister
         if (rejectedAccessToken is null && !tokens.NeedsRefresh(_clock())) return tokens;
 
         // Un compte peut être appelé en même temps par la génération, le test du compte et le rafraîchissement du catalogue.
-        // Les refresh tokens OAuth tournent : sérialiser leur renouvellement évite que deux requêtes consomment le même jeton.
+        // Les refresh tokens OAuth tournent : sérialiser leur renouvellement évite que deux requêtes consomment le même jeton
+        // (dans ce processus par le sémaphore, entre processus Nemo par le verrou de fichier du coffre).
         var gate = RefreshGates.GetOrAdd(_secretName, static _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            using var _ = await _vault.LockAsync(_secretName, ct).ConfigureAwait(false);
             tokens = OpenAiTokens.Parse(_vault.Get(_secretName))
                 ?? throw new LlmException("Pas connecté à OpenAI : connecte ton compte ChatGPT dans les réglages.", authProblem: true);
             // Une autre requête a déjà remplacé le jeton qui vient d'être refusé : réutiliser sa paire fraîche.
             if (rejectedAccessToken is not null && !string.Equals(tokens.AccessToken, rejectedAccessToken, StringComparison.Ordinal)) return tokens;
             // Une autre requête a peut-être renouvelé le jeton pendant qu'on attendait le verrou.
             if (rejectedAccessToken is null && !tokens.NeedsRefresh(_clock())) return tokens;
+            var before = tokens;
             try
             {
                 tokens = await _auth.RefreshAsync(tokens, _clock(), ct).ConfigureAwait(false);
             }
+            catch (AiAuthException ex) when (ex.Kind == AuthFailure.Transient)
+            {
+                // Panne passagère : on ne déconnecte pas. Le jeton encore valable sert tel quel ; sinon l'appel échoue sans effacer la connexion.
+                if (rejectedAccessToken is null && _clock() < before.ExpiresAt) return before;
+                throw new LlmException(ex.Message);
+            }
             catch (AiAuthException ex)
             {
+                // Un autre processus a pu renouveler entre-temps : sa paire fraîche vaut mieux qu'une déconnexion.
+                if (OpenAiTokens.Parse(_vault.Get(_secretName)) is { } other && !string.Equals(other.RefreshToken, before.RefreshToken, StringComparison.Ordinal)) return other;
                 throw new LlmException(ex.Message, authProblem: true);
             }
             _vault.Set(_secretName, tokens.Serialize());

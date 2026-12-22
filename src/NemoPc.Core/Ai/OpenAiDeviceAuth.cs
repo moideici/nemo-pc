@@ -5,9 +5,32 @@ using System.Text.Json;
 
 namespace NemoPc.Core.Ai;
 
+/// <summary>Pourquoi une connexion ou un renouvellement a échoué (pour choisir le message et décider si on garde les jetons).</summary>
+public enum AuthFailure
+{
+    Other,
+    /// <summary>Aucun port de redirection libre (1455 et 1457).</summary>
+    PortBusy,
+    /// <summary>L'utilisateur ou le compte a refusé.</summary>
+    Denied,
+    Timeout,
+    /// <summary>La redirection ne vient pas de notre demande (paramètre « state » différent).</summary>
+    StateMismatch,
+    /// <summary>Jeton de renouvellement expiré, déjà utilisé ou révoqué : il faut se reconnecter.</summary>
+    Expired,
+    /// <summary>Panne passagère (réseau, serveur, trop de demandes) : les jetons restent valables, on réessaiera.</summary>
+    Transient
+}
+
 public sealed class AiAuthException : Exception
 {
-    public AiAuthException(string message, bool notEnabled = false) : base(message) => NotEnabled = notEnabled;
+    public AiAuthException(string message, bool notEnabled = false, AuthFailure kind = AuthFailure.Other) : base(message)
+    {
+        NotEnabled = notEnabled;
+        Kind = kind;
+    }
+
+    public AuthFailure Kind { get; }
 
     /// <summary>La connexion par code n'est pas activée sur le compte (à activer dans les réglages de sécurité de ChatGPT).</summary>
     public bool NotEnabled { get; }
@@ -81,7 +104,7 @@ public sealed class OpenAiDeviceAuth
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            if (clock() >= code.ExpiresAt) throw new AiAuthException("Le code a expiré (15 minutes). Recommence la connexion.");
+            if (clock() >= code.ExpiresAt) throw new AiAuthException("Le code a expiré (15 minutes). Recommence la connexion.", kind: AuthFailure.Timeout);
             using var response = await _http.PostAsJsonAsync($"{_issuer}/api/accounts/deviceauth/token",
                 new { device_auth_id = code.DeviceAuthId, user_code = code.UserCode }, ct).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
@@ -112,25 +135,81 @@ public sealed class OpenAiDeviceAuth
         return await ReadTokensAsync(response, null, now, ct).ConfigureAwait(false);
     }
 
-    public async Task<OpenAiTokens> RefreshAsync(OpenAiTokens current, DateTimeOffset now, CancellationToken ct = default)
+    /// <summary>Connexion par navigateur : échange le code reçu sur la redirection locale (même <paramref name="redirectUri"/> que la demande, PKCE).</summary>
+    public async Task<OpenAiTokens> ExchangeCodeAsync(string authorizationCode, string verifier, string redirectUri, DateTimeOffset now, CancellationToken ct = default)
     {
-        using var response = await _http.PostAsJsonAsync($"{_issuer}/oauth/token",
-            new { grant_type = "refresh_token", client_id = _clientId, refresh_token = current.RefreshToken }, ct).ConfigureAwait(false);
-        return await ReadTokensAsync(response, current, now, ct).ConfigureAwait(false);
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code",
+            ["client_id"] = _clientId,
+            ["code"] = authorizationCode,
+            ["redirect_uri"] = redirectUri,
+            ["code_verifier"] = verifier
+        });
+        HttpResponseMessage response;
+        try { response = await _http.PostAsync($"{_issuer}/oauth/token", content, ct).ConfigureAwait(false); }
+        catch (HttpRequestException ex) { throw new AiAuthException("OpenAI est injoignable : " + ex.Message, kind: AuthFailure.Transient); }
+        using (response) return await ReadTokensAsync(response, null, now, ct).ConfigureAwait(false);
     }
 
-    private static async Task<OpenAiTokens> ReadTokensAsync(HttpResponseMessage response, OpenAiTokens? previous, DateTimeOffset now, CancellationToken ct)
+    /// <summary>Renouvelle les jetons. Refus définitif → <see cref="AuthFailure.Expired"/> ; panne passagère (réseau, 5xx, 408, 429) → <see cref="AuthFailure.Transient"/> : les jetons gardés restent à utiliser.</summary>
+    public async Task<OpenAiTokens> RefreshAsync(OpenAiTokens current, DateTimeOffset now, CancellationToken ct = default)
+    {
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.PostAsJsonAsync($"{_issuer}/oauth/token",
+                new { grant_type = "refresh_token", client_id = _clientId, refresh_token = current.RefreshToken }, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new AiAuthException("OpenAI est injoignable : " + ex.Message, kind: AuthFailure.Transient);
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new AiAuthException("OpenAI ne répond pas.", kind: AuthFailure.Transient);
+        }
+        using (response) return await ReadTokensAsync(response, current, now, ct, refresh: true).ConfigureAwait(false);
+    }
+
+    /// <summary>Le code d'erreur d'OpenAI (« refresh_token_reused »…), à plat ou dans un objet « error » ; jamais le reste du corps.</summary>
+    internal static string? ErrorCode(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("error", out var error)) return Str(doc.RootElement, "code");
+            return error.ValueKind == JsonValueKind.String ? error.GetString() : Str(error, "code");
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static async Task<OpenAiTokens> ReadTokensAsync(HttpResponseMessage response, OpenAiTokens? previous, DateTimeOffset now, CancellationToken ct, bool refresh = false)
     {
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) throw new AiAuthException($"OpenAI a refusé la connexion (HTTP {(int)response.StatusCode}). Reconnecte-toi.");
+        if (!response.IsSuccessStatusCode)
+        {
+            var status = (int)response.StatusCode;
+            if (status is >= 500 or 408 or 429)
+                throw new AiAuthException($"OpenAI ne répond pas pour l'instant (HTTP {status}). Nemo réessaiera.", kind: AuthFailure.Transient);
+            var code = ErrorCode(body)?.ToLowerInvariant();
+            var message = code switch
+            {
+                "refresh_token_expired" => "Ta connexion ChatGPT a expiré. Reconnecte-toi.",
+                "refresh_token_reused" => "Ta connexion ChatGPT a été renouvelée ailleurs. Reconnecte-toi.",
+                "refresh_token_invalidated" => "Ta connexion ChatGPT a été révoquée. Reconnecte-toi.",
+                _ => refresh ? $"OpenAI a refusé le renouvellement de ta connexion (HTTP {status}). Reconnecte-toi." : $"OpenAI a refusé la connexion (HTTP {status})."
+            };
+            throw new AiAuthException(message, kind: refresh && (status is 400 or 401 or 403) ? AuthFailure.Expired : AuthFailure.Other);
+        }
         using var doc = JsonDocument.Parse(body);
         var access = Str(doc.RootElement, "access_token");
         if (string.IsNullOrEmpty(access)) throw new AiAuthException("Réponse d'OpenAI illisible (pas de jeton).");
-        var refresh = Str(doc.RootElement, "refresh_token") ?? previous?.RefreshToken ?? "";
+        var newRefresh = Str(doc.RootElement, "refresh_token") ?? previous?.RefreshToken ?? "";
         var idToken = Str(doc.RootElement, "id_token") ?? previous?.IdToken;
         var account = AccountIdFrom(idToken) ?? AccountIdFrom(access) ?? previous?.AccountId;
         var expires = ExpiryOf(access) ?? now + TimeSpan.FromHours(1);
-        return new OpenAiTokens(access, refresh, idToken, account, expires);
+        return new OpenAiTokens(access, newRefresh, idToken, account, expires);
     }
 
     private static string? Str(JsonElement obj, string name) =>
