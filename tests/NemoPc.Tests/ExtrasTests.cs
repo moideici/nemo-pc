@@ -58,13 +58,13 @@ public class ExtrasTests
         Assert.Equal("0.1.4", VersionCheck.InstalledFrom("0.1.4 ff543952fd7242482945357f3e05c0dd2816008d\n"));
         Assert.Null(VersionCheck.InstalledFrom(null));
         Assert.Null(VersionCheck.InstalledFrom("pas une version"));
-        const string versions = """{"versions":{"pc":{"latest":"0.1.6","minimum":"0.1.4"}}}""";
-        Assert.Equal(UpdateStatus.Required, VersionCheck.Status("0.1.2", versions));
-        Assert.Equal(UpdateStatus.Update, VersionCheck.Status("0.1.4", versions));
-        Assert.Equal(UpdateStatus.Ok, VersionCheck.Status("0.1.9", versions));
-        Assert.Equal(UpdateStatus.Ok, VersionCheck.Status(null, versions));
-        Assert.Equal(UpdateStatus.Ok, VersionCheck.Status("0.1.1", "{}"));
-        Assert.Equal(UpdateStatus.Ok, VersionCheck.Status("0.1.1", "pas du json"));
+        ReleaseInfo Latest(string? minimum) => new(6, "0.1.6", "nemo-pc-0.1.6.zip", new string('a', 64), 10, minimum, "");
+        Assert.Equal(UpdateStatus.Required, VersionCheck.Status("0.1.2", Latest("0.1.4")));
+        Assert.Equal(UpdateStatus.Update, VersionCheck.Status("0.1.4", Latest("0.1.4")));
+        Assert.Equal(UpdateStatus.Update, VersionCheck.Status("0.1.4", Latest(null)));
+        Assert.Equal(UpdateStatus.Ok, VersionCheck.Status("0.1.9", Latest("0.1.4")));
+        Assert.Equal(UpdateStatus.Ok, VersionCheck.Status(null, Latest("0.1.4")));
+        Assert.Equal(UpdateStatus.Ok, VersionCheck.Status("0.1.1", null));
     }
 
     [Theory]
@@ -103,17 +103,6 @@ public class ExtrasTests
         using var noToken = new HttpClient(new FakeHandler(_ => Json(HttpStatusCode.OK, """{"server":"https://x.test"}""")));
         var missing = await Assert.ThrowsAsync<NemoApiException>(() => LinkCode.RedeemAsync(noToken, "https://x.test", "ABCDEFGH"));
         Assert.Equal(-1, missing.Status);
-    }
-
-    [Fact]
-    public async Task Les_versions_publiees_sont_lues_sans_jeton_et_un_serveur_muet_donne_null()
-    {
-        var handler = new FakeHandler(_ => Json(HttpStatusCode.OK, """{"versions":{}}"""));
-        using var http = new HttpClient(handler);
-        Assert.Equal("""{"versions":{}}""", await LinkCode.GetVersionsJsonAsync(http, "https://x.test/"));
-        Assert.Null(handler.Last!.Headers.Authorization);
-        using var down = new HttpClient(new FakeHandler(_ => throw new HttpRequestException("réseau")));
-        Assert.Null(await LinkCode.GetVersionsJsonAsync(down, "https://x.test"));
     }
 
     [Fact]

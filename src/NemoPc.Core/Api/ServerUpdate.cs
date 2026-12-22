@@ -7,8 +7,8 @@ using System.Text.RegularExpressions;
 
 namespace NemoPc.Core.Api;
 
-/// <summary>La dernière version publiée, telle que la décrit le serveur (GET /api/app/pc/latest).</summary>
-public sealed record ReleaseInfo(string Version, string Sha256, long Size, string DownloadPath, string? MinVersion, string Notes);
+/// <summary>La dernière version publiée, telle que la décrit <c>latest.json</c> de maj.moideici.tech/nemo-pc.</summary>
+public sealed record ReleaseInfo(long VersionCode, string Version, string File, string Sha256, long Size, string? Minimum, string Notes);
 
 /// <summary>Une mise à jour qui ne peut pas aller plus loin : <see cref="StudentMessage"/> est montrable à l'élève, <see cref="Exception.Message"/> va au journal.</summary>
 public sealed class UpdateFailedException(string logMessage, string studentMessage, bool serverUnavailable = false) : Exception(logMessage)
@@ -20,22 +20,23 @@ public sealed class UpdateFailedException(string logMessage, string studentMessa
 }
 
 /// <summary>
-/// Mise à jour SANS outil de développeur (revue du tour 2, C1) : le bouton « Mettre à jour » demande la dernière version au serveur Nemo
-/// avec le jeton de l'élève, télécharge le zip publié par la CI, vérifie sa taille et son SHA-256, l'extrait, puis scripts\install.ps1 -Source
-/// revérifie chaque fichier contre manifest.json, garde l'ancienne version et la remet en place si la nouvelle ne démarre pas.
-/// Tout ce qui est ici est testable sans Windows ni réseau réel.
+/// Mise à jour SANS outil de développeur : le bouton « Mettre à jour » lit <c>latest.json</c> sur maj.moideici.tech (public, sans jeton), télécharge le zip
+/// publié par la CI, vérifie sa taille et son SHA-256, l'extrait, puis scripts\install.ps1 -Source revérifie chaque fichier contre manifest.json,
+/// garde l'ancienne version et la remet en place si la nouvelle ne démarre pas. Testable sans Windows ni réseau réel.
 /// </summary>
 public static class ServerUpdate
 {
-    /// <summary>Le zip PC fait quelques dizaines de Mo : au-delà, ce n'est pas un build Nemo (même borne que le serveur).</summary>
+    /// <summary>Le zip PC fait quelques dizaines de Mo : au-delà, ce n'est pas un build Nemo.</summary>
     public const long MaxBytes = 300L * 1024 * 1024;
+
+    /// <summary>Dossier de l'app dans le seau des mises à jour (Worker maj-moideici).</summary>
+    public const string BaseUrl = "https://maj.moideici.tech/nemo-pc/";
 
     private static readonly Regex VersionRe = new(@"^\d{1,6}(\.\d{1,6}){1,3}$", RegexOptions.CultureInvariant);
     private static readonly Regex ShaRe = new("^[0-9a-f]{64}$", RegexOptions.CultureInvariant);
+    private static readonly Regex FileRe = new(@"^[\w.-]+\.zip$", RegexOptions.CultureInvariant);
 
-    public const string LatestPath = "/api/app/pc/latest";
-
-    /// <summary>Le manifeste du serveur, vérifié champ par champ ; null s'il est illisible ou incohérent.</summary>
+    /// <summary>latest.json, vérifié champ par champ ; null s'il est illisible ou incohérent. Le fichier est un simple nom (jamais un chemin ni un lien).</summary>
     public static ReleaseInfo? Parse(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
@@ -45,15 +46,14 @@ public static class ServerUpdate
             var r = doc.RootElement;
             if (r.ValueKind != JsonValueKind.Object) return null;
             string? Str(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-            var version = Str("version");
+            var version = Str("versionName");
             var sha = Str("sha256")?.ToLowerInvariant();
-            var download = Str("download");
-            if (version is null || !VersionRe.IsMatch(version) || sha is null || !ShaRe.IsMatch(sha)) return null;
+            var file = Str("file");
+            if (version is null || !VersionRe.IsMatch(version) || sha is null || !ShaRe.IsMatch(sha) || file is null || !FileRe.IsMatch(file) || file.Contains("..")) return null;
+            if (!r.TryGetProperty("versionCode", out var c) || c.ValueKind != JsonValueKind.Number || !c.TryGetInt64(out var code) || code <= 0) return null;
             if (!r.TryGetProperty("size", out var s) || s.ValueKind != JsonValueKind.Number || !s.TryGetInt64(out var size) || size <= 0 || size > MaxBytes) return null;
-            // Toujours une adresse RELATIVE sur le même serveur, pour cette version précise : jamais un lien vers ailleurs.
-            if (download != $"/api/app/pc/download/{version}") return null;
-            var min = Str("minVersion");
-            return new ReleaseInfo(version, sha, size, download, min is not null && VersionRe.IsMatch(min) ? min : null, Str("notes") ?? "");
+            var min = Str("minimum");
+            return new ReleaseInfo(code, version, file, sha, size, min is not null && VersionRe.IsMatch(min) ? min : null, Str("notes") ?? "");
         }
         catch (JsonException)
         {
@@ -65,39 +65,38 @@ public static class ServerUpdate
     public static bool IsNewer(string? installed, ReleaseInfo release) =>
         string.IsNullOrWhiteSpace(installed) || VersionCheck.Compare(release.Version, installed) > 0;
 
-    /// <summary>L'adresse complète d'un chemin du serveur (« https://nemo… » + « /api/… »).</summary>
-    public static Uri ServerUri(string serverUrl, string path) => new(serverUrl.TrimEnd('/') + path);
+    private static Uri Url(string baseUrl, string name) => new(baseUrl.TrimEnd('/') + "/" + name);
 
-    /// <summary>GET /api/app/pc/latest avec le jeton. Lève <see cref="UpdateFailedException"/> avec un message pour l'élève.</summary>
-    public static async Task<ReleaseInfo> GetLatestAsync(HttpClient http, string serverUrl, string token, string? installed, CancellationToken ct = default)
+    private const string Unreachable = "Nemo n'arrive pas à joindre le serveur de mises à jour. Réessaie plus tard.";
+
+    /// <summary>GET latest.json (public, sans jeton). Lève <see cref="UpdateFailedException"/> avec un message court pour l'élève.</summary>
+    public static async Task<ReleaseInfo> GetLatestAsync(HttpClient http, string baseUrl = BaseUrl, CancellationToken ct = default)
     {
-        var path = LatestPath + (string.IsNullOrEmpty(installed) ? "" : "?installed=" + Uri.EscapeDataString(installed));
-        using var request = new HttpRequestMessage(HttpMethod.Get, ServerUri(serverUrl, path));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         HttpResponseMessage response;
         try
         {
-            response = await http.SendAsync(request, ct).ConfigureAwait(false);
+            response = await http.GetAsync(Url(baseUrl, "latest.json"), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            throw new UpdateFailedException("Serveur injoignable pour la mise à jour : " + ex.Message, "Nemo n'arrive pas à joindre le serveur. Vérifie la connexion Internet, puis réessaie.");
+            throw new UpdateFailedException("Serveur de mises à jour injoignable : " + ex.Message, Unreachable);
         }
         using (response)
         {
-            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            switch (response.StatusCode)
-            {
-                case HttpStatusCode.Unauthorized:
-                    throw new UpdateFailedException("Mise à jour : jeton refusé (401).", "Ce PC n'est plus relié à ton compte Nemo : relie-le de nouveau (Réglages), puis réessaie.");
-                case HttpStatusCode.TooManyRequests:
-                    throw new UpdateFailedException("Mise à jour : trop de demandes (429).", "Trop de tentatives de mise à jour : réessaie un peu plus tard.");
-                case HttpStatusCode.NotFound or HttpStatusCode.ServiceUnavailable:
-                    throw new UpdateFailedException($"Mise à jour : aucune version publiée sur le serveur ({(int)response.StatusCode}).", SelfUpdate.UnavailableHelp, serverUnavailable: true);
-            }
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                throw new UpdateFailedException("Mise à jour : aucune version publiée (404).", SelfUpdate.UnavailableHelp, serverUnavailable: true);
             if (!response.IsSuccessStatusCode)
-                throw new UpdateFailedException($"Mise à jour : réponse {(int)response.StatusCode} du serveur.", "Le serveur Nemo n'a pas répondu correctement : réessaie plus tard.");
-            return Parse(body) ?? throw new UpdateFailedException("Mise à jour : manifeste du serveur illisible.", "La mise à jour proposée par le serveur est illisible : réessaie plus tard.");
+                throw new UpdateFailedException($"Mise à jour : réponse {(int)response.StatusCode} du serveur de mises à jour.", Unreachable);
+            string body;
+            try
+            {
+                body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+            {
+                throw new UpdateFailedException("Lecture de latest.json interrompue : " + ex.Message, Unreachable);
+            }
+            return Parse(body) ?? throw new UpdateFailedException("Mise à jour : latest.json illisible.", "La mise à jour proposée est illisible : réessaie plus tard.");
         }
     }
 
@@ -105,15 +104,11 @@ public static class ServerUpdate
     /// Télécharge le fichier de <paramref name="release"/> dans <paramref name="destination"/> en calculant le SHA-256 au passage ; refuse (et efface)
     /// un fichier trop long, trop court ou d'empreinte différente. Rien n'est installé tant que cette méthode n'a pas réussi.
     /// </summary>
-    public static async Task DownloadVerifiedAsync(HttpClient http, string serverUrl, string token, ReleaseInfo release, string destination, IProgress<double>? progress = null, CancellationToken ct = default)
+    public static async Task DownloadVerifiedAsync(HttpClient http, ReleaseInfo release, string destination, string baseUrl = BaseUrl, IProgress<double>? progress = null, CancellationToken ct = default)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, ServerUri(serverUrl, release.DownloadPath));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         try
         {
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests)
-                throw new UpdateFailedException("Téléchargement refusé (429).", "Trop de téléchargements aujourd'hui : réessaie demain.");
+            using var response = await http.GetAsync(Url(baseUrl, release.File), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 throw new UpdateFailedException($"Téléchargement : réponse {(int)response.StatusCode}.", "Le téléchargement de la mise à jour a échoué : réessaie plus tard.");
             await using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);

@@ -371,7 +371,7 @@ public partial class App : System.Windows.Application
     {
         try
         {
-            var status = await UpdateState.CheckAsync(config.ServerUrl);
+            var status = await UpdateState.CheckAsync();
             Log.Info($"Version installée : {UpdateState.Installed ?? "inconnue"} ({status}).");
             if (status == UpdateStatus.Update) _tray?.NotifyActionable("Nemo : une mise à jour est prête", "Clique ici pour l'installer (tes réglages restent).", () => _tray?.OnUpdateNow?.Invoke());
             else if (status == UpdateStatus.Required) _tray?.NotifyActionable("Nemo : mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Clique ici pour installer la nouvelle.", () => _tray?.OnUpdateNow?.Invoke());

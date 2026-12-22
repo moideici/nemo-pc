@@ -67,7 +67,7 @@ internal static class PrefsState
     public static bool QuietNow() => Current.Quiet.IsQuietAt(DateTimeOffset.Now);
 }
 
-/// <summary>La version installée et ce que le serveur en dit (GET /api/version) : l'accueil et une notification préviennent d'une mise à jour.</summary>
+/// <summary>La version installée et ce que le serveur en dit (latest.json de maj.moideici.tech) : l'accueil et une notification préviennent d'une mise à jour.</summary>
 internal static class UpdateState
 {
     public static string? Installed { get; private set; }
@@ -87,11 +87,18 @@ internal static class UpdateState
         }
     }
 
-    public static async Task<UpdateStatus> CheckAsync(string serverUrl)
+    public static async Task<UpdateStatus> CheckAsync()
     {
         Installed = ReadInstalled();
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        Status = VersionCheck.Status(Installed, await LinkCode.GetVersionsJsonAsync(http, serverUrl));
+        try
+        {
+            Status = VersionCheck.Status(Installed, await ServerUpdate.GetLatestAsync(http));
+        }
+        catch (UpdateFailedException)
+        {
+            Status = UpdateStatus.Ok; // maj injoignable : on ne prévient de rien
+        }
         return Status;
     }
 }

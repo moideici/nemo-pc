@@ -32,72 +32,103 @@ public class ServerUpdateTests : IDisposable
     private static readonly byte[] Payload = Encoding.UTF8.GetBytes("un faux zip de Nemo PC");
     private static string Sha(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private static string LatestJson(string version = "0.1.90", string? sha = null, long? size = null, string? download = null) =>
-        $$"""{"platform":"pc","version":"{{version}}","sha256":"{{sha ?? Sha(Payload)}}","size":{{size ?? Payload.Length}},"minVersion":"0.1.50","notes":"Corrections.","download":"{{download ?? "/api/app/pc/download/" + version}}","status":"update"}""";
+    private static string LatestJson(string version = "0.1.90", string? sha = null, long? size = null, string? file = null, string extra = ",\"minimum\":\"0.1.50\",\"notes\":\"Corrections.\"") =>
+        $$"""{"versionCode":90,"versionName":"{{version}}","file":"{{file ?? "nemo-pc-" + version + ".zip"}}","sha256":"{{sha ?? Sha(Payload)}}","size":{{size ?? Payload.Length}}{{extra}}}""";
+
+    private const string Base = "https://maj.test/nemo-pc/";
 
     [Fact]
-    public void Le_manifeste_du_serveur_est_lu_et_verifie()
+    public void Latest_json_est_lu_et_verifie()
     {
         var r = ServerUpdate.Parse(LatestJson())!;
+        Assert.Equal(90, r.VersionCode);
         Assert.Equal("0.1.90", r.Version);
+        Assert.Equal("nemo-pc-0.1.90.zip", r.File);
         Assert.Equal(Sha(Payload), r.Sha256);
         Assert.Equal(Payload.Length, r.Size);
-        Assert.Equal("0.1.50", r.MinVersion);
-        Assert.Equal("/api/app/pc/download/0.1.90", r.DownloadPath);
+        Assert.Equal("0.1.50", r.Minimum);
+        Assert.Equal("Corrections.", r.Notes);
+        // minimum et notes sont facultatifs
+        var bare = ServerUpdate.Parse(LatestJson(extra: ""))!;
+        Assert.Null(bare.Minimum);
+        Assert.Equal("", bare.Notes);
     }
 
     [Theory]
     [InlineData("")]
     [InlineData("pas du json")]
     [InlineData("[]")]
-    public void Un_manifeste_illisible_est_refuse(string json) => Assert.Null(ServerUpdate.Parse(json));
+    public void Un_latest_illisible_est_refuse(string json) => Assert.Null(ServerUpdate.Parse(json));
 
     [Fact]
-    public void Un_manifeste_incoherent_est_refuse()
+    public void Un_latest_incoherent_est_refuse()
     {
         Assert.Null(ServerUpdate.Parse(LatestJson(sha: "zz")));
         Assert.Null(ServerUpdate.Parse(LatestJson(size: 0)));
         Assert.Null(ServerUpdate.Parse(LatestJson(size: ServerUpdate.MaxBytes + 1)));
         Assert.Null(ServerUpdate.Parse(LatestJson(version: "../x")));
-        // jamais un lien vers un autre serveur ni vers une autre version que celle annoncée
-        Assert.Null(ServerUpdate.Parse(LatestJson(download: "https://ailleurs.example/nemo.zip")));
-        Assert.Null(ServerUpdate.Parse(LatestJson(download: "/api/app/pc/download/0.1.10")));
+        Assert.Null(ServerUpdate.Parse(LatestJson().Replace("\"versionCode\":90,", "")));
+        // le fichier est un simple nom de zip : jamais un chemin, un lien ni une autre extension
+        Assert.Null(ServerUpdate.Parse(LatestJson(file: "https://ailleurs.example/nemo.zip")));
+        Assert.Null(ServerUpdate.Parse(LatestJson(file: "../nemo.zip")));
+        Assert.Null(ServerUpdate.Parse(LatestJson(file: "sous/nemo.zip")));
+        Assert.Null(ServerUpdate.Parse(LatestJson(file: "nemo.exe")));
+        Assert.Null(ServerUpdate.Parse(LatestJson(file: "a..b.zip")));
     }
+
+    [Fact]
+    public void Un_minimum_illisible_est_ignore() =>
+        Assert.Null(ServerUpdate.Parse(LatestJson(extra: ",\"minimum\":\"vieux\""))!.Minimum);
 
     [Theory]
     [InlineData("0.1.80", true)]
     [InlineData("0.1.90", false)]
-    [InlineData("0.1.95", false)] // jamais de retour en arrière imposé par le serveur
+    [InlineData("0.1.95", false)] // jamais de retour en arrière imposé par le réseau
     [InlineData(null, true)] // build local sans version.txt
     public void Seule_une_version_plus_recente_est_installee(string? installed, bool expected) =>
         Assert.Equal(expected, ServerUpdate.IsNewer(installed, ServerUpdate.Parse(LatestJson())!));
 
     [Fact]
-    public async Task La_derniere_version_est_demandee_avec_le_jeton_du_PC()
+    public async Task Latest_json_est_lu_sans_jeton_sur_maj()
     {
         var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(LatestJson()) });
-        var r = await ServerUpdate.GetLatestAsync(new HttpClient(handler), "https://nemo.test/", "nm_jeton", "0.1.80");
+        var r = await ServerUpdate.GetLatestAsync(new HttpClient(handler), Base);
         Assert.Equal("0.1.90", r.Version);
         var request = Assert.Single(handler.Requests);
-        Assert.Equal("https://nemo.test/api/app/pc/latest?installed=0.1.80", request.RequestUri!.ToString());
-        Assert.Equal("Bearer", request.Headers.Authorization!.Scheme);
-        Assert.Equal("nm_jeton", request.Headers.Authorization.Parameter);
+        Assert.Equal("https://maj.test/nemo-pc/latest.json", request.RequestUri!.ToString());
+        Assert.Null(request.Headers.Authorization);
+        Assert.Equal("https://maj.moideici.tech/nemo-pc/", ServerUpdate.BaseUrl);
     }
 
     [Theory]
     [InlineData(HttpStatusCode.NotFound, true)]
-    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
-    [InlineData(HttpStatusCode.Unauthorized, false)]
-    [InlineData(HttpStatusCode.TooManyRequests, false)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, false)]
     [InlineData(HttpStatusCode.InternalServerError, false)]
-    public async Task Les_refus_du_serveur_donnent_un_message_pour_l_eleve_sans_consigne_de_developpeur(HttpStatusCode status, bool unavailable)
+    public async Task Les_refus_donnent_un_message_pour_l_eleve_sans_consigne_de_developpeur(HttpStatusCode status, bool unavailable)
     {
-        var handler = new Handler(_ => new HttpResponseMessage(status) { Content = new StringContent("{\"error\":\"x\"}") });
-        var ex = await Assert.ThrowsAsync<UpdateFailedException>(() => ServerUpdate.GetLatestAsync(new HttpClient(handler), "https://nemo.test", "nm_x", null));
+        var handler = new Handler(_ => new HttpResponseMessage(status) { Content = new StringContent("x") });
+        var ex = await Assert.ThrowsAsync<UpdateFailedException>(() => ServerUpdate.GetLatestAsync(new HttpClient(handler), Base));
         Assert.Equal(unavailable, ex.ServerUnavailable);
         Assert.DoesNotContain("gh", ex.StudentMessage.Split(' ', '«', '»', '(', ')'));
         Assert.DoesNotContain("install.ps1", ex.StudentMessage);
         Assert.DoesNotContain("PowerShell", ex.StudentMessage);
+    }
+
+    [Fact]
+    public async Task Maj_injoignable_donne_un_message_court()
+    {
+        var handler = new Handler(_ => throw new HttpRequestException("réseau"));
+        var ex = await Assert.ThrowsAsync<UpdateFailedException>(() => ServerUpdate.GetLatestAsync(new HttpClient(handler), Base));
+        Assert.False(ex.ServerUnavailable);
+        Assert.Contains("serveur de mises à jour", ex.StudentMessage);
+        Assert.True(ex.StudentMessage.Length < 90);
+    }
+
+    [Fact]
+    public async Task Un_latest_illisible_recu_du_reseau_est_refuse()
+    {
+        var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") });
+        await Assert.ThrowsAsync<UpdateFailedException>(() => ServerUpdate.GetLatestAsync(new HttpClient(handler), Base));
     }
 
     [Fact]
@@ -106,11 +137,40 @@ public class ServerUpdateTests : IDisposable
         var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Payload) });
         var release = ServerUpdate.Parse(LatestJson())!;
         var file = Path.Combine(_dir, "ok.zip");
-        await ServerUpdate.DownloadVerifiedAsync(new HttpClient(handler), "https://nemo.test", "nm_x", release, file);
+        await ServerUpdate.DownloadVerifiedAsync(new HttpClient(handler), release, file, Base);
         Assert.Equal(Payload, File.ReadAllBytes(file));
         var request = Assert.Single(handler.Requests);
-        Assert.Equal("https://nemo.test/api/app/pc/download/0.1.90", request.RequestUri!.ToString());
-        Assert.Equal("nm_x", request.Headers.Authorization!.Parameter);
+        Assert.Equal("https://maj.test/nemo-pc/nemo-pc-0.1.90.zip", request.RequestUri!.ToString());
+        Assert.Null(request.Headers.Authorization);
+    }
+
+    [Fact]
+    public async Task Un_serveur_local_sert_latest_et_le_zip_de_bout_en_bout()
+    {
+        var port = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        port.Start();
+        var number = ((IPEndPoint)port.LocalEndpoint).Port;
+        port.Stop();
+        using var listener = new HttpListener();
+        var prefix = $"http://127.0.0.1:{number}/nemo-pc/";
+        listener.Prefixes.Add(prefix);
+        listener.Start();
+        var loop = Task.Run(async () =>
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                var ctx = await listener.GetContextAsync();
+                var bytes = ctx.Request.Url!.AbsolutePath.EndsWith("latest.json") ? Encoding.UTF8.GetBytes(LatestJson()) : Payload;
+                await ctx.Response.OutputStream.WriteAsync(bytes);
+                ctx.Response.Close();
+            }
+        });
+        using var http = new HttpClient();
+        var release = await ServerUpdate.GetLatestAsync(http, prefix);
+        var file = Path.Combine(_dir, "reseau.zip");
+        await ServerUpdate.DownloadVerifiedAsync(http, release, file, prefix);
+        await loop;
+        Assert.Equal(Payload, File.ReadAllBytes(file));
     }
 
     [Fact]
@@ -120,7 +180,7 @@ public class ServerUpdateTests : IDisposable
         tampered[0] ^= 1;
         var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(tampered) });
         var file = Path.Combine(_dir, "modifie.zip");
-        var ex = await Assert.ThrowsAsync<UpdateFailedException>(() => ServerUpdate.DownloadVerifiedAsync(new HttpClient(handler), "https://nemo.test", "nm_x", ServerUpdate.Parse(LatestJson())!, file));
+        var ex = await Assert.ThrowsAsync<UpdateFailedException>(() => ServerUpdate.DownloadVerifiedAsync(new HttpClient(handler), ServerUpdate.Parse(LatestJson())!, file, Base));
         Assert.Contains("SHA-256", ex.Message);
         Assert.Contains("rien n'a été installé", ex.StudentMessage);
         Assert.False(File.Exists(file));
@@ -137,11 +197,12 @@ public class ServerUpdateTests : IDisposable
     }
 
     [Fact]
-    public async Task Trop_de_telechargements_donne_un_message_clair()
+    public async Task Un_telechargement_refuse_donne_un_message_clair()
     {
-        var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.TooManyRequests));
-        var ex = await Assert.ThrowsAsync<UpdateFailedException>(() => ServerUpdate.DownloadVerifiedAsync(new HttpClient(handler), "https://nemo.test", "nm_x", ServerUpdate.Parse(LatestJson())!, Path.Combine(_dir, "x.zip")));
-        Assert.Contains("demain", ex.StudentMessage);
+        var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var ex = await Assert.ThrowsAsync<UpdateFailedException>(() => ServerUpdate.DownloadVerifiedAsync(new HttpClient(handler), ServerUpdate.Parse(LatestJson())!, Path.Combine(_dir, "x.zip"), Base));
+        Assert.Contains("a échoué", ex.StudentMessage);
+        Assert.False(File.Exists(Path.Combine(_dir, "x.zip")));
     }
 
     private string MakeZip(params string[] entries)
@@ -211,11 +272,18 @@ public class ServerUpdateTests : IDisposable
     }
 
     [Fact]
-    public void La_CI_publie_main_avec_un_jeton_limite_a_l_etape_d_envoi()
+    public void La_CI_publie_main_sur_maj_avec_un_jeton_limite_a_l_etape_d_envoi()
     {
         var ci = RepoFile(".github", "workflows", "pc-build.yml");
-        Assert.Contains("nemo-releases", ci);
+        Assert.Contains("maj-moideici/nemo-pc/", ci);
+        Assert.DoesNotContain("nemo-releases", ci.Split('\n').Where(l => !l.TrimStart().StartsWith('#')).Aggregate("", (a, l) => a + l));
         Assert.Contains("refs/heads/main", ci);
+        // le zip part AVANT latest.json, et tout se fait avec --remote
+        var lines = ci.Split('\n').Where(l => l.Contains("r2 object put")).ToArray();
+        Assert.Equal(2, lines.Length);
+        Assert.Contains(".zip", lines[0]);
+        Assert.Contains("latest.json", lines[1]);
+        Assert.All(lines, l => Assert.Contains("--remote", l));
         // le jeton Cloudflare n'apparaît que dans l'étape d'envoi (une seule fois en dehors des commentaires)
         var uses = ci.Split('\n').Where(l => !l.TrimStart().StartsWith('#')).Count(l => l.Contains("secrets.CLOUDFLARE_API_TOKEN"));
         Assert.Equal(2, uses); // l'étape « secret présent ? » (booléen seulement) et l'étape d'envoi
