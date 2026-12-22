@@ -94,7 +94,7 @@ public sealed class BuildOrchestrator
                         if (changed) _changed?.Invoke(); // pas un rendu par fragment de texte : seulement quand une action commence ou finit
                     }, ct,
                     scan ? SessionBuildAgent.ScanSystemPrompt : null, scan ? SessionBuildAgent.IsScanDoneTool : null,
-                    scan ? SessionBuildAgent.ScanNudge : null, new BuildGuardOptions(scan ? null : slot, Compact: compact, EnableDraftEdits: !scan)).ConfigureAwait(false);
+                    scan ? SessionBuildAgent.ScanNudge : null, new BuildGuardOptions(scan ? null : slot, Compact: compact, EnableDraftEdits: !scan, RedactionAsked: RedactionPolicy.AskedExplicitly(prompt))).ConfigureAwait(false);
 
                 if (result.Published)
                 {
