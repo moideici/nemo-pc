@@ -1348,7 +1348,8 @@ internal sealed class SessionRunner
                     ? (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token)
                     : null,
                 lockAuthorized: () => !authorityLost && _state.SessionLockOptIn,
-                onReleased: () => heartbeat.Cancel());
+                onReleased: () => heartbeat.Cancel(),
+                cancelPendingBuild: () => _pendingBuildCts?.Cancel());
             lockRan = true;
 
             // Page impossible à afficher (WebView2) : plus de nouvel essai sous verrou, la séance s'ouvre sans verrou tout de suite.
@@ -1976,7 +1977,7 @@ internal sealed class SessionRunner
             Release();
         };
 
-        async Task EnterBuildAsync(BuildReason r, bool fillComposer = true, string? conversationUrl = null)
+        async Task EnterBuildAsync(BuildReason r, bool fillComposer = true, string? conversationUrl = null, string? prefer = null, AssistantSite? forceSite = null)
         {
             currentBuild?.Cancel(); // relancer abandonne uniquement l'attente de la construction précédente
             using var buildCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
@@ -1994,15 +1995,38 @@ internal sealed class SessionRunner
             if (r is BuildReason.ReviewToday or BuildReason.DeepDive) prompt += $"\n\nDurée visée pour cette séance : environ {minutes} minutes.";
 
             // Fournisseur natif choisi et prêt : le modèle construit la session sans ouvrir le site de l'assistant. En cas d'échec, repli sur le site.
-            using var native = fillComposer ? NativeBuildRun.TryStart(prompt, background: false) : null;
+            using var native = fillComposer && forceSite is null ? NativeBuildRun.TryStart(prompt, background: false, prefer: prefer) : null;
             string? nativeUrl = null;
+            if (forceSite is not null && assistant.Id != forceSite.Id) { assistant = forceSite; window.UseAssistant(assistant); }
+
+            // « Changer de fournisseur » : arrête proprement la construction en cours (rien de publié à moitié, pas de doublon), puis relance la même séance avec l'autre.
+            var switching = false;
+            Action<string> onSwitch = id =>
+            {
+                if (switching || AiProviders.Find(id) is not { } target) return;
+                switching = true;
+                _ = SwitchAsync(target);
+            };
+            async Task SwitchAsync(ProviderInfo target)
+            {
+                var sinceSwitch = since;
+                if (native is not null && await ProviderSwitch.StopAsync(native, () => NativeBuildRun.ProbeAsync(WaitForBuiltExerciseAsync, sinceSwitch)) is { Kind: SwitchKind.AlreadyPublished })
+                {
+                    switching = false; // la séance existe : le suivi en cours l'ouvre, rien à relancer
+                    return;
+                }
+                if (target.IsNative) await EnterBuildAsync(r, fillComposer, conversationUrl, prefer: target.Id);
+                else await EnterBuildAsync(r, fillComposer, conversationUrl, forceSite: target.Id == AiProviders.ChatGptWeb ? AssistantSite.ChatGpt : AssistantSite.Claude);
+            }
+            window.ProviderSwitchRequested += onSwitch;
+            using var switchHook = new PreviewSubscription(() => window.ProviderSwitchRequested -= onSwitch);
+            if (native is null) window.SetGenerationSource(() => (assistant.Id == AssistantSite.ChatGpt.Id ? AiProviders.ChatGptWeb : AiProviders.ClaudeWeb, assistant.Label));
             if (native is not null)
             {
                 window.RestrictNavigation = true;
                 window.ShowGenerationWaiting();
+                window.SetGenerationSource(() => (native.ProviderId, native.ShortLabel));
                 native.PreviewChanged += text => window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => window.SetGenerationPreview(text));
-                Action giveUp = native.GiveUp;
-                window.AssistantInsteadRequested += giveUp;
                 Action connectAccount = () => AiSettingsUi.ConnectAnotherAccount(window);
                 window.ConnectAccountRequested += connectAccount;
                 using var nativeProgress = new BuildProgressNotice((text, retry) => window.ShowNotice(text, retry, false), label: native.ProviderLabel);
@@ -2017,7 +2041,6 @@ internal sealed class SessionRunner
                 }
                 finally
                 {
-                    window.AssistantInsteadRequested -= giveUp;
                     window.ConnectAccountRequested -= connectAccount;
                     if (ReferenceEquals(currentBuild, buildCts) && nativeUrl is not null) currentBuild = null;
                 }
@@ -2028,6 +2051,7 @@ internal sealed class SessionRunner
                     window.HideGenerationWaiting();
                     // Repli par le site : toujours Claude (le connecteur Nemo y marche, y compris en offre gratuite).
                     if (assistant.Id != AssistantSite.Claude.Id) { assistant = AssistantSite.Claude; window.UseAssistant(assistant); }
+                    window.SetGenerationSource(() => (AiProviders.ClaudeWeb, assistant.Label));
                 }
                 else
                 {

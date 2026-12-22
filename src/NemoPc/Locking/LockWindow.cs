@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
+using NemoPc.Core.Ai;
 using NemoPc.Core.Assistants;
 using NemoPc.Core.Locking;
 using Microsoft.Web.WebView2.Wpf;
@@ -771,24 +772,43 @@ internal sealed class LockWindow : Window
 
     private GenerationView? _generation;
 
-    /// <summary>L'élève a cliqué « Passer par l'assistant à la place » sur l'écran d'attente de génération.</summary>
-    public event Action? AssistantInsteadRequested;
+    /// <summary>L'élève a choisi un autre fournisseur sur l'écran d'attente (identifiant de <see cref="AiProviders"/>, natif ou site) : l'appelant arrête la construction et relance avec lui.</summary>
+    public event Action<string>? ProviderSwitchRequested;
 
-    /// <summary>L'élève a cliqué « Connecter un autre compte » sur l'écran d'attente (hors verrou).</summary>
+    /// <summary>L'élève a cliqué « Connecter un autre compte » dans le choix du fournisseur (hors verrou).</summary>
     public event Action? ConnectAccountRequested;
 
     /// <summary>Le texte que le modèle écrit en direct, montré derrière l'écran d'attente (construction native seulement).</summary>
     public void SetGenerationPreview(string text) => _generation?.SetPreview(text);
 
+    private Func<(string? Id, string Label)>? _generationSource;
+
+    /// <summary>Aperçu et tests : les lignes du choix de fournisseur, à la place de celles des vrais comptes.</summary>
+    internal Func<IReadOnlyList<ProviderOption>>? GenerationOptionsOverride { get; set; }
+
+    /// <summary>Déplie le choix de fournisseur (aperçu).</summary>
+    internal void OpenGenerationChoice() => _generation?.OpenChoice();
+
+    /// <summary>Qui construit en ce moment (identifiant du fournisseur, nom court) : marque la ligne en cours et nomme le fournisseur dans l'état. Sans appel : le site de l'assistant.</summary>
+    public void SetGenerationSource(Func<(string? Id, string Label)> source)
+    {
+        _generationSource = source;
+        _generation?.EndSwitch();
+    }
+
     public void ShowGenerationWaiting()
     {
         if (_generation is null)
         {
-            // Pas de conversation à « voir » pendant une construction native : le bouton propose le site de l'assistant à la place
-            // (avant, il masquait l'écran d'attente et montrait la page d'accueil ou le « Claudy » d'attente, sans rien de la demande).
-            // Hors verrou seulement : sous verrou, la page d'OpenAI ne peut pas s'ouvrir (le navigateur est bloqué).
-            _generation = new GenerationView(Assistant.Label, $"Passer par {AssistantSite.Claude.Label} à la place", canConnectAccount: !_locked);
-            _generation.RevealRequested += () => AssistantInsteadRequested?.Invoke();
+            // Pas de conversation à « voir » pendant une construction native : un seul bouton propose un autre fournisseur (ou un site).
+            // Sous verrou : pas de ChatGPT (site) ni de connexion de compte, le navigateur y est bloqué.
+            _generation = new GenerationView(() => _generationSource?.Invoke() ?? (null, Assistant.Label),
+                () => GenerationOptionsOverride?.Invoke() ?? AiRuntime.ProviderOptions(_generationSource?.Invoke().Id, chatGptSite: !_locked), canConnectAccount: !_locked);
+            _generation.ProviderChosen += (option, always) =>
+            {
+                if (always) AiRuntime.Update(p => ProviderChoices.Remember(p, option.Id));
+                ProviderSwitchRequested?.Invoke(option.Id);
+            };
             _generation.ConnectAccountRequested += () => ConnectAccountRequested?.Invoke();
             _waiting.Child = _generation;
         }

@@ -384,11 +384,21 @@ internal static class UiPreview
         return w;
     }
 
-    /// <summary>L'écran d'attente de génération (texte en direct + bouton « Passer par l'assistant ») : le clic simulé doit lever <see cref="LockWindow.AssistantInsteadRequested"/>.</summary>
+    /// <summary>L'écran d'attente de génération (journal en direct + choix du fournisseur) avec de faux comptes. NEMO_PREVIEW_CHOICE=open déplie le choix ; le clic simulé sur une ligne doit lever <see cref="LockWindow.ProviderSwitchRequested"/>.</summary>
     private static Window BuildGeneration()
     {
         var w = new LockWindow(locked: false, "Séance de révision") { Width = 1100, Height = 700, WindowStartupLocation = WindowStartupLocation.CenterScreen };
-        w.AssistantInsteadRequested += () => Log.Info("GENERATION : bouton « Passer par l'assistant » -> événement reçu");
+        w.ProviderSwitchRequested += id => Log.Info($"GENERATION : choix « {id} » -> événement reçu");
+        w.SetGenerationSource(() => (AiProviders.OpenAi, "OpenAI"));
+        w.GenerationOptionsOverride = () =>
+        [
+            new("openai", "OpenAI", "gpt-6-luna", false, true, null, true),
+            new("gemini", "Gemini", "Gemini 2.5 Flash", false, true, null, false),
+            new("nvidia", "NVIDIA", "nemotron-3.5-super", false, true, null, false),
+            new("claude-api", "Claude (clé d'API)", "Sonnet 5.5", false, false, "clé d'API pas enregistrée", false),
+            new("claude-web", "Claude (site)", null, true, true, null, false),
+            new("chatgpt-web", "ChatGPT (site)", null, true, true, null, false)
+        ];
         w.Loaded += (_, _) =>
         {
             w.ShowGenerationWaiting();
@@ -404,12 +414,7 @@ internal static class UiPreview
             feed.Add(new NemoPc.Core.Ai.AgentToolStarted("publish_session", "{}"));
 
             w.SetGenerationPreview(feed.Render());
-            w.Dispatcher.BeginInvoke(new Action(() =>
-            {
-                var button = Descendants<System.Windows.Controls.Button>(w).FirstOrDefault(b => b.Content?.ToString()?.StartsWith("Passer par") == true);
-                Log.Info(button is null ? "GENERATION : bouton introuvable" : $"GENERATION : bouton « {button.Content} » visible={button.IsVisible}");
-                button?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_CHOICE") == "open") w.Dispatcher.BeginInvoke(new Action(w.OpenGenerationChoice), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         };
         return w;
     }
