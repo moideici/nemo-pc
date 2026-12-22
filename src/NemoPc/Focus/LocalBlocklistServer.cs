@@ -14,7 +14,7 @@ namespace NemoPc.Focus;
 internal sealed class LocalBlocklistServer
 {
     // Port fixe choisi arbitrairement, documenté ici et côté extension (zen-extension/background.js).
-    private const int Port = 58734;
+    private static readonly int Port = int.TryParse(BuildFlags.DevEnvironment("NEMO_PC_PORT"), out var testPort) ? testPort : 58734;
 
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;

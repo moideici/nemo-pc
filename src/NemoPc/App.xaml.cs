@@ -319,7 +319,7 @@ public partial class App : System.Windows.Application
         else if (!options.Tray) SplashWindow.Run(() => _tray.OnOpenHome?.Invoke());
         // Démarrage avec Windows : si ce n'est pas (ou plus) en place et que l'élève ne l'a pas refusé, on réessaie à CHAQUE
         // lancement — un premier essai raté (droits) ne doit pas laisser le PC non surveillé après chaque redémarrage.
-        if (!firstRun && !options.Dev && !_runner.AutostartOptOut)
+        if (!firstRun && !options.Dev && !_runner.AutostartOptOut && !BuildFlags.PerfProbe)
         {
             try
             {
@@ -338,7 +338,7 @@ public partial class App : System.Windows.Application
         // Résultat de la dernière mise à jour silencieuse : réussie, ou annulée avec retour à l'ancienne version.
         SelfUpdater.AnnounceResult((title, text) => _tray?.Notify(title, text));
         // « Quoi de neuf » : une fois par nouvelle version visible, jamais à la toute première installation (voir ReleaseNotes.Decide), jamais pendant un verrou.
-        if (!options.Dev)
+        if (!options.Dev && !BuildFlags.PerfProbe)
         {
             var notesTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
             notesTimer.Tick += (_, _) =>

@@ -18,6 +18,11 @@
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
 
+  <!-- Build de mesure (scripts/perf.ps1) : instance isolée, jamais publiée par la CI. -->
+  <PropertyGroup Condition="'$(NemoPerfProbe)' == 'true'">
+    <DefineConstants>$(DefineConstants);NEMO_PERF</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- WPF ET WinForms (icône de la barre des tâches) : sans ça les noms Button/TextBox/Brush sont ambigus. -->
     <Using Remove="System.Windows.Forms" />
