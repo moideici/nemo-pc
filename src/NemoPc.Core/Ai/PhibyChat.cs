@@ -19,13 +19,21 @@ public sealed class PhibyChat
 
     public void Reset() => _history.Clear();
 
-    public async Task AskAsync(ILlmClient client, ModelEffort choice, string system, string question, Action<AgentEvent> report, CancellationToken ct, int maxSteps = AgentLoop.MaxSteps)
+    /// <param name="subject">La matière de l'échange, si on la connaît : en cours de langue vivante la réponse n'est pas forcée en français.</param>
+    public async Task AskAsync(ILlmClient client, ModelEffort choice, string system, string question, Action<AgentEvent> report, CancellationToken ct, int maxSteps = AgentLoop.MaxSteps, string? subject = null)
     {
         var before = _history.Count;
         _history.Add(LlmMessage.User(question));
         try
         {
-            await new AgentLoop(client, _sources).RunAsync(choice.Model, choice.Effort, system, _history, report, ct, maxTokens: 8192, maxSteps: maxSteps).ConfigureAwait(false);
+            var loop = new AgentLoop(client, _sources);
+            await loop.RunAsync(choice.Model, choice.Effort, system, _history, report, ct, maxTokens: 8192, maxSteps: maxSteps).ConfigureAwait(false);
+            // Réponse détectée comme non française : redemandée UNE fois (jamais en cours de langue vivante, ni pour une réponse sans texte).
+            if (LanguagePolicy.Problem(LastReplyText(_history), subject) is not null)
+            {
+                _history.Add(LlmMessage.User(LanguagePolicy.RedoInFrench));
+                await loop.RunAsync(choice.Model, choice.Effort, system, _history, report, ct, maxTokens: 8192, maxSteps: 3).ConfigureAwait(false);
+            }
         }
         catch
         {
@@ -34,6 +42,9 @@ public sealed class PhibyChat
         }
         Prune(_history);
     }
+
+    private static string LastReplyText(List<LlmMessage> history) =>
+        history.Count > 0 && history[^1].Role == LlmRole.Assistant ? string.Concat(history[^1].Parts.OfType<TextPart>().Select(p => p.Text)) : "";
 
     /// <summary>Garde les deux dernières images, puis retire les plus anciens échanges tant que l'historique dépasse la limite.</summary>
     internal static void Prune(List<LlmMessage> history)

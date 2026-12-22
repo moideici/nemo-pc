@@ -194,6 +194,7 @@ public sealed class BuildToolGuard : IToolSource
     private int _totalChars;
     private bool _slotRejected;
     private int _consecutiveTransportFailures;
+    private bool _languageRefused;
     private JsonObject? _sessionDraft;
 
     public BuildToolGuard(IToolSource inner, BuildGuardOptions options, Action<string>? note = null)
@@ -223,6 +224,13 @@ public sealed class BuildToolGuard : IToolSource
         var dry = isPublish && PublishDetector.IsDryRun(argumentsJson);
         if (isPublish && !dry && Published)
             return new ToolOutcome($"Déjà publiée{(PublishedUrl is null ? "" : " : " + PublishedUrl)}. Ne republie pas : Nemo n'ouvre que la première séance publiée. Termine par une phrase.");
+
+        // Un texte qui n'est pas en français (hors cours de langue) est refusé UNE fois : le modèle réécrit ; à la deuxième tentative le serveur et l'élève jugent.
+        if (isPublish && !_languageRefused && LanguagePolicy.ProblemInJson(argumentsJson) is { } languageProblem)
+        {
+            _languageRefused = true;
+            return new ToolOutcome($"Refusé par l'app, rien n'est publié : {languageProblem} Refais l'appel avec toute la séance réécrite en français.", IsError: true);
+        }
 
         var injected = false;
         if (isPublish && _options.Slot is { Length: > 0 } slot && !_slotRejected && TryAddSlot(argumentsJson, slot) is { } withSlot)

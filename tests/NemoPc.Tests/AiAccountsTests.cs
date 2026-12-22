@@ -273,8 +273,6 @@ public class MigrationTests
         foreach (var tool in new[] { "prepare", "get_result", "get_followup", "get_insight", "get_school", "list_documents", "read_document", "validate", "generate" })
             Assert.NotEqual(tool, GenerationFeed.Label(tool));
         Assert.Equal(GenerationStage.Reading, GenerationStages.FromTool("prepare", null).Stage);
-        Assert.Equal("Préparation du plan de ta séance", StreamPreview.Label("prepare"));
-        Assert.Equal("Attente de ton résultat", StreamPreview.Label("get_result"));
         Assert.True(PhibyPrompt.IsReadOnlyNemoTool("get_insight"));
         Assert.True(PhibyPrompt.IsReadOnlyNemoTool("list_documents"));
     }

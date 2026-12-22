@@ -62,6 +62,8 @@ public sealed record AiPrefs
     /// natif est connecté, il construit TOUTES les séances (programmée, pré-construction, revoir aujourd'hui…) sans page à l'écran, et le site ne sert que de dernier repli.
     /// </summary>
     public bool SiteOnly { get; init; }
+    /// <summary>Un petit son quand la séance est prête (coupé en mode Concentration et pendant les heures calmes, voir <see cref="ReadySoundPolicy"/>).</summary>
+    public bool ReadySound { get; init; } = true;
     public Dictionary<string, ModelEffort> Choices { get; init; } = new();
     public PhibyPrefs Phiby { get; init; } = new();
     /// <summary>Les comptes connectés (plusieurs par fournisseur possible, voir <see cref="AiAccount"/>). Jamais de secret ici : il est dans le coffre.</summary>

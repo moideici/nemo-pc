@@ -393,14 +393,16 @@ internal static class UiPreview
         {
             w.ShowGenerationWaiting();
             var feed = new NemoPc.Core.Ai.GenerationFeed();
-            feed.Note(NemoPc.Core.Ai.FeedKind.Info, "OpenAI · modèle gpt-6-luna · effort medium");
+            feed.Note(NemoPc.Core.Ai.FeedKind.Info, "OpenAI · gpt-6-luna · effort medium");
+            feed.Add(new NemoPc.Core.Ai.AgentModelStarted("gpt-6-luna"));
+            feed.Add(new NemoPc.Core.Ai.AgentModelFinished("gpt-6-luna", true));
             feed.Add(new NemoPc.Core.Ai.AgentToolStarted("prepare_full_session", "{}"));
             feed.Add(new NemoPc.Core.Ai.AgentToolFinished("prepare_full_session", true, ""));
-            feed.Note(NemoPc.Core.Ai.FeedKind.Switch, "Compte « 28 » (openai) indisponible : token expired → compte suivant");
+            feed.Add(new NemoPc.Core.Ai.AgentToolStarted("publish_session", "{\"dryRun\":true}"));
+            feed.Add(new NemoPc.Core.Ai.AgentToolFinished("publish_session", false, "", "{\"dryRun\":true}"));
+            feed.Note(NemoPc.Core.Ai.FeedKind.Switch, "OpenAI : panne passagère — nouvel essai dans 6 s");
             feed.Add(new NemoPc.Core.Ai.AgentToolStarted("publish_session", "{}"));
-            feed.Add(new NemoPc.Core.Ai.AgentToolFinished("publish_session", false, "Composition refusée : il manque une étude de document."));
-            feed.Note(NemoPc.Core.Ai.FeedKind.Switch, "Bascule sur Gemini");
-            feed.Add(new NemoPc.Core.Ai.AgentText("Je reprends la séance sur l'énergie cinétique."));
+
             w.SetGenerationPreview(feed.Render());
             w.Dispatcher.BeginInvoke(new Action(() =>
             {

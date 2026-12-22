@@ -53,7 +53,6 @@ public sealed class BuildOrchestrator
             _progress?.Invoke(next.Stage, next.Text, provider);
         }
 
-        Feed.Note(FeedKind.Info, "Connexion au serveur Nemo…");
         Report(GenerationStages.Connecting, ProviderLabel);
         _changed?.Invoke();
         IToolSource tools;
@@ -79,20 +78,20 @@ public sealed class BuildOrchestrator
             while (true)
             {
                 tries++;
-                Feed.Note(FeedKind.Info, $"{attempt.Label} · modèle {choice.Model} · effort {choice.Effort}{(i > 0 ? " (repli)" : "")}{(tries > 1 ? $" · essai {tries}" : "")}{(compact ? " · version réduite" : "")}");
+                Feed.Note(FeedKind.Info, $"{attempt.Label} · {choice.Model} · effort {choice.Effort}{(tries > 1 ? $" · essai {tries}" : "")}{(compact ? " · version réduite" : "")}");
                 Report(GenerationStages.FromTool("prepare_", null), attempt.Label);
                 _changed?.Invoke();
                 var result = await SessionBuildAgent.RunAsync(attempt.Client, tools, choice, prompt,
                     e =>
                     {
-                        Feed.Add(e);
+                        var changed = Feed.Add(e);
                         switch (e)
                         {
                             case AgentToolStarted s: Report(GenerationStages.FromTool(s.Name, s.ArgumentsJson), attempt.Label); break;
                             case AgentText when stage.Stage is not (GenerationStage.Publishing or GenerationStage.Checking): Report(GenerationStages.Writing, attempt.Label); break;
                             case AgentToolFinished { Ok: false } f when PublishDetector.IsPublishTool(f.Name) && PublishDetector.IsDryRun(f.ArgumentsJson): Report((GenerationStage.Writing, "correction de la séance…"), attempt.Label); break;
                         }
-                        _changed?.Invoke();
+                        if (changed) _changed?.Invoke(); // pas un rendu par fragment de texte : seulement quand une action commence ou finit
                     }, ct,
                     scan ? SessionBuildAgent.ScanSystemPrompt : null, scan ? SessionBuildAgent.IsScanDoneTool : null,
                     scan ? SessionBuildAgent.ScanNudge : null, new BuildGuardOptions(scan ? null : slot, Compact: compact, EnableDraftEdits: !scan)).ConfigureAwait(false);
@@ -160,7 +159,7 @@ public sealed class BuildOrchestrator
             catch (Exception ex)
             {
                 var failure = ex is LlmException llm && BuildFailure.IsNemoMessage(llm.Message) ? BuildFailure.FromLlm(llm) : new BuildFailure(BuildFailureKind.NemoUnreachable, ex.Message);
-                Feed.Note(FeedKind.Fail, failure.Detail);
+                Feed.Note(FeedKind.Fail, failure.Brief);
                 var decision = BuildRetryPolicy.Decide(failure, tries, compactUsed: false);
                 if (decision.Action != RetryAction.RetrySame)
                 {

@@ -166,6 +166,8 @@ public partial class App : System.Windows.Application
         _runner = new SessionRunner(config, _tray, options.Dev);
         _focus = new FocusRunner(config, _tray, () => _runner.IsLocked, () => _runner.DeviceId);
         _focus.OpenHandler = _runner.HandleSiteOpen;
+        var focusForSound = _focus;
+        ReadySound.FocusActive = () => focusForSound.ModeActive;
         _runner.FocusConfigChanged += _focus.RefreshSoon; // mode concentration modifié sur le site : relu au sync suivant (voir ConfigRevisions)
         _tray.OnOpenHome = () =>
         {
