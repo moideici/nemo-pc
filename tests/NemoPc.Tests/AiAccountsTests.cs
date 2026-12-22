@@ -247,7 +247,34 @@ public class MigrationTests
         Assert.False(bad[0].Ok);
         Assert.Contains("Token expired", bad[0].Detail);
         Assert.False(bad[1].Ok);
-        Assert.Contains("publish_session", bad[1].Detail);   // dit CE qui manque
+        Assert.Contains("publier une séance", bad[1].Detail);   // dit CE qui manque, en français
+        Assert.DoesNotContain("publish_session", bad[1].Detail);
+    }
+
+    [Theory]
+    [InlineData("prepare_full_session")]
+    [InlineData("prepare")]
+    public async Task Verification_des_outils_accepte_l_ancien_ou_le_nouveau_nom(string prepare)
+    {
+        var steps = await AiHealthCheck.RunAsync(new Fake(() => Say("ok")), new ModelEffort("m", "auto"),
+            _ => Task.FromResult<IReadOnlyList<string>>([prepare, "publish_session", "get_school"]), null, CancellationToken.None);
+        Assert.True(AiHealthCheck.AllOk(steps));
+
+        var sansPublier = await AiHealthCheck.RunAsync(new Fake(() => Say("ok")), new ModelEffort("m", "auto"),
+            _ => Task.FromResult<IReadOnlyList<string>>([prepare]), null, CancellationToken.None);
+        Assert.False(sansPublier[1].Ok);
+        Assert.Contains("publier une séance", sansPublier[1].Detail);
+        Assert.DoesNotContain("préparer", sansPublier[1].Detail);
+    }
+
+    [Fact]
+    public void Libelles_et_etapes_connaissent_les_nouveaux_noms_d_outils()
+    {
+        foreach (var tool in new[] { "prepare", "get_result", "get_followup", "get_insight", "get_school", "list_documents", "read_document", "validate", "generate" })
+            Assert.NotEqual(tool, GenerationFeed.Label(tool));
+        Assert.Equal(GenerationStage.Reading, GenerationStages.FromTool("prepare", null).Stage);
+        Assert.True(PhibyPrompt.IsReadOnlyNemoTool("get_insight"));
+        Assert.True(PhibyPrompt.IsReadOnlyNemoTool("list_documents"));
     }
 
     [Fact]

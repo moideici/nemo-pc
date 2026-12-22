@@ -97,7 +97,15 @@ public sealed class GenerationFeed
     /// <summary>Le nom lisible d'un outil du serveur Nemo (le nom brut si l'app ne le connaît pas : on ne le devine pas).</summary>
     public static string Label(string tool, string? argumentsJson = null) => tool switch
     {
-        "prepare_full_session" => "Prépare la séance complète",
+        "prepare" or "prepare_full_session" => "Prépare ta séance",
+        "generate" => "Écrit un exercice",
+        "get_result" => "Attend ton résultat",
+        "get_followup" => "Prépare le rattrapage",
+        "get_insight" => "Regarde ton suivi",
+        "get_school" => "Consulte ton école",
+        "list_documents" => "Liste tes cours",
+        "read_document" => "Lit tes cours",
+        "validate" => "Vérifie la séance",
         "prepare_review_today" => "Prépare la révision du jour",
         "prepare_deep_dive" => "Prépare l'approfondissement",
         "prepare_restart" => "Prépare la reprise",

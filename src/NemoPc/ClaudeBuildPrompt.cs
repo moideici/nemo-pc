@@ -203,10 +203,11 @@ internal static class ClaudeBuildPrompt
                 var never = /^(toujours autoriser|always allow|allow always|toujours permettre)$/i;
                 var once = /^(autoriser une fois|autoriser|allow once|allow|confirmer|confirm|continuer|continue)$/i;
                 var deny = /^(refuser|deny|annuler|cancel|decline)$/i;
-                // Les outils qui n'existent que chez Nemo (un autre connecteur peut avoir un read_course, pas un publish_session).
+                // Les outils qui n'existent que chez Nemo (un autre connecteur peut avoir un read_course, pas un publish_session). Anciens ET nouveaux noms (regroupement du MCP) ; « generate » et « validate » restent dehors : trop génériques pour l'auto-autorisation.
                 var tools = ['publish_session', 'publish_exercise', 'prepare_full_session', 'prepare_review_today', 'prepare_deep_dive', 'prepare_restart',
                     'prepare_exam_scan', 'wait_for_result', 'get_format_doc', 'get_exercise_status', 'declare_exam', 'finish_exam_scan', 'update_progression',
-                    'create_followup_exercise', 'suggest_variation'];
+                    'create_followup_exercise', 'suggest_variation', 'prepare', 'get_result', 'get_followup', 'get_insight', 'get_school',
+                    'list_documents', 'read_document'];
                 var args = 'pre, code, details, table, dl, textarea, input, [contenteditable="true"]';
                 var log = window.__nemoAutoAllowLog = window.__nemoAutoAllowLog || [];
                 var ignored = typeof WeakSet === 'function' ? new WeakSet() : null;

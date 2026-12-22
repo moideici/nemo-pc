@@ -11,6 +11,14 @@
     ]
   },
   {
+    "id": "2026-12-22-outils-nemo",
+    "date": "2026-12-22",
+    "title": "ChatGPT retrouve tes cours",
+    "highlights": [
+      { "icon": "●", "title": "Le test de connexion ne se trompe plus", "text": "Nemo reconnaît les anciens et les nouveaux outils. Un message d'échec dit quoi faire." }
+    ]
+  },
+  {
     "id": "2026-12-22-modeles-et-chatgpt",
     "date": "2026-12-22",
     "title": "Modèles et connexion ChatGPT réparés",

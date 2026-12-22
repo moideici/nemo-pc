@@ -49,7 +49,7 @@ public class GenerationFeedTests
             new AgentModelStarted("m"), new AgentModelFinished("m", true),
             new AgentToolStarted("publish_session", """{"dryRun":true}"""), new AgentToolFinished("publish_session", true, "", """{"dryRun":true}"""),
         }) feed.Add(e);
-        Assert.Equal(["Appel au modèle (m)", "Prépare la séance complète", "Appel au modèle (m)", "Vérifie la séance"], feed.Entries.Select(x => x.Text));
+        Assert.Equal(["Appel au modèle (m)", "Prépare ta séance", "Appel au modèle (m)", "Vérifie la séance"], feed.Entries.Select(x => x.Text));
         Assert.All(feed.Entries, x => Assert.False(x.Running));
     }
 

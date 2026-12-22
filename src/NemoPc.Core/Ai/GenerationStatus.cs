@@ -15,7 +15,7 @@ public static class GenerationStages
             return PublishDetector.IsDryRun(argumentsJson) ? (GenerationStage.Checking, "vérification des corrections…") : (GenerationStage.Publishing, "publication de la séance vérifiée…");
         if (PublishDetector.IsPublishTool(tool))
             return PublishDetector.IsDryRun(argumentsJson) ? (GenerationStage.Checking, "vérification de la séance…") : (GenerationStage.Publishing, "publication…");
-        if (tool.StartsWith("prepare_", StringComparison.Ordinal)) return (GenerationStage.Reading, "lecture de tes cours et de tes erreurs…");
+        if (tool == "prepare" || tool.StartsWith("prepare_", StringComparison.Ordinal)) return (GenerationStage.Reading, "lecture de tes cours et de tes erreurs…");
         if (tool.StartsWith("read_", StringComparison.Ordinal) || tool.StartsWith("search_", StringComparison.Ordinal) || tool.StartsWith("list_", StringComparison.Ordinal))
             return (GenerationStage.Reading, "lecture de tes cours…");
         if (tool == "get_format_doc") return (GenerationStage.Reading, "lecture des règles des exercices…");
