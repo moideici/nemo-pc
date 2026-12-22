@@ -521,7 +521,7 @@ internal sealed class PhibyController : IDisposable
             await EnsureCoursesAsync(cts.Token);
             var system = PhibyPrompt.Build(prefs.Style, choice.Permissions, !string.IsNullOrWhiteSpace(prefs.CoursesFolder), _name, DateTimeOffset.Now, choice.Subject) + TestContext();
             // Chercher, ouvrir, lire puis cliquer : une recherche web demande plus d'allers-retours qu'une question sur un cours.
-            await _chat.AskAsync(client, new ModelEffort(model, effort), system, text, OnAgentEvent, cts.Token, maxSteps: choice.Permissions.Web ? 16 : AgentLoop.MaxSteps);
+            await _chat.AskAsync(client, new ModelEffort(model, effort), system, text, OnAgentEvent, cts.Token, maxSteps: choice.Permissions.Web ? 16 : AgentLoop.MaxSteps, subject: choice.Subject);
         }
         catch (OperationCanceledException)
         {

@@ -98,7 +98,7 @@ public sealed class NativeJacobAssistant : IJacobAssistant
         {
             try
             {
-                await chat.AskAsync(attempts[i].Client, attempts[i].Choice, system, ask.Text, report, ct, maxSteps: 12).ConfigureAwait(false);
+                await chat.AskAsync(attempts[i].Client, attempts[i].Choice, system, ask.Text, report, ct, maxSteps: 12, subject: ask.Item?.Subject).ConfigureAwait(false);
                 return;
             }
             catch (LlmException ex) when (i + 1 < attempts.Count && BuildFailure.FromLlm(ex).OtherProviderMayHelp)
