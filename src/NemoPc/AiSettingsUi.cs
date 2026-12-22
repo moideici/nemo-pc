@@ -216,8 +216,8 @@ internal static class AiSettingsUi
             {
                 reload.IsEnabled = false;
                 age.Text = "Lecture de la liste…";
-                var ok = await AiRuntime.RefreshModelsAsync(info.Id);
-                if (!ok) age.Text = "Impossible de lire la liste maintenant : la précédente est gardée.";
+                var result = await AiRuntime.TryRefreshModelsAsync(info.Id);
+                if (!result.Ok) age.Text = $"Liste non lue ({result.Why}). {(AiRuntime.Catalog.FetchedAt(info.Id) is null ? "La liste de secours reste." : "La précédente reste.")}";
                 else refresh();
                 reload.IsEnabled = true;
             };

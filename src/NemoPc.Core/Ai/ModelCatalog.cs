@@ -72,16 +72,49 @@ public static class ModelCatalogParser
             .ToList();
     }
 
-    /// <summary>API compatible OpenAI (<c>GET /models</c>) : <c>{data:[{id}]}</c>. Les modèles d'embedding, de reranking, d'image et de sécurité ne servent pas à converser.</summary>
-    public static IReadOnlyList<CatalogModel> OpenAiCompatible(string json)
+    /// <summary>
+    /// API compatible OpenAI (<c>GET /models</c>) : <c>{data:[{id, model_type?, supported_endpoints?}]}</c>. Ne garde que les modèles qui savent discuter :
+    /// ni embedding, rerank, image, sécurité, traduction… ; ni ceux dont les points d'entrée annoncés n'incluent pas <c>/chat/completions</c>. Faux si la réponse n'a pas cette forme.
+    /// </summary>
+    public static bool TryOpenAiCompatible(string json, out IReadOnlyList<CatalogModel> models)
     {
-        if (Root(json) is not { } root || root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) return [];
-        return data.EnumerateArray().Select(m => Str(m, "id"))
-            .Where(id => !string.IsNullOrWhiteSpace(id) && !NotChat.IsMatch(id!))
-            .Select(id => new CatalogModel(id!, id!)).DistinctBy(m => m.Id).OrderBy(m => m.Id, StringComparer.OrdinalIgnoreCase).ToList();
+        models = [];
+        if (Root(json) is not { } root || root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) return false;
+        models = data.EnumerateArray().Where(IsChatModel).Select(m => Str(m, "id")!)
+            .Select(id => new CatalogModel(id, id)).DistinctBy(m => m.Id).OrderBy(m => m.Id, StringComparer.OrdinalIgnoreCase).ToList();
+        return true;
     }
 
-    private static readonly Regex NotChat = new(@"embed|rerank|guard|safety|reward|clip|vision-?encoder|image|diffusion|asr|tts|parse|retriev|nv-ingest|translate", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    public static IReadOnlyList<CatalogModel> OpenAiCompatible(string json) => TryOpenAiCompatible(json, out var models) ? models : [];
+
+    private static bool IsChatModel(JsonElement m)
+    {
+        var id = Str(m, "id");
+        if (string.IsNullOrWhiteSpace(id) || NotChat.IsMatch(id)) return false;
+        if (Str(m, "model_type") is { } type && NotChatType.IsMatch(type)) return false;
+        if (m.TryGetProperty("supported_endpoints", out var ends) && ends.ValueKind == JsonValueKind.Array
+            && !ends.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && e.GetString()!.Contains("chat", StringComparison.OrdinalIgnoreCase))) return false;
+        return true;
+    }
+
+    /// <summary>NVIDIA : comme <see cref="TryOpenAiCompatible"/>, avec les modèles Nemotron recommandés en tête (Ultra, Super, Lightning, puis les autres), le reste par nom.</summary>
+    public static bool TryNvidia(string json, out IReadOnlyList<CatalogModel> models)
+    {
+        if (!TryOpenAiCompatible(json, out var all)) { models = []; return false; }
+        models = all.OrderBy(m => NemotronRank(m.Id)).ThenBy(m => m.Id, StringComparer.OrdinalIgnoreCase).ToList();
+        return true;
+    }
+
+    private static int NemotronRank(string id) =>
+        !id.Contains("nemotron", StringComparison.OrdinalIgnoreCase) ? 99
+        : id.Contains("ultra", StringComparison.OrdinalIgnoreCase) ? 0
+        : id.Contains("super", StringComparison.OrdinalIgnoreCase) ? 1
+        : id.Contains("lightning", StringComparison.OrdinalIgnoreCase) ? 2
+        : 3;
+
+    private static readonly Regex NotChat = new(@"embed|rerank|guard|safety|reward|clip|vision-?encoder|image|diffusion|asr|tts|parse|retriev|nv-ingest|translate|detector|gliner|pii|calibration|decider", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex NotChatType = new(@"embed|rank|image|video|audio|speech|guard|safety|reward", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex GeminiNotChat = new(@"embedding|tts|image|imagen|veo|live|native-audio|audio|aqa|computer-use|robotics|learnlm|gemma|vision$|exp-", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -190,4 +223,40 @@ public static class ModelChoiceResolver
             if (catalog.FirstOrDefault(m => m.Id.Contains(pattern, StringComparison.OrdinalIgnoreCase)) is { } found) return found;
         return null;
     }
+}
+
+/// <summary>La liste est lisible mais pas dans la forme attendue (ni JSON, ni « data »).</summary>
+public sealed class ModelListException(string message) : Exception(message);
+
+/// <summary>Le résultat d'une relecture de la liste des modèles : <see cref="Why"/> dit, en une phrase, pourquoi elle a échoué.</summary>
+public sealed record ModelRefreshResult(bool Ok, string? Why = null, int Count = 0);
+
+public static class ModelRefresh
+{
+    /// <summary>Demande la liste au fournisseur et la garde ; une panne laisse la liste précédente (ou la liste de secours) et dit pourquoi, sans jamais lever.</summary>
+    public static async Task<ModelRefreshResult> RunAsync(object client, string provider, string who, ModelCatalogStore store, DateTimeOffset now, CancellationToken ct = default)
+    {
+        if (client is not IModelLister lister) return new(false, $"{who} ne donne pas sa liste.");
+        try
+        {
+            var models = await lister.ListModelsAsync(ct).ConfigureAwait(false);
+            if (models.Count == 0) return new(false, $"{who} ne propose aucun modèle de conversation.");
+            store.Set(provider, models, now);
+            return new(true, null, models.Count);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { return new(false, Why(ex, who)); }
+    }
+
+    /// <summary>La cause, courte et juste : clé refusée, réseau, réponse illisible, ou le refus du fournisseur.</summary>
+    public static string Why(Exception ex, string who) => ex switch
+    {
+        LlmException { AuthProblem: true } => $"clé refusée par {who}",
+        LlmException { Status: 0 } => $"réseau : {who} est injoignable",
+        LlmException { Status: 429 } => $"{who} limite les demandes, réessaie plus tard",
+        LlmException { Status: >= 500 } e => $"{who} est en panne (code {e.Status})",
+        LlmException e => $"{who} refuse (code {e.Status})",
+        ModelListException => $"réponse illisible de {who}",
+        _ => $"erreur inattendue ({ex.GetType().Name})"
+    };
 }

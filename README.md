@@ -321,7 +321,9 @@ Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgp
   rien publier (verrou, session libre, pré-construction, détection des contrôles : `NativeBuildRun`). En arrière-plan : le plus petit modèle du fournisseur.
 - **Modèle et effort** par fournisseur (champ libre pour le modèle : un nouveau modèle se tape sans mise à jour de Nemo). Effort : auto / faible / moyen / élevé.
   Les menus utilisent désormais **la liste lue chez le fournisseur**, gardée dans `models-catalog.json` (fraîcheur : 12 h),
-  avec une liste de secours sans compte connecté. « Actualiser les modèles » relit cette liste ; un échec garde la précédente.
+  avec une liste de secours sans compte connecté. « Actualiser les modèles » relit cette liste ; un échec garde la précédente et **dit pourquoi** (clé refusée, réseau, réponse illisible, panne du fournisseur).
+  La lecture passe par le client du compte **sans** le bail de génération (22/12/2026 : le bail enveloppait le client, qui n'était plus un lecteur de liste, donc « Actualiser » échouait en silence pour tous les fournisseurs).
+  NVIDIA : `GET /v1/models` est public (clé jointe si elle existe, délai 15 s) ; seuls les modèles de conversation sont gardés (ni embedding, rerank, image, sécurité, traduction, `/v1/decisions`), Nemotron Ultra, Super, Lightning en tête. « Vérifier le forfait » ne peut pas prouver la clé (liste publique) : « Tester » le fait par une vraie question.
   Si un modèle enregistré n'y existe plus, le premier modèle proposé prend sa place ; les efforts proposés suivent ceux du modèle quand ils sont connus.
 - **Phiby, le compagnon de révision** : raccourci clavier **global** (défaut `Ctrl+Alt+P`, modifiable ; `Ctrl+Alt+Espace` est pris par l'app Claude) qui ouvre un
   panneau collé au bord droit, au premier plan, sur l'écran de la fenêtre que tu utilisais. L'ancienne indication « 1/6 de la largeur, toute la hauteur »

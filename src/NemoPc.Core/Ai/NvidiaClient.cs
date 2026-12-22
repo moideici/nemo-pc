@@ -26,13 +26,35 @@ public sealed class NvidiaClient : ILlmClient, IModelLister
     private string Key() =>
         _apiKey() is { } key && !string.IsNullOrWhiteSpace(key) ? key.Trim() : throw new LlmException("Pas de clé d'API NVIDIA : colle-la dans les réglages.", authProblem: true);
 
-    /// <summary>Les modèles proposés maintenant (<c>GET /models</c>, avec la clé) : une liste « data » d'identifiants, triée par nom.</summary>
+    /// <summary>Le délai de lecture de la liste : au-delà, la liste de secours sert.</summary>
+    public static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Les modèles de conversation proposés maintenant (<c>GET /models</c>, public : la clé est jointe si elle existe, sinon la liste se lit sans). Les modèles Nemotron
+    /// recommandés d'abord. Lève une <see cref="LlmException"/> (réseau, clé refusée, refus) ou une <see cref="ModelListException"/> (réponse illisible).
+    /// </summary>
     public async Task<IReadOnlyList<CatalogModel>> ListModelsAsync(CancellationToken ct = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, _baseUrl + "/models");
-        request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Key());
-        using var response = await LlmHttp.SendStreamAsync(_http, request, "NVIDIA", ct).ConfigureAwait(false);
-        return ModelCatalogParser.OpenAiCompatible(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        if (_apiKey() is { } key && !string.IsNullOrWhiteSpace(key)) request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key.Trim());
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(ListTimeout);
+        string json;
+        try
+        {
+            using var response = await LlmHttp.SendStreamAsync(_http, request, "NVIDIA", limit.Token).ConfigureAwait(false);
+            json = await response.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new LlmException("NVIDIA injoignable : délai dépassé.");
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new LlmException("NVIDIA injoignable : " + ex.Message);
+        }
+        if (!ModelCatalogParser.TryNvidia(json, out var models)) throw new ModelListException("La réponse de NVIDIA n'a pas la forme d'une liste de modèles.");
+        return models;
     }
 
     private sealed class OpenCall

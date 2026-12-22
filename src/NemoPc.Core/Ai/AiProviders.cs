@@ -79,7 +79,7 @@ public static class AiProviders
     /// <summary>NVIDIA (API compatible OpenAI) : éteint tant qu'aucune clé n'est donnée, donc absent de l'ordre automatique. Le modèle se règle à la main ; pas d'effort.</summary>
     public static readonly ProviderInfo NvidiaInfo = new(
         Nvidia, "NVIDIA (clé d'API)", ProviderKind.Native, AuthKind.ApiKey,
-        [new("nvidia/nemotron-3.5-super-vl-120b-a12b", "Nemotron 3.5 Super"), new("nvidia/nemotron-3.5-lightning-30b-a3b", "Nemotron 3.5 Lightning")],
+        [new("nvidia/nemotron-3.5-super-vl-120b-a12b", "Nemotron 3.5 Super"), new("nvidia/nemotron-3-ultra-550b-a55b", "Nemotron 3 Ultra"), new("nvidia/nemotron-3.5-lightning-30b-a3b", "Nemotron 3.5 Lightning")],
         ["auto"], "nvidia/nemotron-3.5-super-vl-120b-a12b", "auto");
 
     public static IReadOnlyList<ProviderInfo> All { get; } = [ClaudeWebInfo, ChatGptWebInfo, OpenAiInfo, GeminiInfo, ClaudeApiInfo, NvidiaInfo];
