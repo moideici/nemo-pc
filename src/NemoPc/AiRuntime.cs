@@ -210,7 +210,12 @@ internal static class AiRuntime
         Config is not null && NativePolicy.Primary(Prefs, IsReady) is { } id ? AiProviders.Find(id) : null;
 
     /// <summary>Les fournisseurs à essayer, dans l'ordre (vide = le site seulement).</summary>
-    public static IReadOnlyList<string> NativeChain() => Config is null ? [] : NativePolicy.Chain(Prefs, IsReady);
+    public static IReadOnlyList<string> NativeChain(string? prefer = null) =>
+        Config is null ? [] : NativePolicy.Chain(prefer is null ? Prefs : Prefs with { SessionProvider = prefer, SiteOnly = false }, IsReady);
+
+    /// <summary>Le choix « Changer de fournisseur » : les fournisseurs prêts d'abord (celui en cours marqué), les comptes à reconnecter grisés, puis les sites.</summary>
+    public static IReadOnlyList<ProviderOption> ProviderOptions(string? currentId, bool chatGptSite = true) =>
+        ProviderChoices.Build(Prefs, AiProviders.Natives.Select(p => new ProviderState(p.Id, ChoiceFor(p.Id).Model, NotReadyReason(p.Id), Prefs.Ordered(p.Id).Count > 0)).ToList(), currentId, chatGptSite);
 
     /// <summary>Ce qu'il faut dire à l'élève sur sa configuration (aucune IA connectée, fournisseur choisi déconnecté), ou null.</summary>
     public static NativeAdvice? Advice() => NativePolicy.Advise(Prefs, IsReady);
@@ -232,8 +237,10 @@ internal static class AiRuntime
 /// devant un écran d'attente éternel. <see cref="Completed"/> donne le résultat (avec le lien de la séance lu dans la réponse du serveur). <see cref="Feed"/> raconte tout
 /// (voir <see cref="GenerationFeed"/>) et <see cref="GenerationStatusHub.Shared"/> dit où ça en est (accueil, barre des tâches).
 /// </summary>
-internal sealed class NativeBuildRun : IDisposable
+internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
 {
+    private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private IReadOnlyList<BuildAttempt> _attempts = [];
     private readonly CancellationTokenSource _cts = new();
     private readonly Stopwatch _duration = Stopwatch.StartNew();
     private readonly TaskCompletionSource<string> _failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -249,6 +256,24 @@ internal sealed class NativeBuildRun : IDisposable
     }
 
     public string ProviderLabel { get; private set; } = "";
+
+    /// <summary>L'identifiant du fournisseur qui travaille en ce moment (null = inconnu).</summary>
+    public string? ProviderId => _attempts.FirstOrDefault(a => a.Label == ProviderLabel)?.ProviderId;
+
+    /// <summary>Le nom court du fournisseur qui travaille (« OpenAI »), pour l'écran d'attente.</summary>
+    public string ShortLabel => ProviderId is { } id ? NativePolicy.Short(id) : ProviderLabel;
+
+    /// <summary>Terminé quand plus rien ne tourne : la boucle a fini (publiée, échouée ou annulée). Un changement de fournisseur l'attend avant de relancer.</summary>
+    public Task Stopped => _stopped.Task;
+
+    /// <summary>Une séance publiée depuis <paramref name="since"/> ? Interroge le serveur avec un délai court (null = rien trouvé, ou serveur muet).</summary>
+    public static async Task<string?> ProbeAsync(Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> wait, DateTimeOffset since)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try { return await wait(since, _ => { }, cts.Token); }
+        catch (OperationCanceledException) { return null; }
+        catch (Exception ex) { Log.Warn("Vérification avant changement de fournisseur : " + ex.Message); return null; }
+    }
 
     /// <summary>Le journal complet de la génération (outils, résultats, bascules de compte ou de fournisseur, texte en direct).</summary>
     public GenerationFeed Feed { get; } = new();
@@ -286,11 +311,11 @@ internal sealed class NativeBuildRun : IDisposable
     /// <param name="background">En arrière-plan : le plus petit modèle du fournisseur si l'option « arrière-plan » est cochée (le modèle habituel prend la main s'il échoue).</param>
     /// <param name="slot">Le créneau du planning visé : ajouté à la publication si le modèle l'oublie (jamais deux séances pour un créneau).</param>
     /// <param name="title">Le nom montré à l'élève (« Séance de 18 h 30 »…).</param>
-    public static NativeBuildRun? TryStart(string prompt, bool background, bool scan = false, string? slot = null, string? title = null)
+    public static NativeBuildRun? TryStart(string prompt, bool background, bool scan = false, string? slot = null, string? title = null, string? prefer = null)
     {
-        var attempts = BuildChain(background);
+        var attempts = BuildChain(background, prefer);
         if (attempts.Count == 0) return null;
-        var run = new NativeBuildRun { ProviderLabel = attempts[0].Label };
+        var run = new NativeBuildRun { ProviderLabel = attempts[0].Label, _attempts = attempts };
         var written = Core.Assistants.AssistantSite.ChatGpt.Adapt(prompt); // pas de commandes à barre oblique hors du site : la consigne écrite
         Log.Info($"Construction native : {string.Join(" puis ", attempts.Select(a => $"{a.Label} ({a.Choice.Model})"))}{(background ? " (arrière-plan)" : "")}{(slot is null ? "" : $", créneau {slot}")}.");
         // La détection des contrôles est une tâche de fond sans rapport avec « ma séance » : pas de ligne d'état à l'accueil (identifiant vide : le hub l'ignore).
@@ -306,10 +331,10 @@ internal sealed class NativeBuildRun : IDisposable
     }
 
     /// <summary>Le fournisseur choisi d'abord, puis les autres déjà connectés : OpenAI, Claude (clé), et Gemini TOUT À LA FIN (dernier recours).</summary>
-    private static List<BuildAttempt> BuildChain(bool background)
+    private static List<BuildAttempt> BuildChain(bool background, string? prefer = null)
     {
         var attempts = new List<BuildAttempt>();
-        foreach (var id in AiRuntime.NativeChain())
+        foreach (var id in AiRuntime.NativeChain(prefer))
         {
             if (AiProviders.Find(id) is not { } info || AiRuntime.CreateClient(id) is not { } client) continue;
             var choice = AiRuntime.ChoiceFor(id);
@@ -404,6 +429,7 @@ internal sealed class NativeBuildRun : IDisposable
         finally
         {
             AiRuntime.AccountSwitched -= OnSwitch;
+            _stopped.TrySetResult();
         }
     }
 

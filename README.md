@@ -234,7 +234,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   refusé par un compte ChatGPT (Codex) — la construction échouait à chaque fois. Le catalogue du compte ne contient pas de « mini » mais des
   « Luna » : `ModelChoiceResolver.Smallest` les connaît maintenant, et sans correspondance OpenAI garde le modèle habituel (plus de nom inventé).
   `--test-prewarm` charge aussi le fournisseur et le modèle choisis (avant, il ignorait le natif et passait par le site).
-  **Bouton de l'écran d'attente** (18/11/2026) : « Passer par l'assistant à la place » (avant « Voir … et préciser la demande », qui masquait l'écran et montrait
+  **Bouton de l'écran d'attente** (18/11/2026, remplacé le 22/12/2026 par « Changer de fournisseur », voir plus bas) : « Passer par l'assistant à la place » (avant « Voir … et préciser la demande », qui masquait l'écran et montrait
   l'accueil ou le « Claudy » d'attente : pendant une construction native il n'y a aucune conversation à voir). Il abandonne la construction native
   (`NativeBuildRun.GiveUp`) et ouvre le site de l'assistant, sous verrou comme en séance libre.
   **UAC en boucle** : si le surveillant vient d'être installé mais reste injoignable, l'app ne relance plus l'installation (une seule tentative par lancement)
@@ -264,7 +264,12 @@ nemo-https (serveur)                      nemo-pc (ce PC)
     détection des contrôles). Réglage « Son quand la séance est prête » (IA et comptes, activé par défaut), coupé en mode Concentration et pendant les heures calmes
     (`ReadySoundPolicy`).
   - **« Connecter un autre compte »** : accueil (page « Ma séance »), réglages (IA et comptes) et écran d'attente hors verrou (`AiSettingsUi.ConnectAnotherAccount`).
-  - Le bouton « Passer par Claude à la place » abandonne la génération native et ouvre le site de Claude.
+  - **« Changer de fournisseur »** (22/12/2026), seul bouton de l'écran d'attente : il déplie les fournisseurs prêts (celui en cours marqué, avec son modèle), les comptes à
+    reconnecter grisés avec leur raison, Claude (site), ChatGPT (site, hors verrou) et, en dernière ligne, « Connecter un autre compte » (`ProviderChoices`, `AiRuntime.ProviderOptions`).
+    Un clic arrête la construction (`ProviderSwitch.StopAsync` : annulation, attente de l'arrêt réel, puis recherche d'une séance déjà publiée — dans ce cas elle est gardée et rien n'est relancé)
+    puis relance la même séance (même créneau, durée et matière) avec ce fournisseur en tête de chaîne (`NativeBuildRun.TryStart(prefer:)`). Une pré-construction en arrière-plan est annulée avant la relance.
+    « Toujours celui-ci » écrit le réglage « Qui construit mes séances ? » (`ProviderChoices.Remember`) ; un site ne se garde pas (lignes grisées quand la case est cochée). Sans la case, le choix ne vaut que pour cette séance.
+    Le journal de gauche est en police normale, l'heure dans sa colonne (chiffres tabulaires).
   **Contrainte de temps retirée** (côté serveur nemo-https, 18/11/2026) : plus de « trop-rapide », plus de durée minimale du créneau, plus de refus « séance trop courte » ; la fin n'est
   confirmée que sur de vraies réponses — le minuteur de sortie « Fini : sortie dans 4:32 » apparaît donc dès que la séance est rendue.
   **Boucle « Rendre la copie → Retour à ChatGPT → même page » (18/11/2026)** : après un redémarrage de l'app en plein créneau, elle reprend l'exercice DÉJÀ fini ; sa page est
