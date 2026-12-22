@@ -90,30 +90,33 @@ internal static class AiRuntime
 
     /// <summary>
     /// Demande au fournisseur les modèles qu'il propose AUJOURD'HUI (avec le premier compte qui répond) et les garde. Ne lève jamais : une panne laisse la liste
-    /// précédente (ou celle de secours). Vrai si une liste fraîche a été obtenue.
+    /// précédente (ou celle de secours) et dit pourquoi. Le client est celui du compte SANS le bail de génération : lire une liste n'est pas une génération.
     /// </summary>
-    public static async Task<bool> RefreshModelsAsync(string providerId, CancellationToken ct = default)
+    public static async Task<ModelRefreshResult> TryRefreshModelsAsync(string providerId, CancellationToken ct = default)
     {
+        var who = Short(providerId);
+        ModelRefreshResult last = new(false, "aucun compte prêt");
         foreach (var account in Prefs.Ordered(providerId).Where(AccountReady))
         {
-            try
+            var result = await ModelRefresh.RunAsync(CreateAccountClient(account), providerId, who, Catalog, DateTimeOffset.Now, ct).ConfigureAwait(false);
+            if (result.Ok)
             {
-                if (CreateSingleClient(account) is not IModelLister lister) return false;
-                var models = await lister.ListModelsAsync(ct).ConfigureAwait(false);
-                if (models.Count == 0) { Log.Warn($"IA : {providerId} n'a renvoyé aucun modèle (liste précédente gardée)."); continue; }
-                Catalog.Set(providerId, models, DateTimeOffset.Now);
-                Log.Info($"IA : {models.Count} modèle(s) chez {providerId} ({string.Join(", ", models.Take(4).Select(m => m.Id))}…).");
+                Log.Info($"IA : {result.Count} modèle(s) chez {providerId} ({string.Join(", ", Catalog.Get(providerId).Take(4).Select(m => m.Id))}…).");
                 ModelsChanged?.Invoke(providerId);
-                return true;
+                return result;
             }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                Log.Warn($"IA : liste des modèles de {providerId} non lue (compte « {account.Label} ») : {ex.Message}");
-            }
+            Log.Warn($"IA : liste des modèles de {providerId} non lue (compte « {account.Label} ») : {result.Why}");
+            last = result;
         }
-        return false;
+        return last;
     }
+
+    public static async Task<bool> RefreshModelsAsync(string providerId, CancellationToken ct = default) => (await TryRefreshModelsAsync(providerId, ct).ConfigureAwait(false)).Ok;
+
+    private static string Short(string providerId) => providerId switch
+    {
+        AiProviders.OpenAi => "OpenAI", AiProviders.Gemini => "Gemini", AiProviders.Nvidia => "NVIDIA", _ => "Claude"
+    };
 
     /// <summary>Relit en arrière-plan la liste de chaque fournisseur connecté dont la dernière lecture date de plus de 12 h.</summary>
     public static void RefreshStaleModelsInBackground()
@@ -171,6 +174,7 @@ internal static class AiRuntime
         var text = client switch
         {
             OpenAiCodexClient openAi => await openAi.UsageSummaryAsync(ct).ConfigureAwait(false),
+            NvidiaClient nvidia => $"Clé enregistrée · {(await nvidia.ListModelsAsync(ct).ConfigureAwait(false)).Count} modèle(s) de conversation visibles. NVIDIA ne contrôle la clé qu'à la première question : « Tester » la vérifie.",
             IModelLister lister => $"Clé valide · {(await lister.ListModelsAsync(ct).ConfigureAwait(false)).Count} modèle(s) accessibles (ce fournisseur ne donne pas le quota restant : un appel refusé le dira dans le lecteur de génération).",
             _ => "Compte prêt."
         };

@@ -31,7 +31,7 @@ public static class AiHealthCheck
         {
             var answer = new StringBuilder();
             var request = new LlmRequest(choice.Model, choice.Effort, "Tu es un test de connexion.",
-                [LlmMessage.User("Réponds uniquement par le mot : ok")], [], MaxTokens: 64);
+                [LlmMessage.User("Réponds uniquement par le mot : ok")], [], MaxTokens: 256);
             await foreach (var evt in client.StreamAsync(request, ct).ConfigureAwait(false))
                 if (evt is TextDelta delta) answer.Append(delta.Text);
             Done(answer.Length > 0

@@ -7,7 +7,7 @@ namespace NemoPc.Core.Ai;
 /// Sérialise les appels au modèle entre les appareils d'un profil grâce au bail durable de Nemo. Si le serveur de coordination
 /// ne répond pas, l'appel échoue sans contacter le fournisseur ; si le bail est perdu pendant le flux, celui-ci est annulé.
 /// </summary>
-public sealed class SharedGenerationClient : ILlmClient
+public sealed class SharedGenerationClient : ILlmClient, IModelLister
 {
     public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(30);
     private const int MaxRetryDelayMs = 15_000;
@@ -27,6 +27,10 @@ public sealed class SharedGenerationClient : ILlmClient
         _delay = delay ?? ((span, ct) => Task.Delay(span, ct));
         _heartbeatInterval = heartbeatInterval ?? HeartbeatInterval;
     }
+
+    /// <summary>Lire la liste des modèles n'est pas une génération : pas de bail, on passe au client enveloppé (s'il sait la lire).</summary>
+    public Task<IReadOnlyList<CatalogModel>> ListModelsAsync(CancellationToken ct = default) =>
+        _inner is IModelLister lister ? lister.ListModelsAsync(ct) : throw new LlmException("Ce fournisseur ne donne pas sa liste de modèles.");
 
     public async IAsyncEnumerable<LlmEvent> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken ct = default)
     {

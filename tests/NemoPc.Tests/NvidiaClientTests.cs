@@ -104,7 +104,7 @@ public class NvidiaClientTests
         var client = new NvidiaClient(new HttpClient(handler), () => Key);
         Assert.True((await Collect(client, Request(LlmMessage.User("x")))).OfType<DoneEvent>().Single().Truncated);
         var models = await client.ListModelsAsync();
-        Assert.Equal(["meta/llama-3.3-70b-instruct", "nvidia/llama-3.1-nemotron-70b-instruct"], models.Select(m => m.Id).ToArray());
+        Assert.Equal(["nvidia/llama-3.1-nemotron-70b-instruct", "meta/llama-3.3-70b-instruct"], models.Select(m => m.Id).ToArray());
         Assert.Equal("https://integrate.api.nvidia.com/v1/models", handler.Seen[1].Request.RequestUri!.ToString());
     }
 
@@ -113,7 +113,7 @@ public class NvidiaClientTests
     {
         Assert.True(AiProviders.NvidiaInfo.IsNative);
         Assert.Equal("nvidia/nemotron-3.5-super-vl-120b-a12b", AiProviders.NvidiaInfo.DefaultModel);
-        Assert.Equal("nvidia/nemotron-3.5-lightning-30b-a3b", AiProviders.NvidiaInfo.Models[1].Id);
+        Assert.Equal("nvidia/nemotron-3.5-lightning-30b-a3b", AiProviders.NvidiaInfo.Models[2].Id);
         Assert.Empty(AiPrefs.Default.Accounts);
         var allReadyButNvidia = NativePolicy.Chain(AiPrefs.Default, id => id != AiProviders.Nvidia);
         Assert.DoesNotContain(AiProviders.Nvidia, allReadyButNvidia);
