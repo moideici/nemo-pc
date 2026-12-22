@@ -5,22 +5,20 @@ namespace NemoPc.Core.Locking;
 /// <summary>
 /// Règle de sortie du verrou, la même que nemo-https (lock.js, sessionStatus.js) et nemo-app (ReleaseRule.kt) — contrat :
 /// nemo-https docs/verrou-fin-confirmee.md. Sortie à la fin du créneau, ou une fois la séance finie ET confirmée par le serveur :
-/// tout de suite si elle finit dans les 30 dernières minutes, sinon 5 min après la fin.
+/// tout de suite (décision du 22/12/2026 : « si je suis bloqué, ça débloque » ; plus d'attente de 5 min).
 /// </summary>
 public static class ReleaseRule
 {
     /// <summary>Fini dans cette fenêtre avant la fin du créneau : sortie immédiate.</summary>
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(30);
-    /// <summary>Fini plus tôt : sortie ce délai après la fin confirmée.</summary>
-    public static readonly TimeSpan Delay = TimeSpan.FromMinutes(5);
+    /// <summary>Délai après une fin confirmée : aucun (gardé pour les appelants).</summary>
+    public static readonly TimeSpan Delay = TimeSpan.Zero;
 
     /// <summary>L'heure de sortie : <paramref name="endsAt"/> tant que la séance n'est pas finie (confirmée).</summary>
     public static DateTimeOffset ReleaseAt(DateTimeOffset endsAt, DateTimeOffset? finishedAt)
     {
         if (finishedAt is not { } f) return endsAt;
-        if (endsAt - f <= Window) return f < endsAt ? f : endsAt;
-        var later = f + Delay;
-        return later < endsAt ? later : endsAt;
+        return f < endsAt ? f : endsAt;
     }
 
     private static string Hhmm(DateTimeOffset at) => at.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -45,9 +43,7 @@ public static class ReleaseRule
             return now >= at ? "Tout est fini : tu peux sortir" : $"Fini : sortie dans {Mmss(at - now)}";
         }
         if (awaitingConfirmation) return "Fini : confirmation du serveur en attente…";
-        return endsAt - now <= Window
-            ? $"Sortie à {Hhmm(endsAt)} — ou dès que tu as tout fini"
-            : $"Sortie à {Hhmm(endsAt)} — ou 5 min après avoir tout fini";
+        return $"Sortie à {Hhmm(endsAt)} — ou dès que tu as tout fini";
     }
 }
 

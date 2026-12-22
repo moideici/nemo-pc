@@ -266,6 +266,7 @@ internal sealed class LockController
             main.SetDual("all", false);
             main.EnterResultsMode(session.Ended switch
             {
+                _ when session.FinishedElsewhere => "Séance finie sur un autre appareil : le PC est libéré, ta page reste ouverte.",
                 LockEnd.AuthorityLost => "Le verrou est levé : tu peux continuer ta séance librement.",
                 LockEnd.SlotEnded => $"Créneau terminé : tu peux sortir. « Retour à {main.Assistant.Label} » quand tu veux.",
                 _ => $"Séance terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief."
@@ -694,9 +695,9 @@ internal sealed class LockController
             main.SetCountdown(session.Remaining(now), session.EndsAt);
             if (session.Tick(now) != LockEnd.None)
             {
-                // Une page de séance est affichée (finie ici, ou créneau terminé en pleine question) : on la LAISSE à l'écran, PC libéré
-                // (rapport M4 : avant, End() fermait tout et le bilan, le « fait partout » étaient perdus). Finie ailleurs ou pas de page : on ferme.
-                if (exerciseShown && !session.FinishedElsewhere) ReleaseToResults();
+                // Une page de séance est affichée (finie ici, finie sur un autre appareil, ou créneau terminé en pleine question) : on la LAISSE
+                // à l'écran, PC libéré (avant, la fin sur un autre appareil fermait la page en cours). Pas de page : on ferme.
+                if (EndOfSessionPolicy.KeepPage(exerciseShown)) ReleaseToResults();
                 else End();
                 return;
             }
