@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-12-22-moins-de-redaction",
+    "date": "2026-12-22",
+    "title": "Moins de rédaction, au bon moment",
+    "highlights": [
+      { "icon": "●", "title": "Plus de synthèse par surprise", "text": "Une rédaction longue n'est proposée que si tu as un contrôle dans la matière dans les 3 jours." },
+      { "icon": "●", "title": "À la place", "text": "Des exercices actifs et courts : calcul, trous, frise, repérer l'erreur." },
+      { "icon": "●", "title": "Toujours possible si tu la demandes", "text": "Dis « fais-moi une synthèse » et elle arrive." }
+    ]
+  },
+  {
     "id": "2026-12-22-choix-fournisseur",
     "date": "2026-12-22",
     "title": "Tu choisis qui prépare ta séance",

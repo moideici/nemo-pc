@@ -166,7 +166,7 @@ public static class JsonShrinker
 /// <param name="MaxResultChars">Au-delà, un résultat est réduit (un brief fait au plus ~120 000 caractères côté serveur).</param>
 /// <param name="TotalBudgetChars">Cumul des résultats lus : au-delà, les résultats suivants sont réduits à <paramref name="LateResultChars"/>.</param>
 /// <param name="Compact">Version réduite (après un « trop volumineux ») : plafonds divisés.</param>
-public sealed record BuildGuardOptions(string? Slot = null, int MaxResultChars = 130_000, int TotalBudgetChars = 420_000, int LateResultChars = 14_000, bool Compact = false, bool EnableDraftEdits = true)
+public sealed record BuildGuardOptions(string? Slot = null, int MaxResultChars = 130_000, int TotalBudgetChars = 420_000, int LateResultChars = 14_000, bool Compact = false, bool EnableDraftEdits = true, bool RedactionAsked = false)
 {
     public int EffectiveMaxResult => Compact ? Math.Min(MaxResultChars, 55_000) : MaxResultChars;
     public int EffectiveTotal => Compact ? Math.Min(TotalBudgetChars, 200_000) : TotalBudgetChars;
@@ -221,6 +221,12 @@ public sealed class BuildToolGuard : IToolSource
         var isPublish = PublishDetector.IsPublishTool(toolName);
         // Erreurs de forme courantes des petits modèles, corrigées ici plutôt que refusées : « items » écrit comme un texte JSON, « dryRun » comme le texte « true ».
         if (isPublish && NormalizeArguments(argumentsJson) is { } fixedArguments) argumentsJson = fixedArguments;
+        // Rédaction hors contrôle proche : l'exception « l'élève l'a demandée » n'est pas au modèle de se l'accorder (RedactionPolicy).
+        if (isPublish && RedactionPolicy.StripUnasked(argumentsJson, _options.RedactionAsked) is { } withoutFlag)
+        {
+            argumentsJson = withoutFlag;
+            _note?.Invoke("redactionAsked retiré : l'élève n'a pas demandé de rédaction.");
+        }
         var dry = isPublish && PublishDetector.IsDryRun(argumentsJson);
         if (isPublish && !dry && Published)
             return new ToolOutcome($"Déjà publiée{(PublishedUrl is null ? "" : " : " + PublishedUrl)}. Ne republie pas : Nemo n'ouvre que la première séance publiée. Termine par une phrase.");
@@ -318,6 +324,7 @@ public sealed class BuildToolGuard : IToolSource
             return new ToolOutcome("Correction non appliquée : " + ex.Message, IsError: true);
         }
 
+        if (RedactionPolicy.StripUnasked(draft.ToJsonString(), _options.RedactionAsked) is { } draftWithoutFlag) draft = ParseObjectClone(draftWithoutFlag)!;
         var dry = request["dryRun"]?.GetValue<bool>() ?? true;
         if (!dry && Published)
             return new ToolOutcome("La séance est déjà publiée ; aucune autre publication n'a été lancée.", IsError: true);

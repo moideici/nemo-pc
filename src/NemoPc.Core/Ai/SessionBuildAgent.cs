@@ -16,7 +16,7 @@ public static class SessionBuildAgent
         "Si la vérification refuse le brouillon, appelle edit_session_draft avec seulement les corrections utiles (JSON Pointer vers les champs concernés), puis vérifie à nouveau ; ne renvoie pas toute la séance. " +
         "Quand une vérification passe, appelle edit_session_draft avec changes:[] et dryRun:false pour publier le brouillon déjà vérifié. " +
         "Si aucun brouillon n'est disponible, utilise publish_session normalement. " +
-        "Nemo ne voit que le TOUT PREMIER contenu publié : ne publie jamais deux fois. " +
+        "Nemo ne voit que le TOUT PREMIER contenu publié : ne publie jamais deux fois. " + RedactionPolicy.Directive + " " +
         "N'écris pas la séance dans ta réponse : publie-la. Réponds en français, en une ou deux phrases quand tu as fini. " + LanguagePolicy.Directive;
 
     /// <summary>La tâche courte « repère mes contrôles » : rien à publier, elle se termine par <c>finish_exam_scan</c>.</summary>
