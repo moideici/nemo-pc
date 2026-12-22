@@ -43,7 +43,7 @@ public static class PhibyPrompt
 
     public static string Build(TeachingStyle style, PhibyPermissions permissions, bool hasFolder, string? studentName, DateTimeOffset now, string? subject = null)
     {
-        var text = new StringBuilder(Base).Append("\n\n").Append(StyleRules(style)).Append("\n\n").Append(Tools);
+        var text = new StringBuilder(Base).Append("\n\n").Append(LanguagePolicy.Directive).Append("\n\n").Append(StyleRules(style)).Append("\n\n").Append(Tools);
         text.Append("\n\nAUJOURD'HUI : ").Append(now.ToString("dddd d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.GetCultureInfo("fr-FR"))).Append('.');
         if (!string.IsNullOrWhiteSpace(studentName)) text.Append(" L'élève s'appelle ").Append(studentName.Trim()).Append('.');
         if (!string.IsNullOrWhiteSpace(subject)) text.Append("\nMATIÈRE CHOISIE PAR L'ÉLÈVE : ").Append(subject.Trim()).Append(" — c'est le prof de cette matière qui répond.");

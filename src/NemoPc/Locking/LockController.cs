@@ -512,7 +512,7 @@ internal sealed class LockController
                     Action giveUp = native.GiveUp;
                     main.AssistantInsteadRequested += giveUp;
                     // Le texte que le modèle écrit s'affiche en direct derrière l'écran d'attente (avant, rien n'était branché sous verrou).
-                    native.PreviewChanged += text => main.Dispatcher.BeginInvoke(() => main.SetGenerationPreview(text));
+                    native.PreviewChanged += text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => main.SetGenerationPreview(text));
                     using var nativeProgress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), label: native.ProviderLabel);
                     using var linked = native.LinkTo(attempt.Token);
                     try
@@ -620,7 +620,7 @@ internal sealed class LockController
                 _ = EnterBuildPhaseAsync(BuildReason.Scheduled, forceSite: true);
             };
             main.AssistantInsteadRequested += siteInstead;
-            using var previewWatch = watchPendingPreview?.Invoke(text => main.Dispatcher.BeginInvoke(() =>
+            using var previewWatch = watchPendingPreview?.Invoke(text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
             {
                 if (done.Task.IsCompleted || abandoned) return;
                 main.ShowGenerationWaiting();

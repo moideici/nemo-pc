@@ -78,6 +78,10 @@ internal static class AiSettingsUi
             : readyProviders.Count == 0
                 ? "Aucune IA n'est connectée : tes séances passent par le site de l'assistant, qui peut échouer sans prévenir. Connecte un fournisseur ci-dessous : la séance se prépare alors toute seule, sans page à l'écran."
                 : $"{(current is null ? "" : Short(current.Id) + " construit tes séances. ")}Séance programmée, préparation à l'avance, « revoir aujourd'hui » : tout se fait en arrière-plan, sans page à l'écran. Si ton IA échoue, Nemo essaie les autres, puis le site de l'assistant en dernier recours.", 0));
+        var sound = new CheckBox { Content = "Son quand la séance est prête", IsChecked = prefs.ReadySound, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 12, 0, 0) };
+        sound.Click += (_, _) => AiRuntime.Update(p => p with { ReadySound = sound.IsChecked == true });
+        box.Children.Add(sound);
+        box.Children.Add(Ui.Hint("Coupé pendant le mode Concentration et les heures calmes.", 0));
         return Ui.Panel("Qui construit mes séances ?", null, box);
     }
 

@@ -17,12 +17,12 @@ public static class SessionBuildAgent
         "Quand une vérification passe, appelle edit_session_draft avec changes:[] et dryRun:false pour publier le brouillon déjà vérifié. " +
         "Si aucun brouillon n'est disponible, utilise publish_session normalement. " +
         "Nemo ne voit que le TOUT PREMIER contenu publié : ne publie jamais deux fois. " +
-        "N'écris pas la séance dans ta réponse : publie-la. Réponds en français, en une ou deux phrases quand tu as fini.";
+        "N'écris pas la séance dans ta réponse : publie-la. Réponds en français, en une ou deux phrases quand tu as fini. " + LanguagePolicy.Directive;
 
     /// <summary>La tâche courte « repère mes contrôles » : rien à publier, elle se termine par <c>finish_exam_scan</c>.</summary>
     public const string ScanSystemPrompt =
         "Tu es l'assistant de révision de Nemo. Tu disposes des outils du serveur Nemo. Exécute exactement la tâche demandée avec ces outils, " +
-        "sans rien publier, puis termine en une phrase en français.";
+        "sans rien publier, puis termine en une phrase en français. " + LanguagePolicy.Directive;
 
     public static bool IsScanDoneTool(string name) => name == "finish_exam_scan";
 

@@ -1,5 +1,16 @@
 [
   {
+    "id": "2026-12-22-generation-fluide",
+    "date": "2026-12-22",
+    "title": "Une génération plus claire",
+    "highlights": [
+      { "icon": "●", "title": "Plus de gel", "text": "La fenêtre reste fluide pendant que ta séance se prépare." },
+      { "icon": "●", "title": "Un journal vrai", "text": "Une ligne par action réelle : chaque outil, chaque appel au modèle, chaque nouvel essai, avec sa durée." },
+      { "icon": "●", "title": "Tout en français", "text": "Questions et consignes restent en français, sauf en cours de langue." },
+      { "icon": "●", "title": "Un son quand c'est prêt", "text": "Désactivable dans Réglages. Coupé en mode Concentration et aux heures calmes." }
+    ]
+  },
+  {
     "id": "2026-12-22-outils-nemo",
     "date": "2026-12-22",
     "title": "ChatGPT retrouve tes cours",

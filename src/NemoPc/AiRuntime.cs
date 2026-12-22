@@ -268,7 +268,10 @@ internal sealed class NativeBuildRun : IDisposable
     /// <summary>L'identifiant de cette génération dans <see cref="GenerationStatusHub"/>.</summary>
     public string RunId => _runId;
 
-    private void Changed() => PreviewChanged?.Invoke(Feed.Render());
+    /// <summary>Au plus ~5 mises à jour par seconde vers l'interface : le journal ne change que par action, et le rendu se lit une fois par intervalle.</summary>
+    private ChangeCoalescer? _coalescer;
+
+    private void Changed() => (_coalescer ??= new ChangeCoalescer(() => PreviewChanged?.Invoke(Feed.Render()), TimeSpan.FromMilliseconds(200))).Trigger();
 
     /// <summary>Un jeton annulé quand ce fournisseur échoue OU quand <paramref name="outer"/> l'est : pour interrompre l'attente de la publication.</summary>
     public CancellationTokenSource LinkTo(CancellationToken outer)
@@ -342,7 +345,7 @@ internal sealed class NativeBuildRun : IDisposable
         var lastStage = GenerationStage.Connecting;
         void OnSwitch(AiAccount account, string why)
         {
-            Feed.Note(FeedKind.Switch, $"Compte « {account.Label} » ({account.Provider}) indisponible : {why} → compte suivant");
+            Feed.Note(FeedKind.Switch, $"Compte {account.Provider} indisponible → compte suivant");
             Changed();
         }
         AiRuntime.AccountSwitched += OnSwitch;
@@ -370,7 +373,12 @@ internal sealed class NativeBuildRun : IDisposable
             if (outcome.Published)
             {
                 Log.Info(scan ? "Tâche native terminée." : $"Construction native : séance publiée ({outcome.ProviderLabel}){(outcome.Url is null ? "" : ", " + outcome.Url)}, durée {_duration.Elapsed:mm\\:ss}.");
-                if (scan) hub.Dismiss(_runId); else hub.Complete(_runId, outcome.Url);
+                if (scan) hub.Dismiss(_runId);
+                else
+                {
+                    hub.Complete(_runId, outcome.Url);
+                    ReadySound.PlayIfWanted();
+                }
                 _completed.TrySetResult(outcome);
                 return;
             }

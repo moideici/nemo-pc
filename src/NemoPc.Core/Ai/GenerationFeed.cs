@@ -3,58 +3,99 @@ using System.Text;
 
 namespace NemoPc.Core.Ai;
 
-public enum FeedKind { Info, Tool, Ok, Fail, Switch }
-
-public sealed record FeedEntry(DateTimeOffset At, FeedKind Kind, string Text);
+public enum FeedKind { Info, Tool, Ok, Fail, Switch, Model }
 
 /// <summary>
-/// Le « lecteur » de la génération : TOUT ce que fait l'assistant pendant qu'il construit une séance, ligne par ligne — qui construit (fournisseur, compte,
-/// modèle, effort), chaque outil appelé et son résultat (réussi ou refusé, avec le message), les bascules de compte ou de fournisseur, et le texte qu'il écrit
-/// en direct en dernier. Avant, l'élève ne voyait qu'un texte estompé : impossible de savoir si ça avançait, ce qui échouait, ni pourquoi. Pur : testable sans fenêtre.
-/// Chaque ligne commence par un symbole (→ outil, ✓ réussi, ✗ échec, ⇄ bascule, · information) que la fenêtre colore.
+/// Une ligne du journal. <paramref name="Running"/> : l'action a commencé et n'a pas fini ; sinon <paramref name="Duration"/> est sa durée réelle.
+/// <paramref name="Ok"/> : faux pour une action en échec (outil refusé, appel au modèle interrompu).
+/// </summary>
+public sealed record FeedEntry(int Id, DateTimeOffset At, FeedKind Kind, string Text, bool Running = false, TimeSpan? Duration = null, bool Ok = true)
+{
+    /// <summary>Le symbole de la ligne : → en cours, ✓ réussi, ✗ échec, ⇄ nouvel essai ou bascule, · information.</summary>
+    public char Symbol => Kind switch
+    {
+        FeedKind.Switch => '⇄',
+        FeedKind.Info => '·',
+        FeedKind.Fail => '✗',
+        FeedKind.Ok => '✓',
+        _ => Running ? '→' : Ok ? '✓' : '✗'
+    };
+
+    /// <summary>« 14:04:10 ✓ Lit un cours · 1,2 s » : début, symbole, nom, durée (une fois finie).</summary>
+    public string Line()
+    {
+        var time = At.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        return $"{time} {Symbol} {Text}{(Duration is { } d ? " · " + Seconds(d) : "")}";
+    }
+
+    internal static string Seconds(TimeSpan span) => span.TotalSeconds < 10 ? span.TotalSeconds.ToString("0.0", CultureInfo.GetCultureInfo("fr-FR")) + " s"
+        : span.TotalMinutes < 1 ? $"{(int)span.TotalSeconds} s" : $"{(int)span.TotalMinutes} min {span.Seconds:00} s";
+}
+
+/// <summary>
+/// Le journal de la génération : une ligne par action RÉELLE de l'agent, dans l'ordre où elle a eu lieu — appel d'un outil du serveur Nemo (début, fin, durée,
+/// réussi ou refusé), appel au modèle, nouvel essai ou bascule de compte ou de fournisseur. Rien n'est deviné : une ligne naît d'un événement observé
+/// (<see cref="AgentToolStarted"/>, <see cref="AgentModelStarted"/>…) et se termine par l'événement de fin du même appel. Ni texte du modèle, ni arguments, ni
+/// résultat d'outil : le journal ne contient aucun contenu de cours ni aucun jeton. Les fragments de texte (jetons) ne le touchent pas : il ne change que
+/// pour une action. Sûr entre fils, pur : testable sans fenêtre.
 /// </summary>
 public sealed class GenerationFeed
 {
     private readonly List<FeedEntry> _entries = [];
-    private readonly StreamPreview _live = new();
     private readonly Func<DateTimeOffset> _now;
     private readonly object _gate = new();
+    private int _version;
 
     public GenerationFeed(Func<DateTimeOffset>? now = null) => _now = now ?? (() => DateTimeOffset.Now);
 
     public IReadOnlyList<FeedEntry> Entries { get { lock (_gate) return _entries.ToList(); } }
 
+    /// <summary>Augmente à chaque ligne ajoutée ou terminée.</summary>
+    public int Version { get { lock (_gate) return _version; } }
+
+    /// <summary>Une information de l'app (connexion, nouvel essai, bascule, échec) : une ligne, sans durée.</summary>
     public void Note(FeedKind kind, string text)
     {
-        lock (_gate) _entries.Add(new FeedEntry(_now(), kind, Short(text, 300)));
+        lock (_gate) Append(kind, Short(text, 160));
     }
 
-    /// <summary>Un événement de l'agent : texte du modèle, arguments en cours d'écriture, outil lancé, outil fini.</summary>
-    public void Add(AgentEvent e)
+    /// <summary>Un événement de l'agent. Retourne vrai si le journal a changé (faux pour un fragment de texte : rien à redessiner).</summary>
+    public bool Add(AgentEvent e)
     {
         lock (_gate)
         {
             switch (e)
             {
-                case AgentText t: _live.AddText(t.Text); break;
-                case AgentNote n: _entries.Add(new FeedEntry(_now(), FeedKind.Info, Short(n.Text, 300))); break;
-                case AgentToolArgs a: _live.AddToolArgs(a.Name, a.Delta); break;
-                case AgentToolStarted s:
-                    _live.ToolStarted(s.Name, s.ArgumentsJson);
-                    _entries.Add(new FeedEntry(_now(), FeedKind.Tool, Describe(s.Name, s.ArgumentsJson)));
-                    break;
-                case AgentToolFinished f:
-                    var dry = f.ArgumentsJson is not null && PublishDetector.IsPublishTool(f.Name) && PublishDetector.IsDryRun(f.ArgumentsJson);
-                    var name = dry ? "Vérifie la séance (rien n'est publié)" : Label(f.Name);
-                    var verdict = f.Ok ? "fait" : dry ? "à corriger" : "refusé";
-                    _entries.Add(new FeedEntry(_now(), f.Ok ? FeedKind.Ok : FeedKind.Fail, $"{name} : {verdict}{Detail(f.Summary)}"));
-                    break;
+                case AgentModelStarted m: Append(FeedKind.Model, $"Appel au modèle ({m.Model})", running: true); return true;
+                case AgentModelFinished m: Finish(FeedKind.Model, $"Appel au modèle ({m.Model})", m.Ok); return true;
+                case AgentToolStarted s: Append(FeedKind.Tool, Describe(s.Name, s.ArgumentsJson), running: true); return true;
+                case AgentToolFinished f: Finish(FeedKind.Tool, Describe(f.Name, f.ArgumentsJson), f.Ok); return true;
+                default: return false; // texte, arguments en cours d'écriture, notes de garde : jamais dans le journal
             }
         }
     }
 
-    /// <summary>Le nom lisible d'un outil du serveur Nemo.</summary>
-    public static string Label(string tool) => tool switch
+    private void Append(FeedKind kind, string text, bool running = false)
+    {
+        _entries.Add(new FeedEntry(_entries.Count, _now(), kind, text, running));
+        _version++;
+    }
+
+    /// <summary>Termine la dernière action en cours de ce genre (les appels sont séquentiels) ; sans action ouverte, rien n'est inventé.</summary>
+    private void Finish(FeedKind kind, string text, bool ok)
+    {
+        for (var i = _entries.Count - 1; i >= 0; i--)
+        {
+            if (!_entries[i].Running || _entries[i].Kind != kind) continue;
+            var open = _entries[i];
+            _entries[i] = open with { Running = false, Ok = ok, Duration = _now() - open.At, Text = kind == FeedKind.Model ? open.Text : text };
+            _version++;
+            return;
+        }
+    }
+
+    /// <summary>Le nom lisible d'un outil du serveur Nemo (le nom brut si l'app ne le connaît pas : on ne le devine pas).</summary>
+    public static string Label(string tool, string? argumentsJson = null) => tool switch
     {
         "prepare" or "prepare_full_session" => "Prépare ta séance",
         "generate" => "Écrit un exercice",
@@ -68,48 +109,56 @@ public sealed class GenerationFeed
         "prepare_review_today" => "Prépare la révision du jour",
         "prepare_deep_dive" => "Prépare l'approfondissement",
         "prepare_restart" => "Prépare la reprise",
-        "prepare_exam_scan" => "Cherche tes contrôles",
-        "get_format_doc" => "Lit les règles d'un format d'exercice",
-        "publish_session" => "Publie la séance",
-        "edit_session_draft" => "Corrige les champs refusés",
-        "publish_exercise" => "Publie l'exercice",
+        "prepare_exam_scan" => "Prépare la recherche de contrôles",
+        "prepare_fiche" => "Prépare une fiche",
+        "get_format_doc" => "Lit les règles d'un format",
+        "publish_session" => PublishDetector.IsDryRun(argumentsJson) ? "Vérifie la séance" : "Publie la séance",
+        "edit_session_draft" => PublishDetector.IsDryRun(argumentsJson) || !HasProperty(argumentsJson, "dryRun") ? "Corrige le brouillon" : "Publie le brouillon",
+        "publish_exercise" => PublishDetector.IsDryRun(argumentsJson) ? "Vérifie l'exercice" : "Publie l'exercice",
+        "declare_exam" => "Déclare un contrôle",
         "finish_exam_scan" => "Termine la recherche de contrôles",
-        _ when tool.StartsWith("read_", StringComparison.Ordinal) => "Lit tes cours",
-        _ when tool.StartsWith("list_", StringComparison.Ordinal) => "Liste tes cours",
-        _ when tool.StartsWith("search_", StringComparison.Ordinal) => "Cherche dans tes manuels",
-        _ when tool.StartsWith("get_", StringComparison.Ordinal) => "Consulte tes données",
+        "list_class_courses" => "Liste les cours de la classe",
+        "read_class_course" => "Lit un cours de la classe",
+        "list_courses" => "Liste tes cours",
+        "read_course" => "Lit un de tes cours",
+        "list_manuals" => "Liste tes manuels",
+        "read_manual" => "Lit un manuel",
+        "search_manual" => "Cherche dans un manuel",
+        "list_mindmaps" => "Liste tes cartes mentales",
+        "read_mindmap" => "Lit une carte mentale",
+        "list_recent_course_changes" => "Liste les cours modifiés",
+        "list_recent_exercises" => "Liste tes derniers exercices",
+        "list_homework" => "Lit tes devoirs",
+        "get_homework_detail" => "Lit un devoir",
+        "get_agenda" => "Lit ton agenda",
+        "get_grades" => "Lit tes notes",
+        "get_profile" => "Lit ton profil",
+        "get_progression" => "Lit ta progression",
+        "get_stats" => "Lit tes statistiques",
+        "suggest_focus" => "Cherche tes priorités",
+        "suggest_daily_review" => "Cherche ce qui a été vu",
+        "wait_for_result" => "Attend ton résultat",
         _ => tool
     };
 
-    private static string Describe(string tool, string argumentsJson)
-    {
-        if (PublishDetector.IsPublishTool(tool) && PublishDetector.IsDryRun(argumentsJson)) return "Vérifie la séance (rien n'est publié)";
-        var label = Label(tool);
-        var step = ToolStepDescriber.Describe(tool, argumentsJson);
-        var detail = tool == "get_format_doc" || tool.StartsWith("read_", StringComparison.Ordinal) ? Short(argumentsJson.Replace("\"", "").Trim('{', '}'), 70) : "";
-        return detail.Length > 0 ? $"{label} ({detail})" : label + (step.Detail.Length > 0 && step.Detail != tool ? " · " + step.Detail : "");
-    }
+    private static string Describe(string tool, string? argumentsJson) => Label(tool, argumentsJson);
 
-    private static string Detail(string? summary) => string.IsNullOrWhiteSpace(summary) ? "" : " — " + Short(summary.Replace('\n', ' ').Trim(), 200);
+    private static bool HasProperty(string? json, string name)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try { using var doc = System.Text.Json.JsonDocument.Parse(json); return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty(name, out _); }
+        catch (System.Text.Json.JsonException) { return false; }
+    }
 
     private static string Short(string text, int max) => text.Length <= max ? text : text[..max] + "…";
 
-    private static string Symbol(FeedKind kind) => kind switch { FeedKind.Tool => "→", FeedKind.Ok => "✓", FeedKind.Fail => "✗", FeedKind.Switch => "⇄", _ => "·" };
-
-    /// <summary>Le journal complet, une ligne par entrée (« 14:04:10 → Prépare la séance complète »), puis ce que le modèle écrit en ce moment.</summary>
-    public string Render(int maxLiveChars = 3000)
+    /// <summary>Le journal complet, une ligne par action (« 14:04:10 ✓ Prépare la séance complète · 3,2 s »).</summary>
+    public string Render()
     {
         List<FeedEntry> entries;
-        string live;
-        lock (_gate)
-        {
-            entries = _entries.ToList();
-            live = _live.RenderForScreen(maxLiveChars).Trim();
-        }
+        lock (_gate) entries = _entries.ToList();
         var text = new StringBuilder();
-        foreach (var entry in entries)
-            text.Append(entry.At.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)).Append(' ').Append(Symbol(entry.Kind)).Append(' ').Append(entry.Text).Append('\n');
-        if (live.Length > 0) text.Append("\n… ").Append(live);
+        foreach (var entry in entries) text.Append(entry.Line()).Append('\n');
         return text.ToString().TrimEnd();
     }
 }

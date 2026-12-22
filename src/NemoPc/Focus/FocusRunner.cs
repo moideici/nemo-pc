@@ -346,6 +346,9 @@ internal sealed class FocusRunner
         }
     }
 
+    /// <summary>Un mode (école ou maison) est en cours.</summary>
+    public bool ModeActive => _activeMode is not null;
+
     private string FocusStatusText()
     {
         if (_activeMode is null) return "";

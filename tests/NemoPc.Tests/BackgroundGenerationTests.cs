@@ -697,10 +697,9 @@ public class GenerationStatusTests
         var feed = new GenerationFeed();
         feed.Add(new AgentToolStarted("publish_session", Fakes.Args(true)));
         feed.Add(new AgentToolFinished("publish_session", false, "Parcours refusé", Fakes.Args(true), Fakes.DryRunRefusal));
-        feed.Add(new AgentNote("« prepare_full_session » : résultat volumineux"));
         var text = feed.Render();
-        Assert.Contains("Vérifie la séance (rien n'est publié) : à corriger", text);
-        Assert.Contains("résultat volumineux", text);
+        Assert.Contains("✗ Vérifie la séance", text);
+        Assert.DoesNotContain("Publie la séance", text);
     }
 }
 
