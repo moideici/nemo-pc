@@ -8,12 +8,12 @@ namespace NemoPc;
 /// <summary>
 /// Le bouton « Installer » / « Mettre à jour » (revue du tour 2, C1 : plus d'outil de développeur) :
 /// <list type="number">
-/// <item>demande la dernière version au serveur Nemo avec le jeton du PC (GET /api/app/pc/latest) ;</item>
+/// <item>lit <c>latest.json</c> sur maj.moideici.tech (public, sans jeton) ;</item>
 /// <item>télécharge le zip publié par la CI, vérifie sa taille et son SHA-256, refuse une version plus ancienne, l'extrait ;</item>
 /// <item>lance le scripts\install.ps1 DU PAQUET VÉRIFIÉ avec -Source (sans gh) dans un PowerShell caché, puis l'app se ferme pour libérer ses fichiers.</item>
 /// </list>
 /// Le script revérifie chaque fichier contre manifest.json, garde l'ancienne version et la remet en place si la nouvelle ne démarre pas ; une fenêtre UAC
-/// n'apparaît que si le surveillant du blocage de sites change. Si le serveur ne propose rien (404/503) et que gh est installé (poste de développeur),
+/// n'apparaît que si le surveillant du blocage de sites change. Si rien n'est publié (404) et que gh est installé (poste de développeur),
 /// l'ancien chemin (dernier build CI par gh) reste disponible. L'élève confirme toujours.
 /// </summary>
 internal static class SelfUpdater
@@ -65,7 +65,7 @@ internal static class SelfUpdater
         ReleaseInfo release;
         try
         {
-            release = await ServerUpdate.GetLatestAsync(http, config.ServerUrl, config.Token, installed);
+            release = await ServerUpdate.GetLatestAsync(http);
         }
         catch (UpdateFailedException ex)
         {
@@ -88,9 +88,9 @@ internal static class SelfUpdater
         try
         {
             Directory.CreateDirectory(work);
-            var zip = Path.Combine(work, "nemo-pc-win-x64.zip");
+            var zip = Path.Combine(work, release.File);
             notify("Nemo : mise à jour", $"Téléchargement de la version {release.Version}…");
-            await ServerUpdate.DownloadVerifiedAsync(http, config.ServerUrl, config.Token, release, zip);
+            await ServerUpdate.DownloadVerifiedAsync(http, release, zip);
             Log.Info($"Mise à jour {release.Version} téléchargée, taille et SHA-256 vérifiés.");
             var package = ServerUpdate.ExtractPackage(zip, Path.Combine(work, "pkg"));
             var script = Path.Combine(package, "scripts", "install.ps1");
@@ -104,7 +104,7 @@ internal static class SelfUpdater
             // Sans fenêtre : le script tourne caché, revérifie chaque fichier, garde l'ancienne version et la remet en place si la nouvelle ne démarre pas ;
             // le résultat est annoncé au démarrage suivant (voir AnnounceResult).
             Process.Start(new ProcessStartInfo("powershell.exe", ServerUpdate.SourceArguments(script, package, installDir)) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = work });
-            Log.Info("Mise à jour lancée depuis le serveur : " + installDir);
+            Log.Info("Mise à jour lancée depuis maj.moideici.tech : " + installDir);
             return true;
         }
         catch (UpdateFailedException ex)

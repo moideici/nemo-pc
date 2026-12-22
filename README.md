@@ -164,7 +164,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   le PC (`GET /api/me/prefs`, `PrefsState`). Le **préavis** est dédoublonné avec le téléphone (`POST /api/notice/claim`, kind `warn` : le premier appareil qui
   réclame annonce, la pré-construction a lieu dans tous les cas).
 - **Relier sans copier le jeton** : Paramètres → « code de liaison » (affiché sur le site, valable 5 min, à usage unique) remplit l'adresse et le jeton.
-- **Mise à jour** : au lancement, l'app compare sa version (`version.txt`) à `GET /api/version` ; une notification et une carte de l'accueil préviennent
+- **Mise à jour** : au lancement, l'app compare sa version (`version.txt`) à `latest.json` de `maj.moideici.tech/nemo-pc` ; une notification et une carte de l'accueil préviennent
   (« Une mise à jour est prête » ou « Mise à jour nécessaire ») avec un bouton **Installer** qui fait tout, sans outil de développeur (voir
   [Mise à jour en un clic](#mise-à-jour-en-un-clic-16112026)). La version s'affiche en bas de la fenêtre principale.
 - **« Ce qu'on a vu aujourd'hui » (17/10/2026)** : sur l'accueil, le champ est **pré-rempli avec le cahier de texte** de tes profs (`GET /api/me/taught`, relu toutes les 5 min) ; tu le corriges
@@ -1079,21 +1079,23 @@ Le script crée aussi le raccourci **Nemo PC** du menu Démarrer.
 ### Mise à jour en un clic (16/11/2026)
 
 Revue du tour 2, C1 : l'élève bloqué par « Mise à jour nécessaire » n'a plus besoin de GitHub CLI.
-1. **CI** (`pc-build.yml`, job `publish`, `main` seulement) : le dossier construit (avec `manifest.json`) est compressé en `nemo-pc-win-x64.zip` et envoyé dans le
-   bucket R2 `nemo-releases` du serveur, avec `pc/<version>/release.json` (`version`, `sha256`, `size`) puis `pc/latest.json`. Le jeton Cloudflare
-   (secret `CLOUDFLARE_API_TOKEN`, conseillé : jeton R2 « Object Read & Write » limité à ce bucket, avec le secret `CLOUDFLARE_ACCOUNT_ID`) n'est donné qu'à l'étape d'envoi ; sans lui, rien n'est publié.
-2. **Bouton « Installer »** (`SelfUpdater.cs`, logique testée dans `NemoPc.Core/Api/ServerUpdate.cs`) : `GET /api/app/pc/latest` avec le jeton du PC ;
-   refuse une version qui n'est pas plus récente ; demande confirmation ; télécharge `GET /api/app/pc/download/<version>` dans
+1. **CI** (`pc-build.yml`, job `publish`, `main` seulement, jamais pour une PR) : le dossier construit (avec `manifest.json`) est compressé en `nemo-pc-<version>.zip` et
+   envoyé dans le seau R2 `maj-moideici` (`nemo-pc/`), le zip d'abord, puis `nemo-pc/latest.json` en dernier. Format (comme Bulle, plus `minimum` et `notes` facultatifs) :
+   `{ versionCode, versionName, file, sha256, size, minimum?, notes? }`, `versionCode` = n° de build ; `minimum` (version en dessous de laquelle l'app doit se mettre à jour)
+   et `notes` viennent de `maj.json` à la racine du dépôt (à changer à la main quand une version devient obligatoire). Le jeton Cloudflare
+   (secret `CLOUDFLARE_API_TOKEN`, conseillé : jeton R2 « Object Read & Write » limité au seau `maj-moideici`, avec `CLOUDFLARE_ACCOUNT_ID`) n'est donné qu'à l'étape d'envoi ; sans lui, rien n'est publié.
+2. **Bouton « Installer »** (`SelfUpdater.cs`, logique testée dans `NemoPc.Core/Api/ServerUpdate.cs`) : `GET https://maj.moideici.tech/nemo-pc/latest.json`, public, **sans jeton**
+   (« Mise à jour nécessaire » = version installée sous `minimum`) ; `file` doit être un simple nom `*.zip` ; refuse une version qui n'est pas plus récente ; demande confirmation ; télécharge `/nemo-pc/<file>` dans
    `%TEMP%\nemo-pc-update\<version>` en vérifiant **taille et SHA-256** (fichier effacé au moindre écart) ; extrait le zip (chemins hors du dossier refusés) ;
    lance le `scripts\install.ps1` **du paquet vérifié** avec `-Source` et `-Silent` (PowerShell caché), puis quitte. Refusé si une séance verrouillée commence pendant le téléchargement.
 3. **Le script** revérifie chaque fichier contre `manifest.json`, garde l'ancienne version (`.previous`) et la remet en place si la nouvelle ne démarre pas ;
    une fenêtre UAC n'apparaît que si le surveillant du blocage de sites change (modèle du 15/11 inchangé). Le résultat est annoncé au démarrage suivant.
-4. **Messages** : ni `gh`, ni `PowerShell`, ni `install.ps1` devant l'élève. Serveur injoignable, PC plus relié, trop de demandes : une phrase claire.
-   Si le serveur ne propose aucune version (404/503) et que `gh` est installé (poste de développeur), l'ancien chemin par `gh` est proposé ; sinon
+4. **Messages** : ni `gh`, ni `PowerShell`, ni `install.ps1` devant l'élève. Serveur de mises à jour injoignable : une phrase courte.
+   Si rien n'est publié (404) et que `gh` est installé (poste de développeur), l'ancien chemin par `gh` est proposé ; sinon
    « Demande à ton parent… ».
 
-Limites : le zip n'est pas signé Authenticode ; l'ancre de confiance est le serveur Nemo en HTTPS, joint avec le jeton du PC. Une app installée
-**avant** cette version garde l'ancien bouton (par `gh`) : la première mise à jour vers celle-ci se fait une fois avec `scripts\install.ps1`.
+Limites : le zip n'est pas signé Authenticode ; l'ancre de confiance est maj.moideici.tech en HTTPS (fichiers publics : taille et SHA-256 vérifiés, puis `manifest.json`). Une app installée
+**avant** cette version garde l'ancien bouton, qui passe par le serveur Nemo (`/api/app/pc/latest`, relayé vers maj jusqu'au 31/01/2027), et se met à jour normalement.
 
 **Mise à jour silencieuse et retour en arrière (06/11/2026, contrôle corrigé le 15/11/2026).** Avant de copier la nouvelle version, le script garde l'ancienne dans `<dossier d'installation>.previous`. Après le lancement, il vérifie que l'interface `NemoPc.exe` **lancée après l'installation** tourne encore 25 secondes plus tard (le surveillant n'est plus compté) ; sinon (ou si la copie échoue), il remet l'ancienne version en place, la relance et sort avec le code 3. Dans tous les cas il écrit `%LOCALAPPDATA%\NemoPc\update-result.json` (`ok`, `message`, `version`) : au démarrage suivant, l'app l'annonce par une notification (« Nemo PC est à jour » ou « Mise à jour annulée ») puis l'efface (`SelfUpdater.AnnounceResult`, logique pure `UpdateResult` dans `SelfUpdate.cs`, testée dans `SilentUpdateTests`). Lancé à la main, `install.ps1 -Silent` fait pareil sans fenêtre.
 

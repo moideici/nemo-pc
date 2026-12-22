@@ -3,8 +3,8 @@ name: Nemo PC
 # L'app PC n'est construite QUE ici (même règle que les APK de nemo-app, décision du 12/10/2026) : tests, puis
 # publication Release win-x64 (dépend du runtime .NET 9 Desktop installé sur le PC). scripts/install.ps1 installe
 # l'artefact du dernier build réussi de la branche par défaut et vérifie chaque fichier contre manifest.json.
-# Chaque build réussi de main est AUSSI publié dans le bucket R2 nemo-releases (job publish) : le bouton « Installer » de l'app
-# le télécharge depuis le serveur Nemo, sans gh (nemo-https, docs/mises-a-jour-apps.md).
+# Chaque build réussi de main est AUSSI publié sur maj.moideici.tech/nemo-pc (seau R2 maj-moideici, job publish) : le bouton « Installer »
+# de l'app le télécharge de là, sans jeton ni gh (format de latest.json : nemo-https, docs/mises-a-jour-apps.md).
 
 # Budget Actions (voir AGENTS.md, « Budget CI ») : le runner Windows compte DOUBLE (1 min de build = 2 min facturées). Donc :
 # seulement sur push de la branche par défaut et sur pull request (pas sur chaque branche), un nouveau push annule le passage
@@ -124,26 +124,31 @@ jobs:
           # Branche par défaut : 14 jours (l'installation prend le dernier build réussi de main) ; autres branches : 3 jours.
           retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
 
-  # Publication pour la mise à jour en un clic : main seulement, après un build vert. Le jeton Cloudflare n'est donné qu'à
-  # l'étape d'envoi (ni au build, ni aux tests, ni à l'installation de wrangler). Sans le secret, rien n'est publié et le
-  # workflow reste vert (un avertissement le dit). Jeton conseillé : R2 « Object Read & Write » limité au bucket nemo-releases.
+  # Publication pour la mise à jour en un clic : main seulement, après un build vert (jamais pour une pull request). Le jeton Cloudflare
+  # n'est donné qu'à l'étape d'envoi (ni au build, ni aux tests, ni à l'installation de wrangler). Sans le secret, rien n'est publié et le
+  # workflow reste vert (un avertissement le dit). Jeton conseillé : R2 « Object Read & Write » limité au seau maj-moideici, avec le
+  # secret CLOUDFLARE_ACCOUNT_ID. `minimum` et `notes` de latest.json viennent de maj.json, à la racine du dépôt.
   publish:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     concurrency:
       group: publish-pc
       cancel-in-progress: false
     steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
       - name: Secret présent ?
         id: secret
         env:
           HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
         run: |
           if [ "$HAS_TOKEN" != "true" ]; then
-            echo "::warning::Secret CLOUDFLARE_API_TOKEN absent : ce build n'est pas publié pour la mise à jour en un clic (voir nemo-https/docs/mises-a-jour-apps.md)."
+            echo "::warning::Secret CLOUDFLARE_API_TOKEN absent : ce build n'est pas publié sur maj.moideici.tech (voir nemo-https/docs/mises-a-jour-apps.md)."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -174,15 +179,24 @@ jobs:
         run: |
           set -euo pipefail
           test -f dist/NemoPc/manifest.json && test -f dist/NemoPc/NemoPc.exe && test -f dist/NemoPc/scripts/install.ps1
+          FILE="nemo-pc-$VERSION.zip"
           mkdir -p out
-          (cd dist/NemoPc && zip -q -r -X "$GITHUB_WORKSPACE/out/nemo-pc-win-x64.zip" .)
-          SHA=$(sha256sum out/nemo-pc-win-x64.zip | cut -d' ' -f1)
-          SIZE=$(stat -c %s out/nemo-pc-win-x64.zip)
-          node -e 'const [v,sha,size,commit]=process.argv.slice(1); process.stdout.write(JSON.stringify({version:v,sha256:sha,size:Number(size),file:"nemo-pc-win-x64.zip",commit,notes:"",publishedAt:new Date().toISOString()}))'             "$VERSION" "$SHA" "$SIZE" "$GITHUB_SHA" > out/release.json
-          cat out/release.json
+          (cd dist/NemoPc && zip -q -r -X "$GITHUB_WORKSPACE/out/$FILE" .)
+          SHA=$(sha256sum "out/$FILE" | cut -d' ' -f1)
+          SIZE=$(stat -c %s "out/$FILE")
+          node -e '
+            const fs = require("fs");
+            const [versionName, file, sha256, size] = process.argv.slice(1);
+            const extra = JSON.parse(fs.readFileSync("maj.json", "utf8"));
+            const out = { versionCode: Number(versionName.split(".").pop()), versionName, file, sha256, size: Number(size) };
+            if (extra.minimum) out.minimum = String(extra.minimum);
+            if (extra.notes) out.notes = String(extra.notes).slice(0, 200);
+            process.stdout.write(JSON.stringify(out));
+          ' "$VERSION" "$FILE" "$SHA" "$SIZE" > out/latest.json
+          cat out/latest.json
           echo "Version $VERSION : $SIZE octets, SHA-256 $SHA" >> "$GITHUB_STEP_SUMMARY"
 
-      # latest.json en DERNIER : une publication interrompue ne pointe jamais vers un fichier absent.
+      # Le zip d'abord, latest.json en DERNIER : une publication interrompue ne pointe jamais vers un fichier absent.
       - name: Upload to R2
         if: steps.secret.outputs.ok == 'true'
         env:
@@ -193,6 +207,5 @@ jobs:
           set -euo pipefail
           if [ -n "$CF_ACCOUNT" ]; then export CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT"; fi
           W="$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler"
-          "$W" r2 object put "nemo-releases/pc/$VERSION/nemo-pc-win-x64.zip" --file out/nemo-pc-win-x64.zip --content-type application/zip --remote
-          "$W" r2 object put "nemo-releases/pc/$VERSION/release.json" --file out/release.json --content-type application/json --remote
-          "$W" r2 object put "nemo-releases/pc/latest.json" --file out/release.json --content-type application/json --remote
+          "$W" r2 object put "maj-moideici/nemo-pc/nemo-pc-$VERSION.zip" --file "out/nemo-pc-$VERSION.zip" --content-type application/zip --remote
+          "$W" r2 object put "maj-moideici/nemo-pc/latest.json" --file out/latest.json --content-type application/json --remote

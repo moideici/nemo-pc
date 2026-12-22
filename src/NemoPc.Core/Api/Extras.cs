@@ -71,7 +71,7 @@ public sealed record SharedPrefs(Comfort Comfort, QuietHours Quiet)
 
 public enum UpdateStatus { Ok, Update, Required }
 
-/// <summary>Compare la version installée (« 0.1.4 » ou le contenu de version.txt « 0.1.4 ff54395… ») à ce que le serveur publie (GET /api/version).</summary>
+/// <summary>Compare la version installée (« 0.1.4 » ou le contenu de version.txt « 0.1.4 ff54395… ») à latest.json de maj.moideici.tech/nemo-pc.</summary>
 public static class VersionCheck
 {
     public static int Compare(string? a, string? b)
@@ -87,23 +87,12 @@ public static class VersionCheck
         return 0;
     }
 
-    public static UpdateStatus Status(string? installed, string? versionsJson)
+    /// <summary>Que dire à cette version installée ? « Required » sous le <c>minimum</c> de latest.json, « Update » sous la dernière version publiée.</summary>
+    public static UpdateStatus Status(string? installed, ReleaseInfo? latest)
     {
-        if (string.IsNullOrWhiteSpace(installed) || string.IsNullOrWhiteSpace(versionsJson)) return UpdateStatus.Ok;
-        try
-        {
-            using var doc = JsonDocument.Parse(versionsJson);
-            if (!doc.RootElement.TryGetProperty("versions", out var versions) || !versions.TryGetProperty("pc", out var pc)) return UpdateStatus.Ok;
-            var minimum = pc.TryGetProperty("minimum", out var m) ? m.GetString() : null;
-            var latest = pc.TryGetProperty("latest", out var l) ? l.GetString() : null;
-            if (!string.IsNullOrEmpty(minimum) && Compare(installed, minimum) < 0) return UpdateStatus.Required;
-            if (!string.IsNullOrEmpty(latest) && Compare(installed, latest) < 0) return UpdateStatus.Update;
-            return UpdateStatus.Ok;
-        }
-        catch (JsonException)
-        {
-            return UpdateStatus.Ok;
-        }
+        if (string.IsNullOrWhiteSpace(installed) || latest is null) return UpdateStatus.Ok;
+        if (!string.IsNullOrEmpty(latest.Minimum) && Compare(installed, latest.Minimum) < 0) return UpdateStatus.Required;
+        return Compare(installed, latest.Version) < 0 ? UpdateStatus.Update : UpdateStatus.Ok;
     }
 
     /// <summary>La version installée : « 0.1.4 » lue dans version.txt (« 0.1.4 ff54395… »), ou null (build local sans version.txt).</summary>
@@ -152,18 +141,5 @@ public static class LinkCode
         if (string.IsNullOrWhiteSpace(token)) throw new NemoApiException(-1, "Réponse sans jeton.");
         var server = doc.RootElement.TryGetProperty("server", out var s) ? AppConfig.NormalizeServerUrl(s.GetString(), allowHttp: baseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) : null;
         return (server ?? baseUrl, token);
-    }
-
-    /// <summary>Les versions publiées (GET /api/version, public : aucun jeton). Texte JSON brut, ou null si le serveur ne répond pas.</summary>
-    public static async Task<string?> GetVersionsJsonAsync(HttpClient http, string serverUrl, CancellationToken ct = default)
-    {
-        try
-        {
-            return await http.GetStringAsync($"{serverUrl.TrimEnd('/')}/api/version", ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            return null;
-        }
     }
 }
