@@ -795,11 +795,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
 - **Fin de session hors ligne** : le résultat est enregistré dans la file d'envoi de la page et signalé à l'app tout de
   suite (`localResult`) ; le PC se libère seulement quand le serveur confirme la fin (plus de libération au bout de 45 s :
   hors ligne, le verrou tient jusqu'à l'heure de fin). Un arrêt volontaire (« Terminer maintenant ») ne libère jamais rien.
-- **À la fin d'une session menée jusqu'au bout, Claude est à un clic** : « Retour à Claude » ouvre la conversation qui a
-  construit la session si elle est connue (c'est là que Claude reçoit le résultat et débriefe), sinon une nouvelle
-  conversation (même profil WebView2 que le verrou, donc déjà connectée). Une session finie sur un AUTRE PC (verrou
-  partagé) ouvre Claude directement, comme avant. Jamais quand le créneau se termine simplement ou que la page était
-  inaccessible.
+- **Une séance finie ne se ferme jamais (22/12/2026)** : à la fin (résultat confirmé, finie ici, finie sur un autre appareil, créneau ou temps écoulé), un éventuel blocage se lève (bail rendu, écrans libérés, sites débloqués) et la page de fin reste affichée telle quelle jusqu'à ce que l'élève ferme la fenêtre ; sans verrou, ce n'est qu'une fenêtre normale. Rien ne s'ouvre tout seul (ni Claude ni ChatGPT : « Retour à… » reste un clic), pas de retour forcé à l'accueil. Finie sur un autre appareil : ce PC se débloque sans fermer la page en cours (avant, `End()` la fermait). Fenêtre libre : l'expiration du temps ne la ferme plus si la séance est finie. Règles dans `EndOfSessionPolicy` (testées).
 - Une session **déjà traitée** ne reverrouille pas automatiquement (même après un redémarrage de l'app) ; un créneau presque fini
   (moins de 5 min par défaut, réglage `minRemainingToStartMinutes`) n'est pas rattrapé au réveil du PC.
 - Si le verrou échoue (page inaccessible, exception avant ou pendant la pose), la séance s'ouvre **tout de suite sans verrou** avec le contenu déjà connu, sinon la réserve hors ligne ; sans contenu, « Nemo ne répond pas » avec « Réessayer » (`SessionFallback`), jamais une annulation muette.

@@ -1380,14 +1380,10 @@ internal sealed class SessionRunner
                     LockEnd.AuthorityLost => "Verrou levé : ta séance continue.",
                     _ => "Fin du créneau."
                 });
-            // Session menée jusqu'au bout : on ouvre Claude (comme l'app Android, qui y ramène après un résultat) — c'est
-            // là que Claude reçoit le résultat et débriefe. Jamais quand le créneau s'est simplement terminé ou que la page
-            // était inaccessible : l'élève n'a alors rien à y retrouver.
+            // Séance menée jusqu'au bout : la page de fin reste affichée, rien ne s'ouvre tout seul (ni Claude ni ChatGPT) ;
+            // « Retour à… » reste un clic de l'élève.
             if (end == LockEnd.Completed)
             {
-                // Finie sur CE PC : la page de résultats est restée ouverte, c'est son « Retour à Claude » qui y mène
-                // (avant, Claude s'ouvrait aussitôt par-dessus et le bilan n'était jamais lu). Finie ailleurs : comme avant.
-                if (!_lock.ResultsShown) _ = OpenClaudeAfterSessionAsync(_lock.ClaudeConversationUrl);
                 // Verrou partagé (voir pcLink.js) : les AUTRES PC encore verrouillés sur cette même session se
                 // libèrent à leur prochain sync — sans effet si aucun verrou partagé n'existait pour elle.
                 _ = CompleteSharedLockAsync(session.Id);
@@ -1879,6 +1875,7 @@ internal sealed class SessionRunner
             _freeWindows--;
         }
         var timeExpired = false;
+        var sessionFinished = false; // résultat final reçu : la fenêtre ne se ferme plus d'elle-même
         var exerciseClock = new System.Diagnostics.Stopwatch();
         var exerciseBudget = TimeSpan.FromMinutes(minutes);
         DateTimeOffset? exerciseDeadline = null;
@@ -1888,6 +1885,8 @@ internal sealed class SessionRunner
             if (exerciseClock.Elapsed < exerciseBudget && DateTimeOffset.Now < exerciseDeadline) return;
             exerciseTimer.Stop();
             timeExpired = true;
+            // Séance déjà finie : le bilan reste à l'écran jusqu'à ce que l'élève ferme la fenêtre.
+            if (!EndOfSessionPolicy.CloseFreeWindowOnExpiry(sessionFinished)) return;
             _tray.Notify("Séance terminée", "Temps écoulé. Tes réponses sont gardées.");
             window.Close();
         };
@@ -2128,6 +2127,7 @@ internal sealed class SessionRunner
 
         window.ResultPosted += result =>
         {
+            if (result.Completed != false) sessionFinished = true;
             var restartReason = result.Completed == false ? BuildReason.EarlyStopRestart : BuildReason.CompletionRestart;
             onRestart = () => _ = EnterBuildAsync(restartReason);
             window.ShowNotice(
@@ -2315,36 +2315,6 @@ internal sealed class SessionRunner
             _gptSetupWindow?.Close();
             Log.Error("Ajout de Nemo à ChatGPT impossible", ex);
             _tray.Notify("Nemo", UserMessage.Sentence("Impossible d'ajouter Nemo à ChatGPT", ex));
-        }
-    }
-
-    /// <summary>
-    /// Fin de session (l'élève est allé jusqu'au bout) : ouvre Claude. La conversation qui a construit la session si on la
-    /// connaît (Claude y reçoit le résultat et débriefe : erreurs, explications), sinon une nouvelle conversation. Fenêtre
-    /// ordinaire — même profil WebView2 que le verrou, donc déjà connectée à claude.ai (voir
-    /// <see cref="ConnectClaudeAsync"/>) — jamais de verrou.
-    /// </summary>
-    private async Task OpenClaudeAfterSessionAsync(string? conversationUrl)
-    {
-        var assistant = AssistantSite.Current;
-        try
-        {
-            var url = conversationUrl ?? assistant.NewChatUrl;
-            var window = new LockWindow(locked: false, $"Nemo — {assistant.Label}") { RestrictNavigation = false, AllowClose = true };
-            EnableAssistantExerciseLinks(window);
-            window.Show(); // WebView2 ne s'initialise que dans une fenêtre déjà affichée
-            window.Activate();
-            NativeMethods.ForceForeground(window.Handle);
-            await window.InitializeAsync(assistant.Host);
-            window.Navigate(url);
-            Log.Info(conversationUrl is null
-                ? $"Séance terminée : {assistant.Label} ouvert (nouvelle conversation)."
-                : $"Séance terminée : conversation {assistant.Label} rouverte.");
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Ouverture de Claude après la session impossible", ex);
-            _tray.Notify("Nemo", UserMessage.Sentence($"Impossible d'ouvrir {assistant.Label}", ex));
         }
     }
 
