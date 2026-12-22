@@ -82,6 +82,9 @@ internal static class Charte
     public static Color Corail => Neutral;
     public static Color Vert => Neutral;
     public static Color Rose => Neutral;
+    /// <summary>Le rose de Phiby (charte V1 du site, <c>--pink: #FF99C1</c>), le même en clair et en sombre : le texte dessus est TOUJOURS l'encre fixe (9,1:1). Réservé aux
+    /// traits, aux pastilles et aux cartes de Phiby dont le texte est à l'encre fixe ; le reste de l'app reste neutre.</summary>
+    public static Color PhibyRose => RoseFluo;
     public static Color Ciel => Neutral;
     public static Color EncreFixe => Ink;
     /// <summary>La bulle du logo : le corail de la marque, dans tous les modes.</summary>
@@ -147,6 +150,13 @@ internal static class Charte
     public static Brush MutedBrush => B(Muted);
     public static Brush ActionBrush => B(Action);
     public static Brush FixedInkBrush => B(EncreFixe);
+    /// <summary>Le texte à poser sur un fond <paramref name="fill"/> : l'encre sombre de la charte (#11161F) sur un fond clair (le rose de Phiby, en clair comme en sombre : 9,1:1),
+    /// l'encre du thème sur un fond sombre. « EncreFixe » suit le thème : en sombre elle est CLAIRE, donc illisible sur un fond rose.</summary>
+    public static Brush InkOn(Color fill)
+    {
+        var luma = (0.2126 * fill.R + 0.7152 * fill.G + 0.0722 * fill.B) / 255.0;
+        return luma > 0.5 ? B(Hex("#11161F")) : FixedInkBrush;
+    }
 
     // ---- Polices -------------------------------------------------------------------------------------------------
 

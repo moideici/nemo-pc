@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-12-22-blocage-un-interrupteur-phiby-rose",
+    "date": "2026-12-22",
+    "title": "Un seul interrupteur de blocage, et Phiby retrouve son rose",
+    "highlights": [
+      { "icon": "●", "title": "Bloquer le PC pendant mes séances", "text": "Un seul interrupteur, dans Blocage des distractions et sur le site (Moi, Planning). Allumé d'un côté, allumé de l'autre. Éteint par défaut." },
+      { "icon": "●", "title": "Même règle de sécurité", "text": "30 minutes au plus. Si le blocage ne peut pas se poser, ta séance s'ouvre quand même." },
+      { "icon": "●", "title": "Phiby en rose", "text": "L'en-tête, ta bulle, le bouton d'envoi et les liens retrouvent le rose de Phiby, en clair et en sombre." }
+    ]
+  },
+  {
     "id": "2026-12-22-generation-fluide",
     "date": "2026-12-22",
     "title": "Une génération plus claire",

@@ -65,6 +65,7 @@ internal static class UiPreview
             "toast" => FocusToast.ForPreview(school: true, ending: false),
             "toastend" => FocusToast.ForPreview(school: false, ending: true),
             "apparence" => BuildPage("Aperçu — apparence", AppearanceSettingsUi.Build(() => { })),
+            "blocage" => BuildPage("Aperçu — blocage des séances", HomeWindow.SessionLockPanel(() => Environment.GetEnvironmentVariable("NEMO_PREVIEW_LOCK") == "on", _ => Task.FromResult<(bool, string?)>((true, null)))),
             "phibypage" => BuildPage("Aperçu — page Phiby", AiSettingsUi.PhibyPage(() => { }, () => { })),
             "ia" => BuildPage("Aperçu — réglages IA", BuildIaSettings()),
             "migration" => new MigrationWindow(),

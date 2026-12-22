@@ -265,13 +265,13 @@ public class NemoApiClientTests
     }
 
     [Fact]
-    public async Task Sync_d_un_serveur_qui_ne_dit_rien_du_verrouillage_garde_le_comportement_d_avant()
+    public async Task Sync_d_un_serveur_qui_ne_dit_rien_du_verrouillage_laisse_le_verrou_eteint()
     {
-        // Sans lockEnabled dans la réponse : verrouillage actif, pas de pause (jamais une désactivation par défaut).
+        // Sans lockEnabled dans la réponse : verrou éteint (facultatif, éteint par défaut), pas de pause.
         var (client, _) = Make(_ => Json(HttpStatusCode.OK, """{"serverTime":"2026-09-28T15:25:00.000Z"}"""));
         var response = await client.SyncAsync("idle", "0.1.0");
 
-        Assert.True(response.LockEnabled);
+        Assert.False(response.LockEnabled);
         Assert.Null(response.PausedUntil);
         Assert.Null(response.Request);
     }
@@ -357,13 +357,37 @@ public class NemoApiClientTests
     }
 
     [Fact]
-    public async Task PlanConfig_d_un_serveur_sans_ces_champs_garde_le_verrouillage_actif()
+    public async Task PlanConfig_d_un_serveur_sans_ces_champs_laisse_le_verrou_eteint()
     {
         var (client, _) = Make(_ => Json(HttpStatusCode.OK,
             """{"settings":{"warnLeadMinutes":5,"minRemainingToStartMinutes":5,"lockMaxDurationMinutes":95,"planTrustMaxAgeHours":24,"timetableReliableMaxAgeHours":48}}"""));
         var settings = (await client.GetPlanConfigAsync()).Settings;
 
-        Assert.True(settings.LockEnabled);
+        Assert.False(settings.LockEnabled); // facultatif et éteint par défaut (contrats §1)
         Assert.Null(settings.PausedUntil);
+    }
+
+    [Fact]
+    public async Task SetLockEnabled_allume_envoie_le_seul_reglage_et_leve_la_suspension()
+    {
+        var (client, handler) = Make(_ => Json(HttpStatusCode.OK, """{"settings":{"lockEnabled":true,"pausedUntil":null}}"""));
+        var settings = (await client.SetLockEnabledAsync(true)).Settings;
+
+        var call = Assert.Single(handler.Calls);
+        Assert.Equal(HttpMethod.Put, call.Method);
+        Assert.Equal("https://nemo.test/api/plan/config", call.Url);
+        Assert.Equal("""{"settings":{"lockEnabled":true,"pausedUntil":null}}""", call.Body);
+        Assert.True(settings.LockEnabled);
+    }
+
+    [Fact]
+    public async Task SetLockEnabled_eteint_sans_toucher_a_la_suspension_et_dit_le_refus_du_serveur()
+    {
+        var (client, handler) = Make(_ => Json(HttpStatusCode.BadRequest, """{"error":"Le PC est verrouillé en ce moment : attends la fin de la session."}"""));
+        var ex = await Assert.ThrowsAsync<NemoApiException>(() => client.SetLockEnabledAsync(false));
+
+        Assert.Equal("""{"settings":{"lockEnabled":false}}""", Assert.Single(handler.Calls).Body);
+        Assert.Equal(400, ex.Status);
+        Assert.Contains("verrouillé en ce moment", ex.Message);
     }
 }

@@ -361,14 +361,14 @@ internal static class AiSettingsUi
                                  "(seulement ce que tu autorises) et te répond avec la posture du prof de la matière. Par défaut il ne fait que lire. Tu peux l'autoriser à modifier un fichier de ton dossier " +
                                  "(tu acceptes chaque modification) ou à piloter la souris et le clavier (Échap ou un coup de souris l'arrête). Avec « Internet », il cherche et lit des pages " +
                                  "dans une visionneuse à côté du panneau, sous tes yeux, et peut y cliquer si tu coches « Piloter des pages » (jamais pendant une séance verrouillée).", muted: false);
-        text.Foreground = Charte.FixedInkBrush;
+        text.Foreground = Charte.InkOn(Charte.PhibyRose);
         intro.Children.Add(text);
         var open = Charte.MakeButton("Ouvrir Phiby maintenant", ButtonKind.Primary);
         open.Margin = new Thickness(0, 14, 0, 0);
         open.HorizontalAlignment = HorizontalAlignment.Left;
         open.Click += (_, _) => openPhiby();
         intro.Children.Add(open);
-        page.Children.Add(Ui.Panel("Phiby, ton compagnon", null, intro, Charte.Rose));
+        page.Children.Add(Ui.Panel("Phiby, ton compagnon", null, intro, Charte.PhibyRose));
 
         // Raccourci (capture de la combinaison, conflits vérifiés) puis réglages de la fenêtre
         page.Children.Add(Ui.Panel("Raccourci", null, PhibyWindowSettingsUi.ShortcutPanel(prefs)));
@@ -406,7 +406,7 @@ internal static class AiSettingsUi
             FillModels(picked, null);
             BuildEffort(picked);
             SaveDefaults();
-        }, Charte.Rose);
+        }, Charte.PhibyRose);
         var defaults = new StackPanel();
         defaults.Children.Add(Ui.Hint("Ce que Phiby utilise à chaque ouverture. Tu peux le changer à la volée dans le panneau, pendant que tu tapes ta question. ✕ = pas de compte connecté.", 0));
         ((TextBlock)defaults.Children[0]).Margin = new Thickness(0, 0, 0, 10);
@@ -425,7 +425,7 @@ internal static class AiSettingsUi
         var styleBox = new StackPanel();
         var styles = new[] { TeachingStyle.Balanced, TeachingStyle.Guide, TeachingStyle.Direct };
         styleBox.Children.Add(Ui.Segmented(["Entre-deux", "Étape par étape", "Direct"], Math.Max(0, Array.IndexOf(styles, prefs.Style)),
-            i => AiRuntime.Update(p => p with { Phiby = p.Phiby with { Style = styles[i] } }), Charte.Rose));
+            i => AiRuntime.Update(p => p with { Phiby = p.Phiby with { Style = styles[i] } }), Charte.PhibyRose));
         styleBox.Children.Add(Ui.Hint("Entre-deux : étape par étape, sauf si tu forces. « Je force » : le bouton « Donne la réponse » du panneau, ou tes mots (« donne-moi la réponse »).", 0));
         page.Children.Add(Ui.Panel("Comment le prof t'aide", null, styleBox));
 

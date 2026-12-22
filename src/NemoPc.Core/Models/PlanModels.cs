@@ -144,9 +144,9 @@ public sealed record PlanClientSettings
     public int PlanTrustMaxAgeHours { get; init; }
     public int TimetableReliableMaxAgeHours { get; init; }
 
-    /// <summary>Interrupteur « Verrouiller le PC pendant les sessions » de /planning. Vrai si le serveur ne le dit
-    /// pas (ancien serveur) : sans information, on garde le comportement d'avant.</summary>
-    public bool LockEnabled { get; init; } = true;
+    /// <summary>L'interrupteur « Bloquer le PC pendant mes séances » (site, Moi et Planning) : LE réglage, le serveur décide. Faux si le
+    /// serveur ne le dit pas : le verrou est facultatif et éteint par défaut (contrats §1).</summary>
+    public bool LockEnabled { get; init; }
 
     /// <summary>Verrouillage suspendu jusqu'à cet instant (null = pas de pause). Voir <c>SchedulerOptions.PausedUntil</c>.</summary>
     public DateTimeOffset? PausedUntil { get; init; }
@@ -194,7 +194,7 @@ public sealed record ActiveLockInfo
 public sealed record PcSyncResponse
 {
     public DateTimeOffset ServerTime { get; init; }
-    public bool LockEnabled { get; init; } = true;
+    public bool LockEnabled { get; init; }
     public DateTimeOffset? PausedUntil { get; init; }
     public RemoteStartRequest? Request { get; init; }
     /// <summary>Verrou partagé entre plusieurs PC (voir <see cref="ActiveLockInfo"/>) : null si aucun n'est actif.</summary>
