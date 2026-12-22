@@ -1,3 +1,4 @@
+using NemoPc.Core.Ai;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using NemoPc.Core.Api;
@@ -95,7 +96,7 @@ internal sealed class LockController
         LockClock? clock = null,
         Func<Action<string>, IDisposable>? watchPendingPreview = null,
         Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>>? waitForSlotAsync = null,
-        Func<bool>? lockAuthorized = null, Action? onReleased = null)
+        Func<bool>? lockAuthorized = null, Action? onReleased = null, Action? cancelPendingBuild = null)
     {
         // Horloge du verrou : monotone (changer l'heure de Windows ne le raccourcit pas), ancrée sur l'heure du serveur si elle est connue.
         clock ??= new LockClock(DateTimeOffset.Now);
@@ -486,7 +487,7 @@ internal sealed class LockController
 
         var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
 
-        async Task EnterBuildPhaseAsync(BuildReason reason, bool forceSite = false)
+        async Task EnterBuildPhaseAsync(BuildReason reason, bool forceSite = false, string? prefer = null, AssistantSite? site = null)
         {
             if (done.Task.IsCompleted) return;
             activeBuild?.Cancel();
@@ -505,12 +506,34 @@ internal sealed class LockController
 
                 // Fournisseur natif choisi et prêt : le modèle construit la session sans le site de l'assistant (aucune page claude.ai à l'écran).
                 // S'il échoue, on retombe tout de suite sur le site : le PC ne reste jamais devant un écran d'attente pour rien.
-                using var native = forceSite ? null : NativeBuildRun.TryStart(prompt, background: false, slot: slotBound ? session.Session.Id : null, title: $"Séance de {session.Session.StartsAt.ToLocalTime():HH:mm}");
+                using var native = forceSite ? null : NativeBuildRun.TryStart(prompt, background: false, slot: slotBound ? session.Session.Id : null, title: $"Séance de {session.Session.StartsAt.ToLocalTime():HH:mm}", prefer: prefer);
+
+                // « Changer de fournisseur » : arrête proprement la construction (rien de publié à moitié, pas de doublon), puis relance la même séance (même créneau) avec l'autre.
+                var switching = false;
+                Action<string> onSwitch = id =>
+                {
+                    if (switching || AiProviders.Find(id) is not { } target) return;
+                    switching = true;
+                    _ = SwitchAsync(target);
+                };
+                async Task SwitchAsync(ProviderInfo target)
+                {
+                    if (native is not null && await ProviderSwitch.StopAsync(native, () => NativeBuildRun.ProbeAsync(waitForBuilt, since)) is { Kind: SwitchKind.AlreadyPublished })
+                    {
+                        switching = false; // la séance existe : le suivi en cours l'ouvre, rien à relancer
+                        return;
+                    }
+                    if (done.Task.IsCompleted) return;
+                    // Sous verrou seul Claude (site) peut s'ouvrir : la liste ne propose pas ChatGPT (site) dans ce cas.
+                    _ = EnterBuildPhaseAsync(reason, forceSite: !target.IsNative, prefer: target.IsNative ? target.Id : null, site: target.Id == AiProviders.ChatGptWeb ? AssistantSite.ChatGpt : AssistantSite.Claude);
+                }
+                main.ProviderSwitchRequested += onSwitch;
+                using var switchHook = new Unsubscribe(() => main.ProviderSwitchRequested -= onSwitch);
+                if (native is null) main.SetGenerationSource(() => (main.Assistant.Id == AssistantSite.ChatGpt.Id ? AiProviders.ChatGptWeb : AiProviders.ClaudeWeb, main.Assistant.Label));
                 if (native is not null)
                 {
                     main.ShowGenerationWaiting();
-                    Action giveUp = native.GiveUp;
-                    main.AssistantInsteadRequested += giveUp;
+                    main.SetGenerationSource(() => (native.ProviderId, native.ShortLabel));
                     // Le texte que le modèle écrit s'affiche en direct derrière l'écran d'attente (avant, rien n'était branché sous verrou).
                     native.PreviewChanged += text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => main.SetGenerationPreview(text));
                     using var nativeProgress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), label: native.ProviderLabel);
@@ -522,10 +545,6 @@ internal sealed class LockController
                     catch (OperationCanceledException)
                     {
                         if (attempt.IsCancellationRequested) return; // fin de créneau pendant la construction
-                    }
-                    finally
-                    {
-                        main.AssistantInsteadRequested -= giveUp;
                     }
                     if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
                     if (url is null)
@@ -540,7 +559,9 @@ internal sealed class LockController
                 {
                     main.HideGenerationWaiting(); // l'aperçu d'une pré-construction native échouée ne doit pas recouvrir le site
                     // Repli par le site : toujours Claude (le connecteur Nemo y marche, y compris en offre gratuite ; sur ChatGPT gratuit il est indisponible).
-                    if ((native is not null || forceSite) && main.Assistant.Id != AssistantSite.Claude.Id) main.UseAssistant(AssistantSite.Claude);
+                    var siteChoice = forceSite ? site ?? AssistantSite.Claude : AssistantSite.Claude;
+                    if ((native is not null || forceSite) && main.Assistant.Id != siteChoice.Id) main.UseAssistant(siteChoice);
+                    main.SetGenerationSource(() => (main.Assistant.Id == AssistantSite.ChatGpt.Id ? AiProviders.ChatGptWeb : AiProviders.ClaudeWeb, main.Assistant.Label));
                     main.SetAllowedHost(main.Assistant.Host);
                     main.ShowNotice($"{(native?.Failure is { } nativeFailure ? $"{native.ProviderLabel} : {nativeFailure.Brief}. " : "")}Ouverture de {main.Assistant.Label} pour préparer ta séance…", null, false);
                     since = DateTimeOffset.Now;
@@ -613,13 +634,14 @@ internal sealed class LockController
             if (done.Task.IsCompleted) return;
 
             // Pré-construction native en cours : dès que le modèle écrit, l'écran d'attente avec le texte en direct remplace la page d'attente.
-            Action siteInstead = () =>
+            Action<string> switchProvider = id =>
             {
-                if (done.Task.IsCompleted || abandoned) return;
+                if (done.Task.IsCompleted || abandoned || AiProviders.Find(id) is not { } target) return;
                 abandoned = true;
-                _ = EnterBuildPhaseAsync(BuildReason.Scheduled, forceSite: true);
+                cancelPendingBuild?.Invoke(); // la pré-construction s'arrête (son annulation passe par le même chemin propre) avant la relance
+                _ = EnterBuildPhaseAsync(BuildReason.Scheduled, forceSite: !target.IsNative, prefer: target.IsNative ? target.Id : null, site: target.Id == AiProviders.ChatGptWeb ? AssistantSite.ChatGpt : AssistantSite.Claude);
             };
-            main.AssistantInsteadRequested += siteInstead;
+            main.ProviderSwitchRequested += switchProvider;
             using var previewWatch = watchPendingPreview?.Invoke(text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
             {
                 if (done.Task.IsCompleted || abandoned) return;
@@ -641,7 +663,7 @@ internal sealed class LockController
                 Log.Warn("Construction en arrière-plan en échec, repli sur la construction normale : " + ex.Message);
                 url = null;
             }
-            main.AssistantInsteadRequested -= siteInstead;
+            main.ProviderSwitchRequested -= switchProvider;
             if (done.Task.IsCompleted || abandoned) return;
             if (url is null)
             {

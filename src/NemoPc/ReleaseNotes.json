@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-22-choix-fournisseur",
+    "date": "2026-12-22",
+    "title": "Tu choisis qui prépare ta séance",
+    "highlights": [
+      { "icon": "●", "title": "Changer de fournisseur", "text": "Pendant que ta séance se prépare, choisis un autre fournisseur : Nemo arrête le premier et relance la même séance. « Toujours celui-ci » le garde pour les prochaines. Le journal passe aussi dans la police de l'app." }
+    ]
+  },
+  {
     "id": "2026-12-22-blocage-un-interrupteur-phiby-rose",
     "date": "2026-12-22",
     "title": "Un seul interrupteur de blocage, et Phiby retrouve son rose",

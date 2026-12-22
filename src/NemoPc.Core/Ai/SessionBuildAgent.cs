@@ -82,6 +82,11 @@ public static class SessionBuildAgent
                 if (scan ? doneByTool : guarded.Published) break;
             }
         }
+        catch (OperationCanceledException) when (!scan && guarded.Published)
+        {
+            // Annulée juste après la publication (changement de fournisseur) : la séance existe, on la rend au lieu de la perdre.
+            return new Result(true, null, guarded.PublishedUrl, null, nudges);
+        }
         catch (LlmException ex)
         {
             return Finish(scan ? doneByTool : guarded.Published, guarded, BuildFailure.FromLlm(ex), ex.Message, nudges);
