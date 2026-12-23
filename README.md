@@ -165,7 +165,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   le PC (`GET /api/me/prefs`, `PrefsState`). Le **préavis** est dédoublonné avec le téléphone (`POST /api/notice/claim`, kind `warn` : le premier appareil qui
   réclame annonce, la pré-construction a lieu dans tous les cas).
 - **Relier sans copier le jeton** : Paramètres → « code de liaison » (affiché sur le site, valable 5 min, à usage unique) remplit l'adresse et le jeton.
-- **Mise à jour** : au lancement, l'app compare sa version (`version.txt`) à `latest.json` de `maj.moideici.tech/nemo-pc` ; une notification et une carte de l'accueil préviennent
+- **Mise à jour** : au lancement puis toutes les 6 h (30 min après un échec, jamais pendant un verrou), l'app compare sa version (`version.txt`) à `latest.json` de `maj.moideici.tech/nemo-pc` ; une notification courte, une seule fois par version (`UpdateWatcher`), et une carte de l'accueil préviennent
   (« Une mise à jour est prête » ou « Mise à jour nécessaire ») avec un bouton **Installer** qui fait tout, sans outil de développeur (voir
   [Mise à jour en un clic](#mise-à-jour-en-un-clic-16112026)). La version s'affiche en bas de la fenêtre principale.
 - **« Ce qu'on a vu aujourd'hui » (17/10/2026)** : sur l'accueil, le champ est **pré-rempli avec le cahier de texte** de tes profs (`GET /api/me/taught`, relu toutes les 5 min) ; tu le corriges
@@ -182,7 +182,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Détection des contrôles (16/10/2026)** : toutes les 22 h au plus, un essai par jour (rien si un autre appareil vient de la faire), quand rien d'autre ne se passe (ni verrou,
   ni construction, ni heures calmes), l'app ouvre l'assistant **hors écran** avec le plus petit modèle et lui fait lire les énoncés de tes devoirs
   (`/nemo-prompt-scan-exams`) : il déclare lui-même les contrôles à **date sûre** sur la page Contrôles (outils `declare_exam` / `finish_exam_scan` du serveur) et l'app
-  te le dit par une notification. Avec un fournisseur natif configuré, lui seul est essayé ; le site ne sert que sans fournisseur natif.
+  te le dit par une notification. Avec un fournisseur natif configuré, lui seul est essayé (l'outil `finish_exam_scan` réussi suffit à la reconnaître) ; le site ne sert que sans fournisseur natif.
   Case « Détecter mes contrôles… » dans Réglages → Assistant du site. Code : `ExamScanner.cs`, `SessionRunner.MaybeScanExamsAsync`.
 - **Refonte de l'accueil et des réglages (d'après le canvas de référence)** : l'accueil est une grille à 4 colonnes — grande carte rose **Prochaine session** (2 x 2 : légende en DM Mono avec l'heure
   et le compte à rebours, titre, durée ; durée / matière / « ce qu'on a vu » ; bouton jaune **Démarrer** ; trois barres = temps écoulé, seulement pendant une session en cours), carte **Cette semaine**
@@ -290,7 +290,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   prompt serveur, plus recopiés dans l'app (environ 450 à 550 caractères ; le prompt sans commande, repli du menu, environ 750 au lieu de 2 000 à 3 000).
   Le PC ouvre la **première** session publiée (10 s sans nouvelle publication, ou le lien du créneau, où le premier lien gagne) :
   le prompt demande donc de compléter la séance avant l'unique `publish_session` et de ne pas republier, même si `sessionLength.short`.
-  Le `dryRun` du serveur vérifie aussi la **composition** (leçon complète sur une notion non maîtrisée, études de document tirées des cours de l'élève, voir nemo-https `docs/lecons-completes-documents.md`) : la règle le rappelle, pour corriger avant l'unique publication.
+  Le serveur vérifie aussi la **composition** (leçon complète sur une notion non maîtrisée, études de document tirées des cours de l'élève, voir nemo-https `docs/lecons-completes-documents.md`) : la règle le rappelle. Pas de `dryRun` préalable : un refus ne publie rien.
 - **Assistant sans modèle** : ouvre Claude ou ChatGPT dans Nemo sans remplir ni envoyer de message. La détection
   de publication reste active. Après « Retour à l'assistant », elle reprend pour permettre de demander un autre test.
   Les liens d'anciens exercices et les boutons ChatGPT restent utilisables pendant toute la conversation.
@@ -643,9 +643,9 @@ reprise après fermeture puisent dans le même). Dépensé : plus de constructio
 
 **La boucle** (`BuildOrchestrator` + `SessionBuildAgent`, testés avec de faux modèles et un faux serveur Nemo) :
 1. connexion au serveur Nemo (MCP), reprise 5 s / 15 s / 30 s si le réseau est coupé ; connexion refusée (jeton expiré) → arrêt net, sans gaspiller de modèle ;
-2. `prepare_…` → le modèle rédige → `publish_session` avec `dryRun:true` (le serveur liste **tous** les problèmes d'un coup) → corrections → **UNE** publication ;
+2. **l'app** appelle `prepare_…` (`details:true`) et `get_format_doc` des formats prévus, puis joint le tout à la demande (`PreparedBrief`, aucun appel au modèle) → le modèle publie directement avec `publish_session` (rien n'est publié en cas de refus) → **une seule** correction (`edit_session_draft`). Au plus 4 appels au modèle par essai ; une séance nominale en coûte 1 ou 2. Brief illisible : le modèle l'appelle lui-même ;
 3. **un `dryRun` réussi ne compte plus comme publié** (avant, il arrêtait la construction sur un faux succès : le modèle qui s'arrêtait juste après n'était même pas relancé — c'est la cause probable des séances « écrites mais jamais publiées ») ;
-4. le modèle qui s'arrête est **relancé jusqu'à 3 fois**, avec une consigne adaptée : « la vérification est passée, publie », « corrige TOUS les problèmes listés », « ta réponse a été coupée, fais plus court » ;
+4. le modèle qui s'arrête est **relancé une fois**, avec une consigne adaptée : « publie », « corrige TOUS les problèmes listés », « ta réponse a été coupée, fais plus court » ; une séance encore refusée après correction arrête la construction native ;
 5. **une seule publication** : une seconde est refusée localement (« déjà publiée »), le **créneau du planning est ajouté** à la publication si le modèle l'oublie (le serveur rattache la séance au créneau et refuse un doublon), et une publication dont la réponse est perdue (réseau coupé) n'est jamais rejouée à l'aveugle (le modèle doit d'abord vérifier `list_recent_exercises`) ;
 6. **brief trop volumineux** : un résultat d'outil plus gros que la fenêtre est réduit **sans être cassé** (`JsonShrinker` : le JSON reste valide, seuls les longs textes sont raccourcis, une note dit combien), le cumul des lectures est borné, et un refus « prompt trop long » du fournisseur déclenche UN nouvel essai en version réduite — jamais d'arrêt silencieux ;
 7. reprises (`BuildRetryPolicy`) : panne passagère 6 s puis 15 s ; limite de débit : on attend le délai annoncé (2 min au plus) ; limite d'usage / clé refusée : fournisseur suivant ; au plus 30 min par génération.

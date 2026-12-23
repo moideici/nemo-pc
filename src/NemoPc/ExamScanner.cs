@@ -23,21 +23,14 @@ internal sealed class ExamScanner
         {
             if (native is not null)
             {
-                var since = DateTimeOffset.Now;
-                var until = since + Timeout;
-                while (DateTimeOffset.Now < until && !native.Failed.IsCompleted)
+                // L'outil finish_exam_scan réussi suffit : l'app n'attend pas en plus le témoin du serveur.
+                try
                 {
-                    try { await Task.Delay(Poll, ct); }
-                    catch (OperationCanceledException) { return new ExamScanOutcome(false, 0); }
-                    try
-                    {
-                        var status = await api.GetExamScanAsync(ct);
-                        if (status.At is { } at && at >= since.AddSeconds(-5)) return new ExamScanOutcome(true, status.Found);
-                    }
-                    catch (NemoApiException)
-                    {
-                        // le serveur ne répond pas pour l'instant : on réessaie jusqu'à l'échéance
-                    }
+                    var outcome = await native.Completed.WaitAsync(Timeout, ct);
+                    if (outcome.Published) return new ExamScanOutcome(true, outcome.Found);
+                }
+                catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+                {
                 }
                 Log.Warn("Détection des contrôles sans résultat : nouvel essai demain.");
                 return new ExamScanOutcome(false, 0);

@@ -227,7 +227,6 @@ internal sealed class SessionRunner
         if (_state.LastExamScan is { } done && now - done < ExamScanEvery) return;
         if (_state.LastExamScanAttempt is { } tried && now - tried < ExamScanRetry) return;
         _scanningExams = true;
-        _state.SaveExamScanAttempt(now);
         try
         {
             try
@@ -238,10 +237,15 @@ internal sealed class SessionRunner
                     return;
                 }
             }
-            catch (NemoApiException)
+            catch (NemoApiException ex) when (ex.Status == 0)
             {
-                return; // serveur muet : la détection ne pourrait pas non plus y écrire
+                return; // serveur injoignable : la détection ne pourrait pas non plus y écrire
             }
+            catch (NemoApiException ex)
+            {
+                Log.Warn("Dernière détection des contrôles illisible : " + ex.Message);
+            }
+            _state.SaveExamScanAttempt(now);
             Log.Info("Détection des contrôles : lancement en arrière-plan.");
             var outcome = await new ExamScanner().ScanAsync(_api, CancellationToken.None);
             if (!outcome.Done) return;
@@ -267,6 +271,10 @@ internal sealed class SessionRunner
     /// <summary>La progression des décors de fête (préférences du profil), pour la carte du décor sur l'accueil.</summary>
     public Task<Dictionary<string, Core.Startup.DecorProgress>> GetDecorProgressAsync() => _api.GetDecorProgressAsync();
     public string DeviceId => _state.DeviceId;
+
+    /// <summary>Voir <see cref="StateStore.UpdateNotified"/>.</summary>
+    public string? UpdateNotified => _state.UpdateNotified;
+    public void SaveUpdateNotified(string version) => _state.SaveUpdateNotified(version);
 
     /// <summary>Voir <see cref="StateStore.AutostartOptOut"/> (un seul propriétaire du fichier d'état : ce runner).</summary>
     public bool AutostartOptOut => _state.AutostartOptOut;

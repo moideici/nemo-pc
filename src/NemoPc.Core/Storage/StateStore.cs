@@ -132,6 +132,10 @@ public sealed class StateStore
     public Ai.AiPrefs AiPrefs { get { lock (_gate) return (_state.AiPrefs ?? Ai.AiPrefs.Default).Normalized(); } }
     public void SetAiPrefs(Ai.AiPrefs value) => Mutate(s => s.AiPrefs = value.Normalized(), DateTimeOffset.Now);
 
+    /// <summary>La dernière version dont la mise à jour a été annoncée : une notification par version.</summary>
+    public string? UpdateNotified { get { lock (_gate) return _state.UpdateNotified; } }
+    public void SaveUpdateNotified(string version) => Mutate(s => s.UpdateNotified = version, DateTimeOffset.Now);
+
     /// <summary>La détection des contrôles par l'assistant (en arrière-plan, une fois par jour) : dernière fois réussie, et dernier essai (réussi ou non).</summary>
     public DateTimeOffset? LastExamScan { get { lock (_gate) return _state.LastExamScan; } }
     public DateTimeOffset? LastExamScanAttempt { get { lock (_gate) return _state.LastExamScanAttempt; } }
@@ -285,6 +289,7 @@ public sealed class StateStore
         public Ai.AiPrefs? AiPrefs { get; set; }
         public DateTimeOffset? LastExamScan { get; set; }
         public DateTimeOffset? LastExamScanAttempt { get; set; }
+        public string? UpdateNotified { get; set; }
         public bool AutostartOptOut { get; set; }
         [System.Text.Json.Serialization.JsonExtensionData]
         public Dictionary<string, JsonElement>? OtherFields { get; set; }

@@ -87,18 +87,24 @@ internal static class UpdateState
         }
     }
 
-    public static async Task<UpdateStatus> CheckAsync()
+    /// <summary>La dernière version publiée, telle que vue à la dernière vérification réussie.</summary>
+    public static string? Latest { get; private set; }
+
+    /// <summary>null = serveur de mises à jour injoignable : on garde ce qu'on savait.</summary>
+    public static async Task<(UpdateStatus Status, string Version)?> CheckAsync()
     {
         Installed = ReadInstalled();
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         try
         {
-            Status = VersionCheck.Status(Installed, await ServerUpdate.GetLatestAsync(http));
+            var latest = await ServerUpdate.GetLatestAsync(http);
+            Status = VersionCheck.Status(Installed, latest);
+            Latest = latest.Version;
+            return (Status, latest.Version);
         }
         catch (UpdateFailedException)
         {
-            Status = UpdateStatus.Ok; // maj injoignable : on ne prévient de rien
+            return null;
         }
-        return Status;
     }
 }
