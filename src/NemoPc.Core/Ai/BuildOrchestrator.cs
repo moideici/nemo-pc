@@ -21,6 +21,9 @@ public sealed class BuildOrchestrator
     private readonly Func<CancellationToken, Task<IToolSource>> _connect;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Action? _changed;
+
+    /// <summary>Un outil de publication refusé, avec le motif du serveur (raccourci) : pour le journal de l'app, sinon on ne sait jamais pourquoi.</summary>
+    public event Action<string>? PublishRefused;
     private readonly Action<GenerationStage, string, string>? _progress;
 
     private readonly CallBudget _budget;
@@ -89,6 +92,11 @@ public sealed class BuildOrchestrator
                     e =>
                     {
                         var changed = Feed.Add(e);
+                        if (e is AgentToolFinished { Ok: false } r && (PublishDetector.IsPublishTool(r.Name) || r.Name.StartsWith("edit_session", StringComparison.Ordinal)))
+                        {
+                            var why = (r.FullText ?? r.Summary).ReplaceLineEndings(" ");
+                            PublishRefused?.Invoke($"{r.Name} : {(why.Length > 600 ? why[..600] : why)}");
+                        }
                         switch (e)
                         {
                             case AgentToolStarted s: Report(GenerationStages.FromTool(s.Name, s.ArgumentsJson), attempt.Label); break;

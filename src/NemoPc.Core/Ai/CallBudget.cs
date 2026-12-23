@@ -7,8 +7,8 @@ namespace NemoPc.Core.Ai;
 /// </summary>
 public sealed class CallBudget
 {
-    /// <summary>Une séance réussie en demande 3 à 6 (brief, vérification, publication, corrections).</summary>
-    public const int PerTask = 12;
+    /// <summary>Plafond de sécurité. Une séance réussie avec un petit modèle et des refus de vérification en a demandé 17 (23/12/2026).</summary>
+    public const int PerTask = 20;
     /// <summary>En dessous, une construction ne peut plus aboutir : on ne la commence pas.</summary>
     public const int MinToStart = 3;
 

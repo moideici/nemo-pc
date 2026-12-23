@@ -644,9 +644,12 @@ internal sealed class LockController
                 _ = EnterBuildPhaseAsync(BuildReason.Scheduled, forceSite: !target.IsNative, prefer: target.IsNative ? target.Id : null, site: target.Id == AiProviders.ChatGptWeb ? AssistantSite.ChatGpt : AssistantSite.Claude);
             };
             main.ProviderSwitchRequested += switchProvider;
+            // Les lignes du journal arrivent par BeginInvoke : la dernière (« Séance publiée ») passait après la publication et
+            // remettait l'écran d'attente par-dessus la séance, pour tout le créneau (constaté le 23/12/2026).
+            var settled = false;
             using var previewWatch = watchPendingPreview?.Invoke(text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
             {
-                if (done.Task.IsCompleted || abandoned) return;
+                if (done.Task.IsCompleted || abandoned || settled) return;
                 main.ShowGenerationWaiting();
                 main.SetGenerationPreview(text);
             }));
@@ -665,6 +668,7 @@ internal sealed class LockController
                 Log.Warn("Construction en arrière-plan en échec, repli sur la construction normale : " + ex.Message);
                 url = null;
             }
+            settled = true;
             main.ProviderSwitchRequested -= switchProvider;
             if (done.Task.IsCompleted || abandoned) return;
             if (url is null)
