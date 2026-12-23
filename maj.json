@@ -1,1 +1,1 @@
-{ "minimum": "0.1.4", "notes": "Séances écrites en moins d’appels, mises à jour repérées pendant que l’app tourne." }
+{ "minimum": "0.1.4", "notes": "La séance est prête à l’avance, et une séance déjà finie ne bloque plus le PC." }

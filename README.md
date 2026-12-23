@@ -87,6 +87,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   réclamé au serveur : une seule génération, tous appareils confondus ; un autre appareil qui s'en charge ou un serveur muet = on repasse 5 min plus tard. Échec : nouvel essai
   après 5 min, 20 min, 1 h puis 3 h, puis plus rien avant le préavis, le tout dans le budget d'appels du créneau. La séance prête est gardée (`PreparedSession`) et s'ouvre à l'heure
   sans écran d'attente, même après un redémarrage.
+- **Séance déjà finie au créneau** (faite avant l’heure) : validée par le serveur, aucun verrou ni bilan rouvert ; pas validée, le verrou propose « Nouvelle série ».
 - **Sortie du verrou (15/11/2026, contrat commun web / PC / Android : nemo-https `docs/verrou-fin-confirmee.md`).** Le PC se libère
   à l'heure de fin, ou une fois la séance **finie et confirmée par le serveur** : tout de suite si elle finit dans les **30 dernières
   minutes**, sinon **5 min après** la fin (`ReleaseRule` : fini à T-60 → sortie à T-55 ; T-31 → T-26 ; T-30 ou T-5 → tout de suite). Avec le plafond local de 30 minutes, une fin confirmée libère donc immédiatement.

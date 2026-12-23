@@ -1259,6 +1259,10 @@ internal sealed class SessionRunner
         Action<LockSession>? onStarted = null, Action<Exception>? onFailed = null, string? subject = null,
         Func<Task<string?>>? remoteWait = null, Action? onFree = null)
     {
+        // La séance du créneau déjà finie (préparée d'avance, faite avant l'heure) : ni verrou, ni bilan rouvert.
+        if (onStarted is null && onFailed is null && remoteWait is null && await AlreadyDoneAsync(session,
+                resumeExerciseUrl ?? _customizedForSession.GetValueOrDefault(session.Id) ?? PreparePolicy.ReadyUrl(_state.LoadPrepared(), session.Id)))
+            return;
         // Déjà verrouillé ou un démarrage en cours : un second appel ne doit RIEN toucher (ni bail, ni état) — avant, son échec rendait
         // dans son finally le bail du verrou en cours (même sessionId, même appareil : critique tour 2, M1).
         if (_lock.IsLocked || _starting)
@@ -1468,6 +1472,18 @@ internal sealed class SessionRunner
         }
     }
 
+    /// <summary>Cette séance est finie et le serveur la compte pour ce créneau (sa règle de durée comprise) : le créneau est fait partout.</summary>
+    private async Task<bool> AlreadyDoneAsync(PlanSession session, string? exerciseUrl)
+    {
+        if (_lock.IsLocked || _starting || SessionStatusPolicy.ExerciseIdOf(exerciseUrl) is not { } id) return false;
+        if ((await SessionStatuses.GetAsync(_api, id))?.Confirmed != true) return false;
+        if (!Slots.ConfirmedDone(await Slots.DoneAsync(_api, session.Id, _state.DeviceId, id))) return false;
+        Log.Info($"Session {session.Id} : sa séance est déjà finie — pas de verrou.");
+        _state.MarkHandled(session.Id, DateTimeOffset.Now);
+        _state.ClearResumable();
+        return true;
+    }
+
     /// <summary>Borne absolue d'une construction en arrière-plan (silencieuse) : sans ça, une conversation Claude
     /// qui ne répond jamais laisserait une tâche tourner indéfiniment en mémoire.</summary>
     private static readonly TimeSpan BackgroundBuildTimeout = TimeSpan.FromMinutes(20);
@@ -1500,7 +1516,16 @@ internal sealed class SessionRunner
         var build = PreWarmForSlotAsync(session, cts.Token);
         _pendingBuild = build;
         // Toute fin (lien repris d'un autre appareil, créneau déjà fait, annulation, panne) referme la ligne du journal : aucune génération « en cours » ne reste d'une génération finie.
-        _ = build.ContinueWith(t => CloseLedgerEntry(session, t.IsCompletedSuccessfully ? t.Result : null), TaskScheduler.Default);
+        _ = build.ContinueWith(t =>
+        {
+            // Une exception imprévue compte comme un échec : sinon elle relançait une préparation à chaque tick (15 s).
+            if (t.IsFaulted)
+            {
+                Log.Warn($"Session {session.Id} : préparation interrompue : {t.Exception!.GetBaseException().Message}");
+                _state.SavePrepared(PreparePolicy.Failed(session.Id, _state.LoadPrepared(), DateTimeOffset.Now));
+            }
+            CloseLedgerEntry(session, t.IsCompletedSuccessfully ? t.Result : null);
+        }, TaskScheduler.Default);
     }
 
     /// <summary>

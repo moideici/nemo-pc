@@ -830,6 +830,25 @@ internal sealed class LockController
             }
         }
         _ = PollShownExerciseAsync();
+        // Séance rouverte alors qu'elle était DÉJÀ finie (faite avant l'heure) : sa page n'envoie plus d'événement. Validée, on libère tout de
+        // suite ; pas validée, l'élève a quelque chose à faire (une nouvelle série) au lieu d'un bilan sous verrou.
+        async Task CheckResumedAsync()
+        {
+            if (resumedId is null || checkStatus is null) return;
+            var status = await checkStatus(resumedId);
+            if (done.Task.IsCompleted || session.Ended != LockEnd.None || session.FinishedAt is not null || confirming) return;
+            if (Counts(status, resumedId))
+            {
+                CompletedExerciseId = resumedId;
+                session.OnServerConfirmed(SessionStatusPolicy.FinishedAt(Now(), status!.SinceCompletedMs), Now());
+                main.SetLockEnd(session.EndsAt, session.ReleaseAt);
+            }
+            else if (status is { Finished: true, Confirmed: not true })
+            {
+                onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
+                main.ShowNotice("Cette séance est terminée mais pas validée : fais-en une autre.", "Nouvelle série", offerFinish: false);
+            }
+        }
         main.ExitLabelReceived += label => { pageExitLabel = label; pageExitAt = Now(); };
         if (requestPause is not null)
         {
@@ -957,6 +976,7 @@ internal sealed class LockController
         {
             OnReady(resumeExerciseUrl);
             main.Navigate(resumeExerciseUrl);
+            _ = CheckResumedAsync();
         }
         else if (pendingBuild is not null)
         {

@@ -88,7 +88,8 @@ internal sealed class BackgroundBuilder
             WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
             Left = -32000,
             Top = -32000,
-            ShowInTaskbar = false
+            ShowInTaskbar = false,
+            ShowActivated = false // ne prend pas le clavier à l'élève (préparation à tout moment)
         };
         try
         {
