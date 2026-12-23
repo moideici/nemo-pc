@@ -7,11 +7,11 @@ namespace NemoPc.Core.Ai;
 public sealed record BuildAttempt(string ProviderId, string Label, ILlmClient Client, ModelEffort Choice, ModelEffort? Stronger = null);
 
 /// <summary>Le résultat d'une construction native : séance publiée (avec son lien si la réponse du serveur en donnait un) ou échec classé.</summary>
-public sealed record BuildOutcome(bool Published, string? Url, BuildFailure? Failure, string ProviderLabel);
+public sealed record BuildOutcome(bool Published, string? Url, BuildFailure? Failure, string ProviderLabel, int Found = 0);
 
 /// <summary>
 /// La boucle de génération native, sans fenêtre : connexion au serveur Nemo (reprise si le réseau est coupé), puis chaque fournisseur à tour de rôle —
-/// <c>prepare_*</c> → rédaction → <c>publish_session</c> dryRun → corrections → UNE publication (voir <see cref="SessionBuildAgent"/>) — avec la règle de
+/// <c>prepare_*</c> par l'app → rédaction → <c>publish_session</c> → une correction au plus (voir <see cref="SessionBuildAgent"/>) — avec la règle de
 /// reprise de <see cref="BuildRetryPolicy"/> (panne passagère, limite de débit, brief trop gros, modèle arrêté) et le changement de fournisseur seulement
 /// quand il peut aider. Toute l'activité va dans <see cref="GenerationFeed"/> : jamais d'arrêt silencieux. Pur (le réseau et l'horloge sont injectés) : testé avec de faux modèles.
 /// </summary>
@@ -73,6 +73,15 @@ public sealed class BuildOrchestrator
         }
         Feed.Note(FeedKind.Ok, "Serveur Nemo connecté");
 
+        // Le brief est lu par l'app, une fois pour tous les essais : aucun appel au modèle.
+        PreparedBrief? brief = null;
+        if (!scan)
+        {
+            Report(GenerationStages.FromTool("prepare_", null), ProviderLabel);
+            brief = await PreparedBrief.LoadAsync(tools, prompt, ct).ConfigureAwait(false);
+            Feed.Note(brief is null ? FeedKind.Info : FeedKind.Ok, brief is null ? "Brief non joint : le modèle le demandera" : "Brief préparé par l'app");
+        }
+
         var failures = new List<(string Label, BuildFailure Failure)>();
         for (var i = 0; i < _attempts.Count; i++)
         {
@@ -88,7 +97,7 @@ public sealed class BuildOrchestrator
                 Feed.Note(FeedKind.Info, $"{attempt.Label} · {choice.Model} · effort {choice.Effort}{(tries > 1 ? $" · essai {tries}" : "")}{(compact ? " · version réduite" : "")}");
                 Report(GenerationStages.FromTool("prepare_", null), attempt.Label);
                 _changed?.Invoke();
-                var result = await SessionBuildAgent.RunAsync(_budget.Limit(attempt.Client), tools, choice, prompt,
+                var result = await SessionBuildAgent.RunAsync(_budget.Limit(attempt.Client), tools, choice, brief?.AttachTo(prompt, compact) ?? prompt,
                     e =>
                     {
                         var changed = Feed.Add(e);
@@ -106,13 +115,13 @@ public sealed class BuildOrchestrator
                         if (changed) _changed?.Invoke(); // pas un rendu par fragment de texte : seulement quand une action commence ou finit
                     }, ct,
                     scan ? SessionBuildAgent.ScanSystemPrompt : null, scan ? SessionBuildAgent.IsScanDoneTool : null,
-                    scan ? SessionBuildAgent.ScanNudge : null, new BuildGuardOptions(scan ? null : slot, Compact: compact, EnableDraftEdits: !scan, RedactionAsked: RedactionPolicy.AskedExplicitly(prompt))).ConfigureAwait(false);
+                    scan ? SessionBuildAgent.ScanNudge : null, new BuildGuardOptions(scan ? null : slot, Compact: compact, EnableDraftEdits: !scan, RedactionAsked: RedactionPolicy.AskedExplicitly(prompt)), briefAttached: brief is not null).ConfigureAwait(false);
 
                 if (result.Published)
                 {
                     Feed.Note(FeedKind.Ok, scan ? "Tâche terminée" : "Séance publiée");
                     _changed?.Invoke();
-                    return new BuildOutcome(true, result.Url, null, attempt.Label);
+                    return new BuildOutcome(true, result.Url, null, attempt.Label, result.Found);
                 }
 
                 var failure = result.Failure ?? BuildFailure.FromError(result.Error);
@@ -133,7 +142,7 @@ public sealed class BuildOrchestrator
                 }
                 compact |= decision.Compact;
                 compactUsed |= decision.Compact;
-                if (attempt.Stronger is { } stronger && stronger != choice && failure.Kind is BuildFailureKind.ModelStopped or BuildFailureKind.StepLimit or BuildFailureKind.Refused)
+                if (attempt.Stronger is { } stronger && stronger != choice && failure.Kind is BuildFailureKind.ModelStopped or BuildFailureKind.StepLimit)
                 {
                     choice = stronger;
                     Feed.Note(FeedKind.Switch, $"{attempt.Label} : le petit modèle n'a pas publié, passage au modèle habituel ({stronger.Model})");

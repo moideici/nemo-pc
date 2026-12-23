@@ -1,1 +1,1 @@
-{ "minimum": "0.1.4", "notes": "L’écran d’attente ne cache plus la séance." }
+{ "minimum": "0.1.4", "notes": "Séances écrites en moins d’appels, mises à jour repérées pendant que l’app tourne." }

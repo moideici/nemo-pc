@@ -308,7 +308,7 @@ public partial class App : System.Windows.Application
         var settleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         settleTimer.Tick += (_, _) => { settleTimer.Stop(); GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true); };
         settleTimer.Start();
-        _ = CheckForUpdateAsync(config);
+        WatchForUpdates();
         // Lancement normal : l'animation de démarrage, et l'accueil s'ouvre pendant qu'elle s'efface. Au démarrage de Windows (--tray) : rien, Nemo reste discret.
         if (BuildFlags.DevEnvironment("NEMO_SHOT_HOME") is { Length: > 0 } shotPath)
         {
@@ -366,20 +366,30 @@ public partial class App : System.Windows.Application
         }
     }
 
-    /// <summary>Une version plus récente de l'app existe ? (le serveur connaît la dernière) : une notification, une seule fois par lancement — jamais bloquant.</summary>
-    private async Task CheckForUpdateAsync(AppConfig config)
+    /// <summary>Une version plus récente existe ? Au démarrage puis quelques fois par jour (voir <see cref="UpdateWatcher"/>) ; jamais bloquant.</summary>
+    private void WatchForUpdates()
     {
-        try
+        var watcher = new UpdateWatcher(
+            async () =>
+            {
+                var result = await UpdateState.CheckAsync();
+                if (result is { } r) Log.Info($"Version installée : {UpdateState.Installed ?? "inconnue"} ({r.Status}, publiée {r.Version}).");
+                return result;
+            },
+            () => _runner?.IsLocked == true,
+            () => _runner?.UpdateNotified,
+            version => _runner?.SaveUpdateNotified(version),
+            status => _tray?.NotifyActionable("Nemo", status == UpdateStatus.Required ? "Mise à jour nécessaire. Clique pour installer." : "Mise à jour prête. Clique pour installer.", () => _tray?.OnUpdateNow?.Invoke()),
+            () => DateTimeOffset.Now);
+        async void Tick()
         {
-            var status = await UpdateState.CheckAsync();
-            Log.Info($"Version installée : {UpdateState.Installed ?? "inconnue"} ({status}).");
-            if (status == UpdateStatus.Update) _tray?.NotifyActionable("Nemo : une mise à jour est prête", "Clique ici pour l'installer (tes réglages restent).", () => _tray?.OnUpdateNow?.Invoke());
-            else if (status == UpdateStatus.Required) _tray?.NotifyActionable("Nemo : mise à jour nécessaire", "Cette version est trop ancienne : certaines fonctions du site ne marchent plus avec elle. Clique ici pour installer la nouvelle.", () => _tray?.OnUpdateNow?.Invoke());
+            try { await watcher.TickAsync(); }
+            catch (Exception ex) { Log.Warn("Contrôle de version impossible : " + ex.Message); }
         }
-        catch (Exception ex)
-        {
-            Log.Warn("Contrôle de version impossible : " + ex.Message);
-        }
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
+        timer.Tick += (_, _) => Tick();
+        timer.Start();
+        Tick();
     }
 
     /// <summary>

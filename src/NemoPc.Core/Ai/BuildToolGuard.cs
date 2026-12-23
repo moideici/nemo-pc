@@ -185,7 +185,7 @@ public sealed class BuildToolGuard : IToolSource
 {
     private const string EditDraftToolName = "edit_session_draft";
     private static readonly LlmTool EditDraftTool = new(EditDraftToolName,
-        "Après un refus de vérification, modifie seulement les champs concernés du brouillon déjà envoyé. `changes` contient des opérations JSON Pointer : `set` remplace/crée un champ, `remove` le supprime, `append` ajoute à un tableau. Par exemple {\"op\":\"set\",\"path\":\"/items/2/title\",\"value\":\"Titre corrigé\"}. Pour une valeur non textuelle, passe sa représentation JSON en texte (ex. \"30\" pour un nombre, ou `{\\\"a\\\":1}` pour un objet). Laisse `dryRun` à true pour vérifier (défaut) ; après une vérification acceptée, rappelle cet outil avec `changes:[]` et `dryRun:false` pour publier le brouillon corrigé sans le renvoyer.",
+        "Après un refus, modifie seulement les champs concernés du brouillon déjà envoyé, puis le publie (un seul essai). Les indices partent de 0 : l'étape 1 est /items/0. `changes` contient des opérations JSON Pointer : `set` remplace/crée un champ, `remove` le supprime, `append` ajoute à un tableau. Par exemple {\"op\":\"set\",\"path\":\"/items/2/title\",\"value\":\"Titre corrigé\"}. Pour une valeur non textuelle, passe sa représentation JSON en texte (ex. \"30\" pour un nombre, ou `{\\\"a\\\":1}` pour un objet). En cas de refus, rien n'est publié.",
         """{"type":"object","properties":{"changes":{"type":"array","items":{"type":"object","properties":{"op":{"type":"string","enum":["set","remove","append"]},"path":{"type":"string"},"value":{"type":"string","description":"Valeur texte ; pour un nombre ou un objet, écrire sa représentation JSON."}},"required":["op","path"]}},"dryRun":{"type":"boolean"}},"required":["changes"]}""");
 
     private readonly IToolSource _inner;
@@ -208,6 +208,8 @@ public sealed class BuildToolGuard : IToolSource
     public string? PublishedUrl { get; private set; }
     public bool Published { get; private set; }
     public int DryRunsRefused { get; private set; }
+    /// <summary>Refus du serveur, vérification ou publication.</summary>
+    public int Refusals { get; private set; }
     public bool LastDryRunOk { get; private set; }
     /// <summary>Le serveur Nemo est injoignable (ou refuse l'app) au point d'arrêter la construction : la cause, classée.</summary>
     public BuildFailure? FatalFailure { get; private set; }
@@ -228,6 +230,10 @@ public sealed class BuildToolGuard : IToolSource
             _note?.Invoke("redactionAsked retiré : l'élève n'a pas demandé de rédaction.");
         }
         var dry = isPublish && PublishDetector.IsDryRun(argumentsJson);
+        if (isPublish && !Published && Refusals >= SessionBuildAgent.MaxRefusals)
+            return new ToolOutcome("Une seule correction : rien d'autre n'est envoyé. Termine par une phrase.", IsError: true);
+        // Gardé avant tout refus (serveur ou app) : edit_session_draft corrige ce brouillon-là.
+        if (toolName == "publish_session" && !Published) _sessionDraft = ParseObjectClone(argumentsJson);
         if (isPublish && !dry && Published)
             return new ToolOutcome($"Déjà publiée{(PublishedUrl is null ? "" : " : " + PublishedUrl)}. Ne republie pas : Nemo n'ouvre que la première séance publiée. Termine par une phrase.");
 
@@ -245,7 +251,7 @@ public sealed class BuildToolGuard : IToolSource
             injected = true;
         }
 
-        if (toolName == "publish_session" && dry) _sessionDraft = ParseObjectClone(argumentsJson);
+        if (toolName == "publish_session" && !Published) _sessionDraft = ParseObjectClone(argumentsJson); // avec le créneau
 
         ToolOutcome outcome;
         try
@@ -289,10 +295,10 @@ public sealed class BuildToolGuard : IToolSource
             case PublishKind.DryRunRefused:
                 LastDryRunOk = false;
                 DryRunsRefused++;
-                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+                CountRefusal(injected, outcome.Text);
                 break;
             case PublishKind.Refused:
-                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true; // le créneau injecté est refusé : on n'insiste pas
+                CountRefusal(injected, outcome.Text);
                 break;
         }
         return outcome;
@@ -301,7 +307,7 @@ public sealed class BuildToolGuard : IToolSource
     private async Task<ToolOutcome> EditDraftAsync(string argumentsJson, CancellationToken ct)
     {
         if (_sessionDraft is null)
-            return new ToolOutcome("Aucun brouillon de séance vérifié n'est disponible. Appelle d'abord publish_session avec dryRun:true.", IsError: true);
+            return new ToolOutcome("Aucun brouillon de séance disponible. Rappelle l'outil de publication refusé (publish_session ou publish_exercise) avec le contenu corrigé.", IsError: true);
 
         JsonObject request;
         try { request = JsonNode.Parse(argumentsJson) as JsonObject ?? throw new JsonException(); }
@@ -325,7 +331,9 @@ public sealed class BuildToolGuard : IToolSource
         }
 
         if (RedactionPolicy.StripUnasked(draft.ToJsonString(), _options.RedactionAsked) is { } draftWithoutFlag) draft = ParseObjectClone(draftWithoutFlag)!;
-        var dry = request["dryRun"]?.GetValue<bool>() ?? true;
+        var dry = request["dryRun"]?.GetValue<bool>() ?? false;
+        if (!Published && Refusals >= SessionBuildAgent.MaxRefusals)
+            return new ToolOutcome("Une seule correction : rien d'autre n'est envoyé. Termine par une phrase.", IsError: true);
         if (!dry && Published)
             return new ToolOutcome("La séance est déjà publiée ; aucune autre publication n'a été lancée.", IsError: true);
 
@@ -363,17 +371,24 @@ public sealed class BuildToolGuard : IToolSource
             case PublishKind.DryRunRefused:
                 LastDryRunOk = false;
                 DryRunsRefused++;
-                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+                CountRefusal(injected, outcome.Text);
                 break;
             case PublishKind.Published:
                 Published = true;
                 PublishedUrl = PublishDetector.UrlOf(outcome.Text) ?? PublishedUrl;
                 break;
             case PublishKind.Refused:
-                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+                CountRefusal(injected, outcome.Text);
                 break;
         }
         return outcome;
+    }
+
+    /// <summary>Le créneau ajouté par l'app est refusé : on n'insiste pas, et ce refus-là ne coûte pas au modèle son unique correction.</summary>
+    private void CountRefusal(bool injected, string text)
+    {
+        if (injected && !_slotRejected && text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+        else Refusals++;
     }
 
     private static JsonObject? ParseObjectClone(string json)

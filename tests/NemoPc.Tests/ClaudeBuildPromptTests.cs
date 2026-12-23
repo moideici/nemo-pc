@@ -49,10 +49,10 @@ public class ClaudeBuildPromptTests
             Assert.Equal(1, Count(text, "PREMIÈRE session publiée"));
             Assert.DoesNotContain("TOUT PREMIER", text); // l'ancien paragraphe, répété deux fois par prompt
             // le serveur fait republier quand sessionLength.short : le PC ne verrait pas la 2e version, on le dit une fois
-            Assert.Contains("dryRun true", text);
+            Assert.Contains("publish_session sans dryRun", text);
             Assert.Contains("Ne republie pas.", text);
-            // le dryRun du serveur contrôle aussi la composition (leçon complète, études de document) : à corriger AVANT l'unique publication
-            Assert.Contains("vérifie durée et composition", text);
+            // pas de vérification à part : un refus ne publie rien, une seule correction
+            Assert.Contains("corrige une fois", text);
             Assert.Contains("leçon complète sur mes lacunes", text);
             Assert.Contains("études de mes documents", text);
             Assert.DoesNotContain(")", ClaudeBuildPrompt.PublishRule); // voir AssistantSite.Adapt (repli entre parenthèses)

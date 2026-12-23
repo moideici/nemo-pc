@@ -29,13 +29,12 @@ internal static class ClaudeBuildPrompt
     /// publishSlot). Une republication minutes plus tard (consigne serveur « sessionLength.short → republie ») n'est donc vue ni
     /// par ce PC ni par les autres appareils : on demande de compléter AVANT l'unique appel. Constaté aussi en usage réel : sans
     /// cette règle, Claude publiait un publish_exercise par matière et l'élève n'en voyait qu'une.
-    /// Depuis le 15/11/2026, le dryRun du serveur contrôle aussi la COMPOSITION (nemo-https sessionComposition.js : leçon complète sur une notion
-    /// non maîtrisée, études de document tirées des cours de l'élève) : la règle le dit, pour que Claude corrige avant l'unique publication.
+    /// Depuis le 15/11/2026, le serveur contrôle aussi la COMPOSITION (nemo-https sessionComposition.js : leçon complète sur une notion
+    /// non maîtrisée, études de document tirées des cours de l'élève) : la règle le dit. Pas de dryRun préalable : un refus ne publie rien.
     /// </summary>
     internal const string PublishRule =
-        "Nemo PC n'ouvre que la PREMIÈRE session publiée : publish_session dryRun true vérifie durée et composition : " +
-        "leçon complète sur mes lacunes, études de mes documents ; corrige, " +
-        "puis UN SEUL appel de publication à la fin. Ne republie pas.";
+        "Nemo PC n'ouvre que la PREMIÈRE session publiée : UN SEUL appel de publication , publish_session sans dryRun, " +
+        "leçon complète sur mes lacunes, études de mes documents. Refus = rien de publié : corrige une fois. Ne republie pas.";
 
     private static readonly JsonSerializerOptions CallJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
