@@ -86,7 +86,6 @@ internal sealed class LockController
         Func<LockWindow, Task>? afterLoad = null,
         string? subject = null,
         string? exerciseServerUrl = null,
-        Action? onGenerated = null,
         string? exerciseSignInToken = null,
         Action<LockWindow, string>? onExerciseLink = null,
         Action? onHomeRequested = null,
@@ -121,6 +120,7 @@ internal sealed class LockController
         CancellationTokenSource? activeBuild = null;
         var exerciseShown = false;
         var triedReserve = false;
+        string? reserveId = null; // réserve ouverte par CE verrou : sa fin compte (voir Counts)
 
         var unreachableNotice = false;
         var unreachableTries = 0;
@@ -153,6 +153,7 @@ internal sealed class LockController
         {
             if (reserveExerciseUrl is null || triedReserve || exerciseShown || done.Task.IsCompleted) return false;
             triedReserve = true;
+            reserveId = SessionStatusPolicy.ExerciseIdOf(reserveExerciseUrl);
             Log.Warn("Construction impossible : repli sur la réserve hors ligne.");
             OnReady(reserveExerciseUrl);
             main.SetAllowedHost(new Uri(reserveExerciseUrl).Host);
@@ -605,7 +606,6 @@ internal sealed class LockController
                 OnReady(url);
                 main.SetAllowedHost(new Uri(url).Host);
                 await NavigateAndWaitLoadedAsync(url);
-                if (!done.Task.IsCompleted && !attempt.IsCancellationRequested) onGenerated?.Invoke();
             }
             finally
             {
@@ -677,7 +677,6 @@ internal sealed class LockController
             OnReady(url);
             main.SetAllowedHost(new Uri(url).Host);
             await NavigateAndWaitLoadedAsync(url);
-            if (!done.Task.IsCompleted) onGenerated?.Invoke();
         }
 
         // Les minuteurs partent AVANT tout le reste : quoi qu'il arrive ensuite (WebView2 qui traîne, page qui
@@ -763,7 +762,8 @@ internal sealed class LockController
         var resumedId = SessionStatusPolicy.ExerciseIdOf(resumeExerciseUrl);
         bool Counts(SessionStatus? status, string exerciseId) =>
             SessionStatusPolicy.Releases(status, exerciseId, session.Session.Id, session.StartedAt)
-            || (resumedId is not null && exerciseId == resumedId && status is { Confirmed: true, SinceCompletedMs: not null } && status.ExerciseId == exerciseId);
+            || (resumedId is not null && exerciseId == resumedId && status is { Confirmed: true, SinceCompletedMs: not null } && status.ExerciseId == exerciseId)
+            || SessionStatusPolicy.ReleasesReserve(status, exerciseId, reserveId, session.StartedAt, Now());
         // Demande au serveur si la séance affichée est VRAIMENT finie (GET /api/session/:id/status) : seule une fin confirmée, de la séance
         // de ce verrou, avance la sortie (règle ReleaseRule). Réseau coupé : on redemande indéfiniment, le verrou tient.
         async Task ConfirmWithServerAsync(string exerciseId)

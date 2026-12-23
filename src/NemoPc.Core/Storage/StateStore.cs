@@ -112,6 +112,10 @@ public sealed class StateStore
     public string? LastReviewNotified { get { lock (_gate) return _state.LastReviewNotified; } }
     public void SaveLastReviewNotified(string day) => Mutate(s => s.LastReviewNotified = day, DateTimeOffset.Now);
 
+    /// <summary>Dernier rappel « Blocage inactif » par problème (voir <c>LockSetupCheck</c>) : un redémarrage ne le répète pas.</summary>
+    public DateTimeOffset? SetupNoticeAt(string key) { lock (_gate) return _state.SetupNotices.TryGetValue(key, out var at) ? at : null; }
+    public void MarkSetupNotice(string key, DateTimeOffset now) => Mutate(s => s.SetupNotices[key] = now, now);
+
     /// <summary>Vrai = utiliser l'ancien long prompt au lieu des commandes courtes /nemo-prompt-… (repli, menu du tray).</summary>
     public bool LongPrompts { get { lock (_gate) return _state.LongPrompts; } }
     public void SetLongPrompts(bool value) => Mutate(s => s.LongPrompts = value, DateTimeOffset.Now);
@@ -260,6 +264,7 @@ public sealed class StateStore
     {
         public Dictionary<string, DateTimeOffset> Handled { get; set; } = new();
         public Dictionary<string, DateTimeOffset> Warned { get; set; } = new();
+        public Dictionary<string, DateTimeOffset> SetupNotices { get; set; } = new();
         public ResumableSession? Resumable { get; set; }
         public FreeResumable? FreeResumable { get; set; }
         public SpareExercise? Spare { get; set; }

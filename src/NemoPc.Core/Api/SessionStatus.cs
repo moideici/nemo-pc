@@ -38,6 +38,14 @@ public static class SessionStatusPolicy
         return s.CreatedAt is { } created && created >= lockStartedAt - PrebuildMargin;
     }
 
+    /// <summary>
+    /// La réserve hors ligne ouverte par le verrou n'a ni créneau ni date de publication récente : elle libère si le serveur confirme
+    /// une fin faite PENDANT ce verrou (une réserve déjà finie avant ne libère rien).
+    /// </summary>
+    public static bool ReleasesReserve(SessionStatus? s, string exerciseId, string? reserveId, DateTimeOffset lockStartedAt, DateTimeOffset now) =>
+        reserveId is not null && exerciseId == reserveId && s is { Contract: >= 1, Confirmed: true, SinceCompletedMs: not null }
+        && s.ExerciseId == exerciseId && FinishedAt(now, s.SinceCompletedMs) >= lockStartedAt;
+
     /// <summary>Instant de la fin confirmée sur l'horloge locale (jamais dans le futur).</summary>
     public static DateTimeOffset FinishedAt(DateTimeOffset localNow, long? sinceMs) =>
         localNow - TimeSpan.FromMilliseconds(Math.Max(0, sinceMs ?? 0));

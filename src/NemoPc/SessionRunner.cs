@@ -499,14 +499,9 @@ internal sealed class SessionRunner
         _quickRetry.Start();
     }
 
-    /// <summary>Dernier « blocage pas configuré » notifié (en mémoire : chaque lancement — donc chaque démarrage du PC — le redit une fois).</summary>
-    private string? _lastSetupNotice;
-    private DateTimeOffset? _lastSetupNoticeAt;
-
     /// <summary>
-    /// « Blocage pas configuré » : si rien ne verrouillera jamais ce PC (verrouillage désactivé, planning non fiable ou illisible, aucun
-    /// créneau, pas de démarrage avec Windows…), une notification le dit — au lancement, puis au plus une fois par jour, ou dès que la
-    /// raison change. Cliquée, elle ouvre l'endroit où corriger. Règles dans <see cref="LockSetupCheck"/>.
+    /// « Blocage inactif » : si rien ne verrouillera jamais ce PC (verrouillage désactivé, planning non fiable ou illisible, aucun
+    /// créneau, pas de démarrage avec Windows…), une notification courte le dit — au plus une fois par jour et par problème. Cliquée, elle ouvre l'endroit où corriger. Règles dans <see cref="LockSetupCheck"/>.
     /// </summary>
     private void CheckLockSetup()
     {
@@ -516,10 +511,8 @@ internal sealed class SessionRunner
         try { autostartOff = !_devEscape && !Autostart.IsEnabled(); } catch { autostartOff = false; }
         if (!_state.SessionLockOptIn) return; // le choix facultatif ne doit pas être présenté comme une erreur
         var problem = LockSetupCheck.Problem(_plan, _planObtainedAt, now, _schedulerOptions, _lastPlanError.Length > 0, autostartOff);
-        if (problem is null) { _lastSetupNotice = null; return; }
-        if (!LockSetupCheck.ShouldNotify(problem, _lastSetupNotice, _lastSetupNoticeAt, now)) return;
-        _lastSetupNotice = problem.Message;
-        _lastSetupNoticeAt = now;
+        if (problem is null || !LockSetupCheck.ShouldNotify(problem, _state.SetupNoticeAt(problem.Key), now)) return;
+        _state.MarkSetupNotice(problem.Key, now);
         Log.Warn($"{LockSetupCheck.Title} : {problem.Message}");
         Action fix = problem.Fix switch
         {
@@ -537,7 +530,6 @@ internal sealed class SessionRunner
         {
             Autostart.Set(true);
             _state.SetAutostartOptOut(false);
-            _lastSetupNotice = null;
             _tray.Notify("Nemo", "Démarrage avec Windows réactivé.");
         }
         catch (Exception ex)
@@ -955,7 +947,7 @@ internal sealed class SessionRunner
                 await BeginSessionAsync(session,
                     onStarted: lockSession =>
                     {
-                        _tray.Notify("Séance lancée depuis ton planning", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès la fin confirmée de ta séance.");
+                        _tray.Notify("Séance lancée depuis ton planning", $"PC bloqué jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}.");
                         _ = AckAsync(request.Id, RemoteAck.Started, null, null);
                     },
                     onFailed: Failed,
@@ -1089,11 +1081,14 @@ internal sealed class SessionRunner
                 _state.MarkWarned(action.Session!.Id, now);
                 StartBackgroundPreWarm(action.Session);
                 if (await ShouldAnnounceWarnAsync(action.Session.Id))
-                    _tray.NotifyActionable("Ta séance de révision se prépare",
+                {
+                    _warnShown[action.Session.Id] = DateTimeOffset.Now;
+                    _tray.NotifyActionable("Séance bientôt",
                         _schedulerOptions.CanLock(now)
-                            ? $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, le PC se verrouille jusqu'à {action.Session.EndsAt.ToLocalTime():HH:mm} (ou dès la fin confirmée de ta séance). Déjà révisé aujourd'hui ? Une séance suffisante faite avant valide le créneau. Clique pour ajouter des précisions."
-                            : $"En arrière-plan, pour {action.Session.StartsAt.ToLocalTime():HH:mm}. Le verrouillage est désactivé : elle te sera proposée, sans verrou. Clique pour ajouter des précisions.",
+                            ? $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, PC bloqué jusqu'à {action.Session.EndsAt.ToLocalTime():HH:mm}."
+                            : $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, sans blocage.",
                         () => _ = CustomizeUpcomingSessionAsync(action.Session));
+                }
                 break;
             case ActionKind.Start:
                 Log.Info($"Session {action.Session!.Id} : démarrage du verrou (créneau {action.Session.StartsAt.ToLocalTime():HH:mm}–{action.Session.EndsAt.ToLocalTime():HH:mm}).");
@@ -1113,13 +1108,19 @@ internal sealed class SessionRunner
                     Log.Info($"Session {offered.Id} : créneau en cours, PAS de verrou automatique, simple proposition{(lockable ? " (pause finie ou session à la demande pendant le créneau)" : " sans verrou (verrouillage désactivé ou suspendu)")}.");
                     _tray.NotifyActionable(lockable ? "Reprendre ta séance de révision ?" : "C'est l'heure de ta séance de révision",
                         lockable
-                            ? $"Le créneau est en cours. Clique pour verrouiller jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}."
-                            : $"Le verrouillage est désactivé : clique pour la lancer sans verrou (créneau jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}).",
+                            ? $"Clique pour bloquer jusqu'à {offered.EndsAt.ToLocalTime():HH:mm}."
+                            : "Clique pour la lancer sans blocage.",
                         () => { _offered.Remove(offered.Id); _ = AcceptOfferAsync(offered, lockable); });
                 }
                 break;
         }
     }
+
+    /// <summary>Préavis réellement affichés par ce PC : « verrouillé » et « prête » ne les répètent pas juste après.</summary>
+    private readonly Dictionary<string, DateTimeOffset> _warnShown = new();
+
+    private bool WarnedJustNow(string sessionId) =>
+        _warnShown.TryGetValue(sessionId, out var at) && DateTimeOffset.Now - at < TimeSpan.FromMinutes(15);
 
     /// <summary>Dernière explication « pas de verrou » journalisée (pour n'écrire qu'un changement, pas une ligne par tick).</summary>
     private string? _lastDiagnostic;
@@ -1303,7 +1304,7 @@ internal sealed class SessionRunner
             if (!lease.ShouldLock || !lockSession.ApplyLease(lease.Until, lockClock.Now))
             {
                 fallbackDone = true;
-                await FreeInsteadAsync(lease.ShouldLock ? "bail déjà échu" : lease.DeniedMessage, resumeExerciseUrl);
+                await FreeInsteadAsync((lease.ShouldLock ? "bail déjà échu" : lease.DeniedMessage) + (lease.Detail is { } detail ? $" ({detail})" : ""), resumeExerciseUrl);
                 return;
             }
             if (!_state.SessionLockOptIn || !await LockHeartbeat.SendAsync(_api, session.Id, _state.DeviceId)
@@ -1326,14 +1327,13 @@ internal sealed class SessionRunner
             _ = WatchHeartbeatAsync(heartbeat.Token);
             announced = onStarted is not null;
             if (onStarted is not null) onStarted(lockSession);
-            else _tray.Notify("Séance de révision", $"Le PC est verrouillé jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}, ou dès la fin confirmée de ta séance.");
+            else if (!WarnedJustNow(session.Id)) _tray.Notify("Séance de révision", $"PC bloqué jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}.");
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync,
                 url => OnExerciseReady(session with { EndsAt = lockSession.EndsAt }, url), _devEscape,
                 resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject,
                 exerciseServerUrl: _config.ServerUrl,
                 // Séance jouée connectée : le serveur ne confirme la fin d'une séance de créneau que dans ce cas (nemo-https, tour 3, C2).
                 exerciseSignInToken: _config.Token,
-                onGenerated: () => _tray.Notify("Ta séance Nemo est prête", "La génération est terminée : ta révision est ouverte."),
                 onExerciseLink: OpenLinkedExercise,
                 onHomeRequested: () => _tray.OnOpenHome?.Invoke(),
                 // Pause d'urgence = sortie d'urgence du profil (comme sur Android) ; même clé que le mode concentration n'est pas
@@ -1375,7 +1375,7 @@ internal sealed class SessionRunner
                 end == LockEnd.Completed ? "Séance terminée" : "PC déverrouillé",
                 end switch
                 {
-                    LockEnd.Completed => "Bravo ! Prochaine séance : " + NextSessionText().Replace("Prochaine séance : ", ""),
+                    LockEnd.Completed => NextSessionText(),
                     LockEnd.Failed => "La page de révision était inaccessible.",
                     LockEnd.AuthorityLost => "Verrou levé : ta séance continue.",
                     _ => "Fin du créneau."
@@ -1539,13 +1539,10 @@ internal sealed class SessionRunner
     /// <summary>« Ta séance est prête » : la pré-construction a abouti avant le créneau. Clic = ouvre Nemo (la séance s'ouvrira toute seule à l'heure).</summary>
     private void NotifyBackgroundReady(PlanSession session, string url)
     {
-        var at = session.StartsAt.ToLocalTime();
-        var started = DateTimeOffset.Now >= session.StartsAt;
-        _tray.NotifyActionable("Ta séance Nemo est prête",
-            started ? "Elle t'attend : clique pour ouvrir Nemo."
-            : _schedulerOptions.CanLock(ServerNow()) ? $"Elle s'ouvrira toute seule à {at:HH:mm}, quand le PC se verrouille. Clique pour l'ouvrir déjà maintenant."
-            : $"Elle te sera proposée à {at:HH:mm}. Clique pour l'ouvrir déjà maintenant.",
-            () => OpenReadySession(url));
+        // Rien sous verrou, devant une fenêtre Nemo, ni juste après le préavis.
+        if (_lock.IsLocked || WarnedJustNow(session.Id)
+            || System.Windows.Application.Current?.Windows.OfType<System.Windows.Window>().Any(w => w.IsActive) == true) return;
+        _tray.NotifyActionable("Séance prête", "Clique pour l'ouvrir.", () => OpenReadySession(url));
     }
 
     /// <summary>La pré-construction a échoué : la cause en français, et le clic fait ce qui peut y remédier (régler l'IA, se reconnecter, ou réessayer).</summary>
@@ -2057,7 +2054,7 @@ internal sealed class SessionRunner
                     nativeProgress.Dispose();
                     OpenExercise(nativeUrl);
                     Log.Info($"Session libre ({r}) prête — publiée par {native.ProviderLabel}.");
-                    _tray.NotifyActionable("Ta séance Nemo est prête", $"{native.ProviderLabel} a préparé ta séance. Clique pour la retrouver.", () =>
+                    if (!window.IsActive) _tray.NotifyActionable("Séance prête", "Clique pour la retrouver.", () =>
                     {
                         if (cts.IsCancellationRequested) { _ = RunFreeWindowAsync(r, nativeUrl, assistantOverride: assistant, initialConversationUrl: claudeConversationUrl); return; }
                         if (window.WindowState == System.Windows.WindowState.Minimized) window.WindowState = System.Windows.WindowState.Normal;
@@ -2116,7 +2113,7 @@ internal sealed class SessionRunner
             // l'URL de LA conversation qui vient de construire cette session (même logique que LockController).
             OpenExercise(url);
             Log.Info($"Session libre ({r}) prête — publication détectée avec {assistant.Label}.");
-            _tray.NotifyActionable("Ta séance Nemo est prête", $"{assistant.Label} a préparé ta séance. Clique pour la retrouver.", () =>
+            if (!window.IsActive) _tray.NotifyActionable("Séance prête", "Clique pour la retrouver.", () =>
             {
                 if (cts.IsCancellationRequested) { _ = RunFreeWindowAsync(r, url, assistantOverride: assistant, initialConversationUrl: claudeConversationUrl); return; }
                 if (window.WindowState == System.Windows.WindowState.Minimized) window.WindowState = System.Windows.WindowState.Normal;

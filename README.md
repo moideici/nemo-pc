@@ -80,6 +80,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 
 - **Prévenu avant le créneau** (notification de la barre des tâches), puis verrou plein écran sur **tous** les écrans.
   Le préavis est réglé par `settings.warnLeadMinutes` du planning (`GET /api/plan/config`), **5 min par défaut**.
+  Peu de notifications : un préavis et une fin, courts. « Verrouillé » et « prête » ne répètent pas un préavis qui vient de partir, et « prête » se tait devant une fenêtre Nemo.
   L'ancienne indication « 2 min avant » est obsolète. La pré-construction démarre au même moment.
 - **Sortie du verrou (15/11/2026, contrat commun web / PC / Android : nemo-https `docs/verrou-fin-confirmee.md`).** Le PC se libère
   à l'heure de fin, ou une fois la séance **finie et confirmée par le serveur** : tout de suite si elle finit dans les **30 dernières
@@ -127,8 +128,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   **le temps qui restait**, sans prolonger l'échéance initiale ni dépasser 30 min : le temps déjà fait est noté chaque minute pendant le verrou ; après l'échéance il faut commencer une nouvelle séance,
   `SessionScheduler.ResumeMinutes`) ; un nouveau
   créneau actif abandonne l'ancien sans rien demander. Verrouillage désactivé ou suspendu : simple proposition, sans verrou.
-- **« Blocage pas configuré »** : si le verrou facultatif est activé mais que rien ne verrouillera ce PC, une notification le dit — au lancement de l'app
-  (donc à chaque démarrage du PC), puis au plus une fois par jour, ou dès que la raison change. Raisons, dans l'ordre
+- **« Blocage inactif »** : si le verrou facultatif est activé mais que rien ne verrouillera ce PC, une notification courte le dit, au plus
+  une fois par jour et par problème, redémarrages compris (une phrase qui change, comme l'âge du planning, ne compte pas). Raisons, dans l'ordre
   (`LockSetupCheck`, testé) : planning jamais lu (serveur injoignable ou jeton refusé → clic : Paramètres), Nemo ne
   démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
   en cache trop vieux, aucun créneau à venir (clic : page Planning). Une pause n'en est pas une : elle a une fin.
@@ -393,7 +394,7 @@ Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgp
   Windows (`--tray`) ; départ d'une session (verrouillée ou libre : même effet, « C'est parti ! », durée et matière).
   Historique remplacé : carte « nem● », ondes et confettis au lancement, bulle qui tombe au départ de session.
   Petit signe animé au début et à la fin d'un mode concentration
-  (école = inclusion, maison = exclusion), pas dans les 20 premières secondes ni pendant les heures calmes. Tout est coupé quand Windows désactive les animations ou que le mode confort du profil demande « mouvement réduit ».
+  (école = inclusion, maison = exclusion), pas dans les 20 premières secondes ni pendant les heures calmes. C'est le seul signal (aucune bulle), et un verrou de révision ne le rejoue pas à sa sortie. Tout est coupé quand Windows désactive les animations ou que le mode confort du profil demande « mouvement réduit ».
   Aperçus avec le binaire installé : `NemoPc.exe --preview splash --shot f.png` (remplacer `splash` par `intro`, `introfull`, `toast`, `toastend` ou `migration`).
   En PowerShell, régler le délai avec `$env:NEMO_PREVIEW_DELAY = '1500'` avant de lancer l'exécutable.
 - Captures de la vraie fenêtre principale : en PowerShell, `$env:NEMO_SHOT_HOME = 'f.png'`, puis `$env:NEMO_SHOT_SECTION = 'Réglages:ia'`, puis lancer `NemoPc.exe`.
@@ -785,6 +786,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   WebView2 qui ne démarre pas en 20 s), le PC est libéré.
 - **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour.
   Une réserve de moins de **7 jours** peut servir si la construction échoue entièrement avant tout exercice affiché (`RefreshReserveExerciseAsync`, `ReserveMaxAge`).
+  La finir pendant le verrou le lève, comme une séance du créneau.
   Elle est distincte de la session libre « en stock » de 36 h.
 - **Une coupure en pleine session ne la fait plus perdre** : la page pré-charge *toutes* les étapes du parcours
   (service worker de nemo-https) et l'annonce à l'app (`offlineReady`). Une page injoignable ne libère JAMAIS le PC
@@ -799,7 +801,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
 - Une session **déjà traitée** ne reverrouille pas automatiquement (même après un redémarrage de l'app) ; un créneau presque fini
   (moins de 5 min par défaut, réglage `minRemainingToStartMinutes`) n'est pas rattrapé au réveil du PC.
 - Si le verrou échoue (page inaccessible, exception avant ou pendant la pose), la séance s'ouvre **tout de suite sans verrou** avec le contenu déjà connu, sinon la réserve hors ligne ; sans contenu, « Nemo ne répond pas » avec « Réessayer » (`SessionFallback`), jamais une annulation muette.
-- **Verrou perdu en cours de route** (signe de vie refusé, option décochée) : le PC est libéré. Si l'exercice est déjà affiché, la page reste ouverte (« Le verrou est levé : tu peux continuer ta séance librement ») ; sinon une séance libre s'ouvre pour le temps qui reste (`notAfter` : jamais au-delà de la fin d'origine).
+- **Verrou perdu en cours de route** (signe de vie refusé, ou serveur muet malgré 2 nouveaux essais à 5 s ; option décochée) : le PC est libéré. Si l'exercice est déjà affiché, la page reste ouverte (« Le verrou est levé : tu peux continuer ta séance librement ») ; sinon une séance libre s'ouvre pour le temps qui reste (`notAfter` : jamais au-delà de la fin d'origine).
 
 ## Démarrage depuis le planning
 

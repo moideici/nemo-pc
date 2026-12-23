@@ -13,8 +13,9 @@ public enum LockSetupFix
     Autostart
 }
 
-/// <summary>Le blocage n'est pas configuré : la phrase à montrer et où le corriger.</summary>
-public sealed record LockSetupProblem(string Message, LockSetupFix Fix);
+/// <summary>Le blocage n'est pas configuré : la phrase à montrer et où le corriger. <see cref="Key"/> nomme le problème sans rien de
+/// variable (ni âge ni heure) : c'est elle, pas la phrase, qui évite de re-notifier.</summary>
+public sealed record LockSetupProblem(string Key, string Message, LockSetupFix Fix);
 
 /// <summary>
 /// « Blocage pas configuré » : y a-t-il une raison DURABLE pour que le PC ne se verrouille jamais pendant une session ? Pur, testé ;
@@ -23,7 +24,7 @@ public sealed record LockSetupProblem(string Message, LockSetupFix Fix);
 /// </summary>
 public static class LockSetupCheck
 {
-    public const string Title = "Blocage pas configuré";
+    public const string Title = "Blocage inactif";
 
     /// <param name="planFetchFailed">Le dernier essai de lecture du planning a échoué (serveur injoignable, jeton refusé).</param>
     /// <param name="autostartOff">Nemo ne démarre pas avec Windows : après un redémarrage, rien ne verrouillera.</param>
@@ -31,25 +32,27 @@ public static class LockSetupCheck
     {
         if (plan is null)
             return planFetchFailed
-                ? new("Nemo n'a jamais pu lire ton planning (serveur injoignable ou jeton refusé) : le PC ne se bloquera pas. Vérifie l'adresse et le jeton.", LockSetupFix.Settings)
+                ? new("never-read", "Planning illisible. Vérifie l'adresse et le jeton.", LockSetupFix.Settings)
                 : null; // premier chargement en cours : rien à dire encore
         if (autostartOff)
-            return new("Nemo ne démarre pas avec Windows : après un redémarrage, le PC ne se bloquera plus. Clique ici pour le réactiver.", LockSetupFix.Autostart);
+            return new("autostart", "Nemo ne démarre pas avec Windows. Clique pour réactiver.", LockSetupFix.Autostart);
         if (!options.LockEnabled)
-            return new("Le verrouillage est désactivé : le PC ne se bloquera pas pendant tes séances. Réactive-le sur ta page Planning.", LockSetupFix.Planning);
+            return new("disabled", "Verrouillage désactivé sur ta page Planning.", LockSetupFix.Planning);
         if (options.IsPaused(now)) return null;
-        if (PlanReliability.Message(plan) is { } unreliable) return new(unreliable, LockSetupFix.Planning);
-        var age = now - planObtainedAt;
-        if (age > options.MaxPlanAge)
-            return new($"Ton planning n'a pas été mis à jour depuis {age.TotalHours:0} h (serveur injoignable) : pas de blocage tant que ce n'est pas rétabli.", LockSetupFix.Settings);
+        if (!plan.Reliable)
+            return new("unreliable:" + plan.ReliableReason,
+                plan.ReliableReason == "no-timetable" ? "Aucun emploi du temps connu." : "Emploi du temps pas à jour.", LockSetupFix.Planning);
+        if (now - planObtainedAt > options.MaxPlanAge)
+            return new("stale", "Planning pas à jour : serveur injoignable.", LockSetupFix.Settings);
         if (!plan.AllSessions.Any(s => s.EndsAt > now))
-            return new("Aucune séance de révision prévue ces prochains jours : le PC ne se bloquera pas. Règle tes créneaux sur ta page Planning.", LockSetupFix.Planning);
+            return new("no-session", "Aucune séance prévue.", LockSetupFix.Planning);
         return null;
     }
 
-    /// <summary>Re-notifier le même problème au plus une fois par jour ; un problème différent est signalé tout de suite.</summary>
+    /// <summary>Un même problème (même <see cref="LockSetupProblem.Key"/>) est rappelé au plus une fois par jour, redémarrages compris.</summary>
     public static readonly TimeSpan RepeatEvery = TimeSpan.FromHours(24);
 
-    public static bool ShouldNotify(LockSetupProblem? problem, string? lastMessage, DateTimeOffset? lastAt, DateTimeOffset now) =>
-        problem is not null && (problem.Message != lastMessage || lastAt is null || now - lastAt.Value >= RepeatEvery);
+    /// <param name="lastAt">Dernier rappel de CE problème (voir <c>StateStore.SetupNoticeAt</c>).</param>
+    public static bool ShouldNotify(LockSetupProblem? problem, DateTimeOffset? lastAt, DateTimeOffset now) =>
+        problem is not null && (lastAt is null || now - lastAt.Value >= RepeatEvery);
 }
