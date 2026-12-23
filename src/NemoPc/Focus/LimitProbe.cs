@@ -39,15 +39,14 @@ internal static class LimitProbe
     private static HashSet<string> OpenWindowProcessNames()
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var windows = NativeMethods.TopWindows(skipMinimized: true);
         foreach (var process in Process.GetProcesses())
         {
             using (process)
             {
                 try
                 {
-                    var handle = process.MainWindowHandle;
-                    if (handle == IntPtr.Zero || !NativeMethods.IsWindowVisible(handle) || NativeMethods.IsIconic(handle)) continue;
-                    names.Add(process.ProcessName);
+                    if (windows.Contains(process.Id)) names.Add(process.ProcessName);
                 }
                 catch (Exception)
                 {

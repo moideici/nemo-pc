@@ -40,18 +40,20 @@ public class LockSetupCheckTests
     }
 
     [Fact]
-    public void Planning_non_fiable_reprend_la_phrase_du_serveur()
+    public void Planning_non_fiable_la_cle_ignore_l_age_dit_par_le_serveur()
     {
-        var plan = PlanOf(false, Session("s1", Now.AddHours(2))) with { ReliableReason = "no-timetable" };
-        var problem = Problem(plan);
-        Assert.Equal(PlanReliability.Message(plan), problem!.Message);
+        var plan = PlanOf(false, Session("s1", Now.AddHours(2))) with { ReliableReason = "timetable-stale", ReliableMessage = "Date de 30 h." };
+        var later = plan with { ReliableMessage = "Date de 31 h." };
+        Assert.Equal(Problem(plan), Problem(later));
+        Assert.Equal("unreliable:timetable-stale", Problem(plan)!.Key);
     }
 
     [Fact]
     public void Planning_trop_vieux_est_signale()
     {
         var problem = Problem(PlanOf(true, Session("s1", Now.AddHours(2))), obtainedAt: Now.AddHours(-30));
-        Assert.Contains("30 h", problem!.Message);
+        Assert.Equal("stale", problem!.Key);
+        Assert.Equal(problem, Problem(PlanOf(true, Session("s1", Now.AddHours(2))), obtainedAt: Now.AddHours(-31)));
     }
 
     [Fact]
@@ -69,13 +71,25 @@ public class LockSetupCheckTests
     }
 
     [Fact]
-    public void On_renotifie_une_fois_par_jour_ou_quand_la_raison_change()
+    public void Un_probleme_est_rappele_une_fois_par_jour()
     {
-        var problem = new LockSetupProblem("A", LockSetupFix.Planning);
-        Assert.True(LockSetupCheck.ShouldNotify(problem, null, null, Now));
-        Assert.False(LockSetupCheck.ShouldNotify(problem, "A", Now.AddHours(-2), Now));
-        Assert.True(LockSetupCheck.ShouldNotify(problem, "A", Now.AddHours(-24), Now));
-        Assert.True(LockSetupCheck.ShouldNotify(problem, "B", Now.AddMinutes(-1), Now));
-        Assert.False(LockSetupCheck.ShouldNotify(null, "A", null, Now));
+        var problem = new LockSetupProblem("a", "A", LockSetupFix.Planning);
+        Assert.True(LockSetupCheck.ShouldNotify(problem, null, Now));
+        Assert.False(LockSetupCheck.ShouldNotify(problem, Now.AddHours(-2), Now));
+        Assert.True(LockSetupCheck.ShouldNotify(problem, Now.AddHours(-24), Now));
+        Assert.False(LockSetupCheck.ShouldNotify(null, null, Now));
+    }
+
+    [Fact]
+    public void Le_rappel_survit_au_redemarrage()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "nemo-setup-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            new Core.Storage.StateStore(path).MarkSetupNotice("stale", Now);
+            Assert.Equal(Now, new Core.Storage.StateStore(path).SetupNoticeAt("stale"));
+            Assert.Null(new Core.Storage.StateStore(path).SetupNoticeAt("disabled"));
+        }
+        finally { File.Delete(path); }
     }
 }

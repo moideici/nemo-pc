@@ -65,4 +65,17 @@ public class SessionStatusTests
         var old = JsonSerializer.Deserialize<SlotResponse>("""{"sessionId":"s1","role":"done","done":true}""", Plan.Json)!;
         Assert.False(Slots.ConfirmedDone(old), "créneau fait sans confirmation (vieille app, vieux serveur) : le PC reste verrouillé");
     }
+    [Fact]
+    public void La_reserve_hors_ligne_libere_si_finie_pendant_le_verrou()
+    {
+        var now = DateTimeOffset.Parse("2026-12-23T17:20:00+01:00");
+        var start = now.AddMinutes(-20);
+        const string id = "0123456789abcdef";
+        var status = new SessionStatus(1, id, true, true, true, null, 60_000, null, start.AddDays(-3));
+        Assert.False(SessionStatusPolicy.Releases(status, id, "s1", start)); // ni créneau ni publication récente
+        Assert.True(SessionStatusPolicy.ReleasesReserve(status, id, id, start, now));
+        Assert.False(SessionStatusPolicy.ReleasesReserve(status, id, null, start, now));
+        Assert.False(SessionStatusPolicy.ReleasesReserve(status with { Confirmed = false }, id, id, start, now));
+        Assert.False(SessionStatusPolicy.ReleasesReserve(status with { SinceCompletedMs = 86_400_000 }, id, id, start, now)); // finie hier
+    }
 }

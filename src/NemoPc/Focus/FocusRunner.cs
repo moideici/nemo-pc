@@ -37,6 +37,7 @@ internal sealed class FocusRunner
     /// <summary>Restant du compteur PAR PROFIL connu du serveur (le jour où il a été lu) ; absent = on affiche le compteur local.</summary>
     private (string Day, int Remaining)? _serverRemaining;
     private bool _bypassInFlight;
+    private volatile bool _enforcing;
     private readonly ProcessWatchdog _watchdog = new();
     private readonly LocalBlocklistServer _blocklistServer = new();
     private readonly DispatcherTimer _configTimer = new() { Interval = ConfigRefreshInterval };
@@ -142,12 +143,16 @@ internal sealed class FocusRunner
     {
         if (_bypassUntil is not null || _isLocked()) return new List<string>();
         var domains = new List<string>();
-        if (_activeMode == "exclusion") domains.AddRange(_config.Rules.Exclusion.Select(r => r.Value));
+        if (AppliedMode == "exclusion") domains.AddRange(_config.Rules.Exclusion.Select(r => r.Value));
         var exhausted = _exhaustedIds;
         foreach (var limit in _config.Limits)
             if (limit.IsSite && exhausted.Contains(limit.Id)) domains.AddRange(LimitTargets.Domains(limit.Value));
         return domains.Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    /// <summary>Le mode dont les règles s'appliquent maintenant (voir <see cref="FocusPlan.StillActive"/>) : entre la sortie d'un verrou
+    /// et le <see cref="Tick"/> suivant, <see cref="_activeMode"/> peut être périmé.</summary>
+    private string? AppliedMode => FocusPlan.StillActive(_activeMode, _config.Zones, DateTimeOffset.Now);
 
     private IReadOnlyList<string> CurrentBlockedDomains() => DesiredBlockedDomains();
 
@@ -171,7 +176,7 @@ internal sealed class FocusRunner
     {
         if (_isLocked())
         {
-            _activeMode = null; // un verrou de révision prime toujours
+            // Un verrou de révision prime toujours. _activeMode est gardé : à la sortie, le même mode n'est pas réannoncé.
             SyncHosts();
             return;
         }
@@ -188,16 +193,7 @@ internal sealed class FocusRunner
                 else if (previous is not null) FocusToast.Show(school: previous == "inclusion", ending: true);
             }
             UpdatePaces();
-            if (mode == "inclusion" && previous != "inclusion")
-            {
-                Log.Info("Mode inclusion démarré.");
-                _tray.Notify("Mode concentration", "Mode inclusion (école) actif : seules les apps autorisées restent ouvertes.");
-            }
-            else if (mode == "exclusion" && previous != "exclusion")
-            {
-                Log.Info("Mode exclusion démarré.");
-                _tray.Notify("Mode concentration", "Mode exclusion (maison) actif : sites bloqués fermés.");
-            }
+            if (mode is not null) Log.Info($"Mode {mode} démarré.");
         }
         SyncHosts();
     }
@@ -246,8 +242,16 @@ internal sealed class FocusRunner
             UpdatePaces();
         }
         EnforceExhaustedApps();
-        if (_activeMode != "inclusion") return;
-        _watchdog.Enforce(_config.Rules.Inclusion.Select(r => r.Value).ToList());
+        if (AppliedMode != "inclusion" || _enforcing) return;
+        var allowed = _config.Rules.Inclusion.Select(r => r.Value).ToList();
+        // Hors du fil d'interface : énumérer les processus et lire leurs chemins peut prendre un moment.
+        _enforcing = true;
+        _ = Task.Run(() =>
+        {
+            try { _watchdog.Enforce(allowed); }
+            catch (Exception ex) { Log.Warn("Mode inclusion : " + ex.Message); }
+            finally { _enforcing = false; }
+        });
     }
 
     // ---- Limites de temps quotidiennes (voir LimitTracker) ----
@@ -335,7 +339,7 @@ internal sealed class FocusRunner
 
     private async void UseBypass()
     {
-        if (_activeMode is null || _bypassUntil is not null || _bypassInFlight) return; // double appui : une seule demande
+        if (ShownMode is null || _bypassUntil is not null || _bypassInFlight) return; // double appui : une seule demande
         _bypassInFlight = true;
         try
         {
@@ -367,19 +371,22 @@ internal sealed class FocusRunner
         }
     }
 
+    /// <summary>Le mode visible : aucun pendant un verrou de révision, qui prime.</summary>
+    private string? ShownMode => _isLocked() ? null : _activeMode;
+
     /// <summary>Un mode (école ou maison) est en cours.</summary>
-    public bool ModeActive => _activeMode is not null;
+    public bool ModeActive => ShownMode is not null;
 
     private string FocusStatusText()
     {
-        if (_activeMode is null) return "";
+        if (ShownMode is null) return "";
         var label = _activeMode == "inclusion" ? "Mode inclusion (école)" : "Mode exclusion (maison)";
         return _bypassUntil is { } until ? $"{label} — bypass jusqu'à {until.ToLocalTime():HH:mm}" : $"{label} actif";
     }
 
     private (string Text, bool Enabled) BypassState()
     {
-        if (_activeMode is null) return ("", false);
+        if (ShownMode is null) return ("", false);
         if (_bypassUntil is not null || _bypassInFlight) return ("Bypass en cours…", false);
         var now = DateTimeOffset.Now;
         var remaining = _serverRemaining is { } known && known.Day == now.ToString("yyyy-MM-dd")

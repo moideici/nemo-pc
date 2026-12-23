@@ -55,6 +55,15 @@ public class FocusPlanTests
     }
 
     [Fact]
+    public void Un_mode_annonce_puis_termine_ne_s_applique_plus()
+    {
+        var zones = new[] { Zone("inclusion", "08:00", "16:45", days: new[] { 1 }) };
+        Assert.Equal("inclusion", FocusPlan.StillActive("inclusion", zones, At(16, 30)));
+        Assert.Null(FocusPlan.StillActive("inclusion", zones, At(17, 0))); // sortie d'un verrou après la fin du créneau
+        Assert.Null(FocusPlan.StillActive(null, zones, At(10, 0))); // pas encore annoncé
+    }
+
+    [Fact]
     public void Aucun_creneau_ne_donne_rien()
     {
         Assert.Null(FocusPlan.ActiveMode(Array.Empty<FocusZone>(), At(10, 0)));

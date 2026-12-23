@@ -28,6 +28,8 @@ public enum BuildFailureKind
     Refused,
     /// <summary>Aucune séance au bout du délai maximal de la génération (un fournisseur qui ne répond plus).</summary>
     TimedOut,
+    /// <summary>Le budget d'appels à l'IA de cette séance est dépensé (<see cref="CallBudget"/>).</summary>
+    Budget,
     /// <summary>Aucun fournisseur n'a pu terminer (dernier échec en détail).</summary>
     AllFailed
 }
@@ -51,6 +53,7 @@ public sealed record BuildFailure(BuildFailureKind Kind, string Detail, TimeSpan
     public static BuildFailure From(Exception ex) => ex switch
     {
         LlmException llm => FromLlm(llm),
+        CallBudgetExhaustedException => new BuildFailure(BuildFailureKind.Budget, ex.Message),
         _ => new BuildFailure(BuildFailureKind.Unknown, ex.Message)
     };
 
@@ -95,6 +98,7 @@ public sealed record BuildFailure(BuildFailureKind Kind, string Detail, TimeSpan
         BuildFailureKind.StepLimit => "a tourné en rond",
         BuildFailureKind.Refused => "séance refusée par la vérification",
         BuildFailureKind.TimedOut => "délai dépassé",
+        BuildFailureKind.Budget => "trop d'essais",
         _ => Detail.Length > 140 ? Detail[..140] + "…" : Detail
     };
 
@@ -119,6 +123,7 @@ public sealed record BuildFailure(BuildFailureKind Kind, string Detail, TimeSpan
         BuildFailureKind.StepLimit => "L'IA a tourné en rond sans publier ta séance : réessaie, ou choisis un modèle plus puissant dans Réglages → IA et comptes.",
         BuildFailureKind.Refused => "Le serveur Nemo a refusé la séance écrite par l'IA (elle ne respectait pas les règles) : réessaie, ou choisis un modèle plus puissant dans Réglages → IA et comptes.",
         BuildFailureKind.TimedOut => "La préparation a pris trop de temps (plus de 30 minutes) sans aboutir : réessaie, ou choisis un modèle plus rapide dans Réglages → IA et comptes.",
+        BuildFailureKind.Budget => "Trop d'essais pour cette séance : Nemo arrête de solliciter ton IA.",
         BuildFailureKind.AllFailed => "Aucune de tes IA n'a pu préparer la séance" + (string.IsNullOrWhiteSpace(Detail) ? "." : " : " + Detail),
         _ => "La préparation de ta séance a échoué" + (string.IsNullOrWhiteSpace(Detail) ? "." : " : " + Detail)
     };
@@ -129,7 +134,7 @@ public sealed record BuildFailure(BuildFailureKind Kind, string Detail, TimeSpan
         BuildFailureKind.NoProvider or BuildFailureKind.Auth or BuildFailureKind.Quota or BuildFailureKind.ContextTooLarge or BuildFailureKind.ModelStopped
             or BuildFailureKind.StepLimit or BuildFailureKind.Refused => "ia",
         BuildFailureKind.NemoAuth => "profil",
-        BuildFailureKind.RateLimit or BuildFailureKind.Transient or BuildFailureKind.NemoUnreachable or BuildFailureKind.TimedOut or BuildFailureKind.AllFailed or BuildFailureKind.Unknown => "reessayer",
+        BuildFailureKind.RateLimit or BuildFailureKind.Transient or BuildFailureKind.NemoUnreachable or BuildFailureKind.TimedOut or BuildFailureKind.Budget or BuildFailureKind.AllFailed or BuildFailureKind.Unknown => "reessayer",
         _ => null
     };
 }
@@ -181,6 +186,8 @@ public static class BuildRetryPolicy
                 return triesAtProvider < 4
                     ? new RetryDecision(RetryAction.RetrySame, TimeSpan.FromSeconds(triesAtProvider switch { 1 => 5, 2 => 15, _ => 30 }), Why: "serveur Nemo injoignable")
                     : new RetryDecision(RetryAction.Abort, Why: "serveur Nemo toujours injoignable");
+            case BuildFailureKind.Budget:
+                return new RetryDecision(RetryAction.Abort, Why: "budget d'appels dépensé");
             case BuildFailureKind.NemoAuth:
                 return new RetryDecision(RetryAction.Abort, Why: "connexion à Nemo refusée");
             default: // Auth, Quota, Unknown : un autre fournisseur peut réussir, pas celui-ci

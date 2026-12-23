@@ -478,7 +478,7 @@ public class BuildOrchestratorTests
     [Fact]
     public async Task Le_petit_modele_qui_n_a_pas_publie_est_remplace_par_le_modele_habituel()
     {
-        var model = new Fakes.Script(Fakes.Say("Je ne sais pas."), Fakes.Say("Toujours rien."), Fakes.Say("Rien."), Fakes.Say("Rien."), GoodRun[0], GoodRun[1], GoodRun[2], GoodRun[3]);
+        var model = new Fakes.Script(Fakes.Say("Je ne sais pas."), Fakes.Say("Toujours rien."), GoodRun[0], GoodRun[1], GoodRun[2], GoodRun[3]);
         var small = new ModelEffort("petit", "medium");
         var usual = new ModelEffort("habituel", "auto");
         var outcome = await Make([Attempt("openai", model, small, usual)]).RunAsync("d", null, false, CancellationToken.None);

@@ -80,6 +80,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 
 - **Prévenu avant le créneau** (notification de la barre des tâches), puis verrou plein écran sur **tous** les écrans.
   Le préavis est réglé par `settings.warnLeadMinutes` du planning (`GET /api/plan/config`), **5 min par défaut**.
+  Peu de notifications : un préavis et une fin, courts. « Verrouillé » et « prête » ne répètent pas un préavis qui vient de partir, et « prête » se tait devant une fenêtre Nemo.
   L'ancienne indication « 2 min avant » est obsolète. La pré-construction démarre au même moment.
 - **Sortie du verrou (15/11/2026, contrat commun web / PC / Android : nemo-https `docs/verrou-fin-confirmee.md`).** Le PC se libère
   à l'heure de fin, ou une fois la séance **finie et confirmée par le serveur** : tout de suite si elle finit dans les **30 dernières
@@ -127,8 +128,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   **le temps qui restait**, sans prolonger l'échéance initiale ni dépasser 30 min : le temps déjà fait est noté chaque minute pendant le verrou ; après l'échéance il faut commencer une nouvelle séance,
   `SessionScheduler.ResumeMinutes`) ; un nouveau
   créneau actif abandonne l'ancien sans rien demander. Verrouillage désactivé ou suspendu : simple proposition, sans verrou.
-- **« Blocage pas configuré »** : si le verrou facultatif est activé mais que rien ne verrouillera ce PC, une notification le dit — au lancement de l'app
-  (donc à chaque démarrage du PC), puis au plus une fois par jour, ou dès que la raison change. Raisons, dans l'ordre
+- **« Blocage inactif »** : si le verrou facultatif est activé mais que rien ne verrouillera ce PC, une notification courte le dit, au plus
+  une fois par jour et par problème, redémarrages compris (une phrase qui change, comme l'âge du planning, ne compte pas). Raisons, dans l'ordre
   (`LockSetupCheck`, testé) : planning jamais lu (serveur injoignable ou jeton refusé → clic : Paramètres), Nemo ne
   démarre pas avec Windows (clic : le réactive), verrouillage désactivé, planning non fiable (emploi du temps), planning
   en cache trop vieux, aucun créneau à venir (clic : page Planning). Une pause n'en est pas une : elle a une fin.
@@ -178,10 +179,10 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   motifs en français et en anglais, script `ModelPicker` ; **au mieux** : si la page a changé, il s'arrête sans rien casser et le résultat — `ok:model`, `no-button`,
   `no-model`… — est écrit dans le journal, ligne « Modèle (… ) »). **En arrière-plan** (pré-construction d'une session, détection des contrôles) l'app prend par
   défaut **le plus petit modèle** (case à décocher). « Par défaut » ne change rien.
-- **Détection des contrôles (16/10/2026)** : toutes les 22 h au plus (retentée après 3 h si ratée), quand rien d'autre ne se passe (ni verrou,
+- **Détection des contrôles (16/10/2026)** : toutes les 22 h au plus, un essai par jour (rien si un autre appareil vient de la faire), quand rien d'autre ne se passe (ni verrou,
   ni construction, ni heures calmes), l'app ouvre l'assistant **hors écran** avec le plus petit modèle et lui fait lire les énoncés de tes devoirs
   (`/nemo-prompt-scan-exams`) : il déclare lui-même les contrôles à **date sûre** sur la page Contrôles (outils `declare_exam` / `finish_exam_scan` du serveur) et l'app
-  te le dit par une notification. Avec un fournisseur natif configuré, il est essayé d'abord ; le site reste le repli.
+  te le dit par une notification. Avec un fournisseur natif configuré, lui seul est essayé ; le site ne sert que sans fournisseur natif.
   Case « Détecter mes contrôles… » dans Réglages → Assistant du site. Code : `ExamScanner.cs`, `SessionRunner.MaybeScanExamsAsync`.
 - **Refonte de l'accueil et des réglages (d'après le canvas de référence)** : l'accueil est une grille à 4 colonnes — grande carte rose **Prochaine session** (2 x 2 : légende en DM Mono avec l'heure
   et le compte à rebours, titre, durée ; durée / matière / « ce qu'on a vu » ; bouton jaune **Démarrer** ; trois barres = temps écoulé, seulement pendant une session en cours), carte **Cette semaine**
@@ -249,7 +250,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   - **Repli en chaîne** : le fournisseur choisi d'abord, puis les autres déjà connectés — OpenAI, Claude (clé), et **Gemini en tout dernier recours** (`NativeBuildRun.BuildChain`) ;
     chaque fournisseur passe d'abord tous ses comptes (`FailoverClient`). Le site de l'assistant ne sert qu'après l'échec de tous, et c'est **toujours le site de Claude**
     (le connecteur Nemo y marche ; sur ChatGPT gratuit il est « indisponible » et rien ne peut être publié).
-  - **Modèle relancé** s'il s'arrête sans publier (jusqu'à 2 relances : `SessionBuildAgent.PublishNudge`) ; en arrière-plan le plus petit modèle tourne à l'effort **moyen**, plus bas.
+  - **Modèle relancé** s'il s'arrête sans publier (une relance : `SessionBuildAgent.PublishNudge`) ; en arrière-plan le plus petit modèle tourne à l'effort **moyen**, plus bas.
   - **OAuth ChatGPT** : les requêtes Responses annoncent le numéro de client déjà utilisé pour le catalogue des modèles ; un 401 de jeton déclenche un renouvellement forcé puis un nouvel essai, tandis qu'un refus `invalid_api_key` garde le jeton OAuth intact (un refresh ne corrige pas ce refus). Les renouvellements simultanés d'un même compte sont regroupés. Une seule requête de génération par profil peut appeler un modèle à la fois, quel que soit le PC ; le bail est renouvelé pendant le flux et l'appel échoue si le serveur Nemo ne peut pas le garantir. Le journal masque les clés `sk-…` renvoyées par le serveur et conserve son identifiant de requête pour le diagnostic.
   - **Journal de génération** (`GenerationFeed` + `GenerationView`) : une ligne par action RÉELLE, dans l'ordre où elle a eu lieu — chaque appel d'outil MCP (nom lisible, début,
     durée, → en cours / ✓ réussi / ✗ refusé), chaque appel au modèle, chaque nouvel essai ou bascule de compte ou de fournisseur (⇄). Une ligne naît d'un événement observé
@@ -393,7 +394,7 @@ Jusqu'ici, toute l'IA passait par le **site** d'un assistant (claude.ai / chatgp
   Windows (`--tray`) ; départ d'une session (verrouillée ou libre : même effet, « C'est parti ! », durée et matière).
   Historique remplacé : carte « nem● », ondes et confettis au lancement, bulle qui tombe au départ de session.
   Petit signe animé au début et à la fin d'un mode concentration
-  (école = inclusion, maison = exclusion), pas dans les 20 premières secondes ni pendant les heures calmes. Tout est coupé quand Windows désactive les animations ou que le mode confort du profil demande « mouvement réduit ».
+  (école = inclusion, maison = exclusion), pas dans les 20 premières secondes ni pendant les heures calmes. C'est le seul signal (aucune bulle), et un verrou de révision ne le rejoue pas à sa sortie. Tout est coupé quand Windows désactive les animations ou que le mode confort du profil demande « mouvement réduit ».
   Aperçus avec le binaire installé : `NemoPc.exe --preview splash --shot f.png` (remplacer `splash` par `intro`, `introfull`, `toast`, `toastend` ou `migration`).
   En PowerShell, régler le délai avec `$env:NEMO_PREVIEW_DELAY = '1500'` avant de lancer l'exécutable.
 - Captures de la vraie fenêtre principale : en PowerShell, `$env:NEMO_SHOT_HOME = 'f.png'`, puis `$env:NEMO_SHOT_SECTION = 'Réglages:ia'`, puis lancer `NemoPc.exe`.
@@ -596,7 +597,7 @@ Depuis les changements du 25/10, **un seul appareil prépare la session du crén
 
 - Avant la construction, le PC réclame le créneau (`POST /api/slot/claim`). S'il a la main, il génère et envoie un signe de vie toutes les **45 s**,
   puis publie le lien (`/api/slot/publish`) ou rend la main en cas d'échec (`/api/slot/release`).
-- Si un autre appareil prépare déjà, le PC attend son lien et revérifie toutes les **10 s**, pendant **6 min au plus**.
+- Si un autre appareil prépare déjà, le PC attend son lien et revérifie toutes les **10 s**, pendant **20 min au plus** (la durée maximale d'une préparation : pas de seconde génération tant que l'autre appareil donne signe de vie).
   Il peut reprendre la construction si l'autre disparaît. Le lien du créneau (`GET /api/slot`) est recherché en priorité ; le suivi des publications récentes reste le repli.
 - Session déjà prête : elle s'ouvre ici, sans autre génération. **Faite ici = faite partout** (`/api/slot/done`) : le créneau déjà fait n'entraîne plus de verrou automatique.
   Pendant un verrou, le PC vérifie toutes les **30 s** si la session a été faite ailleurs, et se libère si c'est le cas.
@@ -635,6 +636,10 @@ détection des contrôles (22 h)     ─┘              │  └─ reprises (B
 (`FailoverClient`). Réglages → IA et comptes → « Qui construit mes séances ? » : **Automatique** (défaut, IA connectée d'abord), un fournisseur précis, ou **Site seulement**
 (`AiPrefs.SiteOnly`, le choix de ne jamais utiliser l'IA connectée). Aucune IA connectée : une notification par jour le dit (« Nemo n'a pas d'IA connectée ») et mène aux réglages ;
 l'accueil affiche « IA : aucune connectée ». En tâche de fond le plus petit modèle du fournisseur est essayé d'abord ; s'il s'arrête sans publier ou voit sa séance refusée, le modèle habituel prend la main.
+
+**Budget d'appels à l'IA** (`CallBudget`) : **12 appels au modèle** par construction, et par créneau du planning, gardés dans `generations.json` (préparation, verrou et
+reprise après fermeture puisent dans le même). Dépensé : plus de construction native pour ce créneau (le verrou passe par le site), sauf demande de l'élève (« réessayer »,
+« Changer de fournisseur »). La construction s'arrête dès la publication. La préparation en arrière-plan n'est plus rejouée en entier.
 
 **La boucle** (`BuildOrchestrator` + `SessionBuildAgent`, testés avec de faux modèles et un faux serveur Nemo) :
 1. connexion au serveur Nemo (MCP), reprise 5 s / 15 s / 30 s si le réseau est coupé ; connexion refusée (jeton expiré) → arrêt net, sans gaspiller de modèle ;
@@ -783,8 +788,9 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   pause dans la dernière minute ; une seule à la fois (un double clic ne consomme qu'une sortie, clé `sessionId@minute`).
 - **Jamais de verrou sans page à afficher** : si la page de révision reste inaccessible (serveur en panne, hors ligne,
   WebView2 qui ne démarre pas en 20 s), le PC est libéré.
-- **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour.
+- **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour : d'abord sans IA (notions dues) ; l'IA seulement si la réserve manque, a été jouée ou a plus de 6 jours, une tentative par jour au plus (`ReservePolicy`). Une réserve jouée (le serveur le dit) est remplacée ; une page jamais chargée est remise en cache à la relecture suivante du planning, sans redemander la séance.
   Une réserve de moins de **7 jours** peut servir si la construction échoue entièrement avant tout exercice affiché (`RefreshReserveExerciseAsync`, `ReserveMaxAge`).
+  La finir pendant le verrou le lève, comme une séance du créneau.
   Elle est distincte de la session libre « en stock » de 36 h.
 - **Une coupure en pleine session ne la fait plus perdre** : la page pré-charge *toutes* les étapes du parcours
   (service worker de nemo-https) et l'annonce à l'app (`offlineReady`). Une page injoignable ne libère JAMAIS le PC
@@ -799,7 +805,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
 - Une session **déjà traitée** ne reverrouille pas automatiquement (même après un redémarrage de l'app) ; un créneau presque fini
   (moins de 5 min par défaut, réglage `minRemainingToStartMinutes`) n'est pas rattrapé au réveil du PC.
 - Si le verrou échoue (page inaccessible, exception avant ou pendant la pose), la séance s'ouvre **tout de suite sans verrou** avec le contenu déjà connu, sinon la réserve hors ligne ; sans contenu, « Nemo ne répond pas » avec « Réessayer » (`SessionFallback`), jamais une annulation muette.
-- **Verrou perdu en cours de route** (signe de vie refusé, option décochée) : le PC est libéré. Si l'exercice est déjà affiché, la page reste ouverte (« Le verrou est levé : tu peux continuer ta séance librement ») ; sinon une séance libre s'ouvre pour le temps qui reste (`notAfter` : jamais au-delà de la fin d'origine).
+- **Verrou perdu en cours de route** (signe de vie refusé, ou serveur muet malgré 2 nouveaux essais à 5 s ; option décochée) : le PC est libéré. Si l'exercice est déjà affiché, la page reste ouverte (« Le verrou est levé : tu peux continuer ta séance librement ») ; sinon une séance libre s'ouvre pour le temps qui reste (`notAfter` : jamais au-delà de la fin d'origine).
 
 ## Démarrage depuis le planning
 

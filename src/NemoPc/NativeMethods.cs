@@ -67,6 +67,33 @@ internal static class NativeMethods
         return GetWindowText(hWnd, text, text.Capacity) > 0 ? text.ToString() : "";
     }
 
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+
+    /// <summary>Les processus qui ont une fenêtre principale (visible, sans propriétaire : la règle de <c>Process.MainWindowHandle</c>),
+    /// en une seule énumération. La demander processus par processus reparcourt toutes les fenêtres à chaque fois.</summary>
+    public static HashSet<int> TopWindows(bool skipMinimized = false)
+    {
+        const uint owner = 4; // GW_OWNER
+        var pids = new HashSet<int>();
+        EnumWindows((hWnd, _) =>
+        {
+            if (IsWindowVisible(hWnd) && GetWindow(hWnd, owner) == IntPtr.Zero && !(skipMinimized && IsIconic(hWnd)))
+            {
+                GetWindowThreadProcessId(hWnd, out var pid);
+                pids.Add((int)pid);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return pids;
+    }
+
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
 

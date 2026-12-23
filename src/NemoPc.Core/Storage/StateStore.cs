@@ -41,7 +41,8 @@ public sealed record SpareExercise(string ExerciseUrl, DateTimeOffset SavedAt);
 /// Utilisé SEULEMENT si la construction d'une session (Claude) échoue totalement sans rien avoir publié — jamais
 /// à la place d'une vraie session normalement construite.
 /// </summary>
-public sealed record ReserveExercise(string ExerciseUrl, DateTimeOffset CachedAt);
+/// <param name="Cached">Faux tant que la page n'a pas été chargée une fois : la mise en cache est retentée, sans redemander la séance.</param>
+public sealed record ReserveExercise(string ExerciseUrl, DateTimeOffset CachedAt, bool Cached = true);
 
 /// <summary>Les derniers réglages du verrouillage reçus du serveur (interrupteur, pause de /planning), gardés d'un
 /// lancement à l'autre : sans ça, un PC redémarré hors ligne pendant une pause reprendrait le verrouillage normal
@@ -102,6 +103,9 @@ public sealed class StateStore
 
     public ReserveExercise? LoadReserveExercise() { lock (_gate) return _state.Reserve; }
     public void SaveReserveExercise(ReserveExercise reserve) => Mutate(s => s.Reserve = reserve, DateTimeOffset.Now);
+    /// <summary>Dernière génération par l'IA demandée pour la réserve (voir <c>ReservePolicy</c>).</summary>
+    public DateTimeOffset? LastReserveAiAttempt { get { lock (_gate) return _state.ReserveAiAttempt; } }
+    public void SaveReserveAiAttempt(DateTimeOffset at) => Mutate(s => s.ReserveAiAttempt = at, at);
 
     /// <summary>Le temps déjà passé aujourd'hui sur chaque site/app limité (voir <see cref="LimitTracker"/>) :
     /// sans ça, redémarrer l'app remettrait tous les compteurs à zéro.</summary>
@@ -111,6 +115,10 @@ public sealed class StateStore
     /// <summary>Le jour ("yyyy-MM-dd", local) où la révision du jour a déjà été proposée : une seule notification par jour.</summary>
     public string? LastReviewNotified { get { lock (_gate) return _state.LastReviewNotified; } }
     public void SaveLastReviewNotified(string day) => Mutate(s => s.LastReviewNotified = day, DateTimeOffset.Now);
+
+    /// <summary>Dernier rappel « Blocage inactif » par problème (voir <c>LockSetupCheck</c>) : un redémarrage ne le répète pas.</summary>
+    public DateTimeOffset? SetupNoticeAt(string key) { lock (_gate) return _state.SetupNotices.TryGetValue(key, out var at) ? at : null; }
+    public void MarkSetupNotice(string key, DateTimeOffset now) => Mutate(s => s.SetupNotices[key] = now, now);
 
     /// <summary>Vrai = utiliser l'ancien long prompt au lieu des commandes courtes /nemo-prompt-… (repli, menu du tray).</summary>
     public bool LongPrompts { get { lock (_gate) return _state.LongPrompts; } }
@@ -260,10 +268,12 @@ public sealed class StateStore
     {
         public Dictionary<string, DateTimeOffset> Handled { get; set; } = new();
         public Dictionary<string, DateTimeOffset> Warned { get; set; } = new();
+        public Dictionary<string, DateTimeOffset> SetupNotices { get; set; } = new();
         public ResumableSession? Resumable { get; set; }
         public FreeResumable? FreeResumable { get; set; }
         public SpareExercise? Spare { get; set; }
         public ReserveExercise? Reserve { get; set; }
+        public DateTimeOffset? ReserveAiAttempt { get; set; }
         public LimitUsage? LimitUsage { get; set; }
         public FocusBypassState? FocusBypass { get; set; }
         public LockPrefs? LockPrefs { get; set; }

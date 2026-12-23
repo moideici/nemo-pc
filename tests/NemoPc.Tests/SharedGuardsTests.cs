@@ -142,8 +142,34 @@ public class SharedGuardsTests : IDisposable
         var calls = 0;
         var (api, _) = Make(_ => ++calls < 3 ? Json(HttpStatusCode.OK, """{"ok":true}""") : Json(HttpStatusCode.InternalServerError, "{}"));
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        Assert.False(await LockHeartbeat.RunAsync(api, "s1", "d1", cts.Token, TimeSpan.FromMilliseconds(20)));
-        Assert.Equal(3, calls);
+        Assert.False(await LockHeartbeat.RunAsync(api, "s1", "d1", cts.Token, TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(5)));
+        Assert.Equal(3 + LockHeartbeat.Retries, calls);
+    }
+
+    [Fact]
+    public async Task Signe_de_vie_une_micro_coupure_ne_libere_pas()
+    {
+        var calls = 0;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var (api, _) = Make(_ =>
+        {
+            if (++calls == 4) cts.Cancel();
+            return calls == 1 ? Json(HttpStatusCode.InternalServerError, "{}") : Json(HttpStatusCode.OK, """{"ok":true}""");
+        });
+        Assert.True(await LockHeartbeat.RunAsync(api, "s1", "d1", cts.Token, TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(5)));
+        Assert.Equal(4, calls);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, """{"ok":false}""")]
+    [InlineData(HttpStatusCode.Forbidden, "{}")]
+    public async Task Signe_de_vie_refuse_libere_au_premier_essai(HttpStatusCode code, string body)
+    {
+        var calls = 0;
+        var (api, _) = Make(_ => { calls++; return Json(code, body); });
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.False(await LockHeartbeat.RunAsync(api, "s1", "d1", cts.Token, TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(5)));
+        Assert.Equal(1, calls);
     }
 
     [Fact]

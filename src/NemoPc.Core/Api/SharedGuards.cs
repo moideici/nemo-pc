@@ -139,36 +139,52 @@ public static class EmergencyExits
 
 /// <summary>
 /// Signe de vie de l'appareil pendant un verrou (revue sécurité tour 3, M5) : <c>POST /api/lock/heartbeat {sessionId, deviceId, device:"pc"}</c>
-/// toutes les <see cref="Interval"/> tant que le verrou tient. Un échec ou un refus provoque la libération du PC ;
+/// toutes les <see cref="Interval"/> tant que le verrou tient. Un refus libère le PC tout de suite ; une panne, après <see cref="Retries"/> nouveaux essais ;
 /// ce signe de vie ne renouvelle jamais le bail.
 /// </summary>
 public static class LockHeartbeat
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
 
+    /// <summary>Nouveaux essais avant de libérer quand le serveur ne répond pas (micro-coupure, sortie de veille).</summary>
+    public const int Retries = 2;
+    public static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
+
     /// <summary>Un envoi ; vrai si le serveur l'a accepté.</summary>
-    public static async Task<bool> SendAsync(NemoApiClient api, string sessionId, string deviceId)
+    public static async Task<bool> SendAsync(NemoApiClient api, string sessionId, string deviceId) =>
+        await TrySendAsync(api, sessionId, deviceId).ConfigureAwait(false) == true;
+
+    /// <summary>Vrai : accepté. Faux : refus explicite. Null : pas de réponse exploitable.</summary>
+    private static async Task<bool?> TrySendAsync(NemoApiClient api, string sessionId, string deviceId)
     {
         try
         {
             using var cts = new CancellationTokenSource(LockLease.Timeout);
             return (await api.LockHeartbeatAsync(sessionId, deviceId, cts.Token).ConfigureAwait(false)).Ok;
         }
-        catch (Exception ex) when (ex is NemoApiException or OperationCanceledException or HttpRequestException or System.Text.Json.JsonException)
+        catch (NemoApiException ex) when (ex.Status is 401 or 403)
         {
             return false;
         }
+        catch (Exception ex) when (ex is NemoApiException or OperationCanceledException or HttpRequestException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
-    /// <summary>Après un premier signe de vie validé par l'appelant, vérifie périodiquement ; faux au premier échec.</summary>
-    public static async Task<bool> RunAsync(NemoApiClient api, string sessionId, string deviceId, CancellationToken ct, TimeSpan? interval = null)
+    /// <summary>Après un premier signe de vie validé par l'appelant, vérifie périodiquement ; faux sur un refus, ou quand les nouveaux essais échouent aussi.</summary>
+    public static async Task<bool> RunAsync(NemoApiClient api, string sessionId, string deviceId, CancellationToken ct, TimeSpan? interval = null,
+        TimeSpan? retryDelay = null)
     {
+        var failures = 0;
         while (!ct.IsCancellationRequested)
         {
-            try { await Task.Delay(interval ?? Interval, ct).ConfigureAwait(false); }
+            try { await Task.Delay(failures > 0 ? retryDelay ?? RetryDelay : interval ?? Interval, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return true; }
             if (ct.IsCancellationRequested) return true;
-            if (!await SendAsync(api, sessionId, deviceId).ConfigureAwait(false)) return false;
+            var ok = await TrySendAsync(api, sessionId, deviceId).ConfigureAwait(false);
+            if (ok == true) failures = 0;
+            else if (ok == false || ++failures > Retries) return false;
         }
         return true;
     }

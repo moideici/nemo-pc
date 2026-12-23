@@ -19,7 +19,7 @@ internal sealed class ProcessWatchdog
         "explorer", "dwm", "NemoPc", "msedgewebview2"
     };
 
-    private readonly Dictionary<string, DateTimeOffset> _lastLogged = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _lastLogged = new();
     private readonly int _session = Process.GetCurrentProcess().SessionId;
     private static readonly string WindowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
 
@@ -39,13 +39,14 @@ internal sealed class ProcessWatchdog
     public void Enforce(IReadOnlyList<string> allowedProcessNames)
     {
         var allowed = new HashSet<string>(allowedProcessNames.Select(Normalize), StringComparer.OrdinalIgnoreCase);
+        var windows = NativeMethods.TopWindows(); // une seule énumération, au lieu d'une par processus (MainWindowHandle)
         foreach (var process in Process.GetProcesses())
         {
             using (process)
             {
                 try
                 {
-                    if (process.MainWindowHandle == IntPtr.Zero) continue; // pas de fenetre : jamais touche
+                    if (!windows.Contains(process.Id)) continue; // pas de fenetre : jamais touche
                     var name = process.ProcessName;
                     if (allowed.Contains(name) || IsProtected(process)) continue;
                     process.Kill();
