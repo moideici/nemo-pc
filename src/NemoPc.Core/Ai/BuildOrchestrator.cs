@@ -23,13 +23,17 @@ public sealed class BuildOrchestrator
     private readonly Action? _changed;
     private readonly Action<GenerationStage, string, string>? _progress;
 
+    private readonly CallBudget _budget;
+
     public GenerationFeed Feed { get; }
 
     /// <param name="connect">Ouvre la session MCP du serveur Nemo (relancée après une panne du serveur).</param>
     /// <param name="progress">(étape, phrase, fournisseur) à chaque changement d'étape : de quoi montrer « lecture de tes cours… » sans fenêtre.</param>
     public BuildOrchestrator(IReadOnlyList<BuildAttempt> attempts, Func<CancellationToken, Task<IToolSource>> connect, GenerationFeed? feed = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null, Action? changed = null, Action<GenerationStage, string, string>? progress = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null, Action? changed = null, Action<GenerationStage, string, string>? progress = null,
+        CallBudget? budget = null)
     {
+        _budget = budget ?? new CallBudget();
         _attempts = attempts;
         _connect = connect;
         Feed = feed ?? new GenerationFeed();
@@ -81,7 +85,7 @@ public sealed class BuildOrchestrator
                 Feed.Note(FeedKind.Info, $"{attempt.Label} · {choice.Model} · effort {choice.Effort}{(tries > 1 ? $" · essai {tries}" : "")}{(compact ? " · version réduite" : "")}");
                 Report(GenerationStages.FromTool("prepare_", null), attempt.Label);
                 _changed?.Invoke();
-                var result = await SessionBuildAgent.RunAsync(attempt.Client, tools, choice, prompt,
+                var result = await SessionBuildAgent.RunAsync(_budget.Limit(attempt.Client), tools, choice, prompt,
                     e =>
                     {
                         var changed = Feed.Add(e);

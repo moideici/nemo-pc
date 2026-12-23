@@ -32,7 +32,7 @@ internal sealed class SessionRunner
     private readonly PlanCache _cache = new(AppPaths.PlanCache);
     private readonly StateStore _state = new(AppPaths.State);
     /// <summary>Les générations lancées par l'app (pré-construction d'un créneau…) : si l'app se ferme en cours, le démarrage suivant les reprend (voir <see cref="ResumeInterruptedGenerations"/>).</summary>
-    private readonly GenerationLedgerStore _ledger = new(AppPaths.GenerationLedger);
+    private readonly GenerationLedgerStore _ledger = AiRuntime.Ledger;
     private readonly TrayController _tray;
     private readonly LockController _lock = new();
     private readonly bool _devEscape;
@@ -214,11 +214,11 @@ internal sealed class SessionRunner
 
     private bool _scanningExams;
     private static readonly TimeSpan ExamScanEvery = TimeSpan.FromHours(22);
-    private static readonly TimeSpan ExamScanRetry = TimeSpan.FromHours(3);
+    private static readonly TimeSpan ExamScanRetry = TimeSpan.FromHours(22);
 
     /// <summary>
     /// La détection des contrôles (voir <see cref="ExamScanner"/>), une fois par jour au plus et seulement quand rien d'autre ne se passe : pas pendant un
-    /// verrou, une construction, une session libre ou les heures calmes. Un essai raté (assistant non connecté…) n'est retenté qu'après quelques heures.
+    /// verrou, une construction, une session libre ou les heures calmes. Un essai raté n'est retenté que le lendemain ; un scan fait par un autre appareil compte aussi.
     /// </summary>
     private async Task MaybeScanExamsAsync()
     {
@@ -230,6 +230,18 @@ internal sealed class SessionRunner
         _state.SaveExamScanAttempt(now);
         try
         {
+            try
+            {
+                if ((await _api.GetExamScanAsync()).At is { } elsewhere && now - elsewhere < ExamScanEvery)
+                {
+                    _state.SaveExamScanDone(elsewhere);
+                    return;
+                }
+            }
+            catch (NemoApiException)
+            {
+                return; // serveur muet : la détection ne pourrait pas non plus y écrire
+            }
             Log.Info("Détection des contrôles : lancement en arrière-plan.");
             var outcome = await new ExamScanner().ScanAsync(_api, CancellationToken.None);
             if (!outcome.Done) return;
@@ -1023,14 +1035,18 @@ internal sealed class SessionRunner
         string url;
         try
         {
-            // SANS noAi : contrairement à un essai précédent, on ACCEPTE ici le repli IA si rien n'est dû — sinon
-            // la réserve ne se constitue JAMAIS pour un compte qui n'a quasiment pas de cartes en retard (constaté
-            // en pratique : aucune réserve en plusieurs jours, le filet de secours était donc vide pile quand le
-            // réseau a manqué). Le coût reste borné : au plus 1 génération IA par jour grâce au throttle ci-dessus,
-            // largement acceptable pour un vrai filet de secours plutôt qu'un qui ne se déclenche jamais.
-            var started = await _reserveApi.StartSessionAsync(20);
+            // D'abord sans IA (notions dues). Si rien n'est dû, l'IA seulement quand la réserve manque ou va périmer, et la tentative est notée
+            // AVANT l'appel : une réponse vide ou perdue ne le refait plus à chaque relecture du planning (voir ReservePolicy).
+            var started = await _reserveApi.StartSessionAsync(20, noAi: true);
+            if (started.Kind == "none" && ReservePolicy.MayUseAi(existing?.CachedAt, _state.LastReserveAiAttempt, DateTimeOffset.Now))
+            {
+                _state.SaveReserveAiAttempt(DateTimeOffset.Now);
+                started = await _reserveApi.StartSessionAsync(20);
+            }
             if (started.Kind == "none" || string.IsNullOrEmpty(started.ExerciseUrl)) return;
             url = started.ExerciseUrl;
+            // Gardé dès réception : si la mise en cache échoue ensuite, la séance écrite n'est pas perdue ni redemandée.
+            _state.SaveReserveExercise(new ReserveExercise(url, DateTimeOffset.Now));
         }
         catch (NemoApiException ex)
         {
@@ -1054,7 +1070,6 @@ internal sealed class SessionRunner
             window.PageLoaded += () => loaded.TrySetResult();
             window.Navigate(url);
             await Task.WhenAny(loaded.Task, Task.Delay(TimeSpan.FromSeconds(15)));
-            _state.SaveReserveExercise(new ReserveExercise(url, DateTimeOffset.Now));
             Log.Info("Réserve hors ligne rafraîchie.");
         }
         catch (Exception ex)
@@ -1632,6 +1647,7 @@ internal sealed class SessionRunner
             _pendingBuild = null;
         }
         Log.Info($"Session {session.Id} : nouvelle pré-construction demandée par l'élève.");
+        _ledger.ResetCalls(session.Id);
         StartBackgroundPreWarm(session);
     }
 
@@ -1683,14 +1699,22 @@ internal sealed class SessionRunner
 
     /// <summary>
     /// Notification de pré-construction cliquée : ouvre Claude au premier plan (fenêtre ordinaire, pas de verrou)
-    /// pour ajouter des précisions avant l'heure. La construction silencieuse déjà lancée pour CETTE session n'est
-    /// PAS annulée : une fois finie, elle est gardée de côté comme réserve pour une AUTRE session du même jour
-    /// (voir <see cref="StartBackgroundPreWarm"/>) plutôt que jetée.
+    /// pour ajouter des précisions avant l'heure. Une construction silencieuse encore en cours pour CETTE session est
+    /// arrêtée (la nouvelle la remplace) ; déjà finie, sa séance est gardée en réserve pour une autre session du jour.
     /// </summary>
     private async Task CustomizeUpcomingSessionAsync(PlanSession session)
     {
         var assistant = AssistantSite.Current;
-        if (_pendingBuildSession?.Id == session.Id && _pendingBuild is { } divergedBuild)
+        var replaced = false;
+        if (_pendingBuildSession?.Id == session.Id && _pendingBuild is { IsCompleted: false })
+        {
+            // Encore en cours : elle s'arrête, la séance avec précisions la remplace (avant : deux séances écrites pour un créneau).
+            _pendingBuildCts?.Cancel();
+            _pendingBuildSession = null;
+            _pendingBuild = null;
+            replaced = true;
+        }
+        else if (_pendingBuildSession?.Id == session.Id && _pendingBuild is { } divergedBuild)
         {
             _pendingBuildSession = null;
             _pendingBuild = null;
@@ -1710,7 +1734,7 @@ internal sealed class SessionRunner
             await window.InitializeAsync(assistant.Host);
             var since = DateTimeOffset.Now;
             window.Navigate(assistant.NewChatUrl);
-            var prompt = ClaudeBuildPrompt.BuildPromptText(BuildReason.Scheduled, session.Minutes, session.EndsAt);
+            var prompt = ClaudeBuildPrompt.BuildPromptText(BuildReason.Scheduled, session.Minutes, session.EndsAt, slot: replaced ? session.Id : null);
             var pick = ModelSettings.PickFor(assistant, background: false);
             _ = window.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(assistant.Adapt(prompt), pick));
             ModelSettings.ReportLater(window, pick, "personnalisation");

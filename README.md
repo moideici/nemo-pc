@@ -178,10 +178,10 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   motifs en français et en anglais, script `ModelPicker` ; **au mieux** : si la page a changé, il s'arrête sans rien casser et le résultat — `ok:model`, `no-button`,
   `no-model`… — est écrit dans le journal, ligne « Modèle (… ) »). **En arrière-plan** (pré-construction d'une session, détection des contrôles) l'app prend par
   défaut **le plus petit modèle** (case à décocher). « Par défaut » ne change rien.
-- **Détection des contrôles (16/10/2026)** : toutes les 22 h au plus (retentée après 3 h si ratée), quand rien d'autre ne se passe (ni verrou,
+- **Détection des contrôles (16/10/2026)** : toutes les 22 h au plus, un essai par jour (rien si un autre appareil vient de la faire), quand rien d'autre ne se passe (ni verrou,
   ni construction, ni heures calmes), l'app ouvre l'assistant **hors écran** avec le plus petit modèle et lui fait lire les énoncés de tes devoirs
   (`/nemo-prompt-scan-exams`) : il déclare lui-même les contrôles à **date sûre** sur la page Contrôles (outils `declare_exam` / `finish_exam_scan` du serveur) et l'app
-  te le dit par une notification. Avec un fournisseur natif configuré, il est essayé d'abord ; le site reste le repli.
+  te le dit par une notification. Avec un fournisseur natif configuré, lui seul est essayé ; le site ne sert que sans fournisseur natif.
   Case « Détecter mes contrôles… » dans Réglages → Assistant du site. Code : `ExamScanner.cs`, `SessionRunner.MaybeScanExamsAsync`.
 - **Refonte de l'accueil et des réglages (d'après le canvas de référence)** : l'accueil est une grille à 4 colonnes — grande carte rose **Prochaine session** (2 x 2 : légende en DM Mono avec l'heure
   et le compte à rebours, titre, durée ; durée / matière / « ce qu'on a vu » ; bouton jaune **Démarrer** ; trois barres = temps écoulé, seulement pendant une session en cours), carte **Cette semaine**
@@ -249,7 +249,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   - **Repli en chaîne** : le fournisseur choisi d'abord, puis les autres déjà connectés — OpenAI, Claude (clé), et **Gemini en tout dernier recours** (`NativeBuildRun.BuildChain`) ;
     chaque fournisseur passe d'abord tous ses comptes (`FailoverClient`). Le site de l'assistant ne sert qu'après l'échec de tous, et c'est **toujours le site de Claude**
     (le connecteur Nemo y marche ; sur ChatGPT gratuit il est « indisponible » et rien ne peut être publié).
-  - **Modèle relancé** s'il s'arrête sans publier (jusqu'à 2 relances : `SessionBuildAgent.PublishNudge`) ; en arrière-plan le plus petit modèle tourne à l'effort **moyen**, plus bas.
+  - **Modèle relancé** s'il s'arrête sans publier (une relance : `SessionBuildAgent.PublishNudge`) ; en arrière-plan le plus petit modèle tourne à l'effort **moyen**, plus bas.
   - **OAuth ChatGPT** : les requêtes Responses annoncent le numéro de client déjà utilisé pour le catalogue des modèles ; un 401 de jeton déclenche un renouvellement forcé puis un nouvel essai, tandis qu'un refus `invalid_api_key` garde le jeton OAuth intact (un refresh ne corrige pas ce refus). Les renouvellements simultanés d'un même compte sont regroupés. Une seule requête de génération par profil peut appeler un modèle à la fois, quel que soit le PC ; le bail est renouvelé pendant le flux et l'appel échoue si le serveur Nemo ne peut pas le garantir. Le journal masque les clés `sk-…` renvoyées par le serveur et conserve son identifiant de requête pour le diagnostic.
   - **Journal de génération** (`GenerationFeed` + `GenerationView`) : une ligne par action RÉELLE, dans l'ordre où elle a eu lieu — chaque appel d'outil MCP (nom lisible, début,
     durée, → en cours / ✓ réussi / ✗ refusé), chaque appel au modèle, chaque nouvel essai ou bascule de compte ou de fournisseur (⇄). Une ligne naît d'un événement observé
@@ -596,7 +596,7 @@ Depuis les changements du 25/10, **un seul appareil prépare la session du crén
 
 - Avant la construction, le PC réclame le créneau (`POST /api/slot/claim`). S'il a la main, il génère et envoie un signe de vie toutes les **45 s**,
   puis publie le lien (`/api/slot/publish`) ou rend la main en cas d'échec (`/api/slot/release`).
-- Si un autre appareil prépare déjà, le PC attend son lien et revérifie toutes les **10 s**, pendant **6 min au plus**.
+- Si un autre appareil prépare déjà, le PC attend son lien et revérifie toutes les **10 s**, pendant **20 min au plus** (la durée maximale d'une préparation : pas de seconde génération tant que l'autre appareil donne signe de vie).
   Il peut reprendre la construction si l'autre disparaît. Le lien du créneau (`GET /api/slot`) est recherché en priorité ; le suivi des publications récentes reste le repli.
 - Session déjà prête : elle s'ouvre ici, sans autre génération. **Faite ici = faite partout** (`/api/slot/done`) : le créneau déjà fait n'entraîne plus de verrou automatique.
   Pendant un verrou, le PC vérifie toutes les **30 s** si la session a été faite ailleurs, et se libère si c'est le cas.
@@ -635,6 +635,10 @@ détection des contrôles (22 h)     ─┘              │  └─ reprises (B
 (`FailoverClient`). Réglages → IA et comptes → « Qui construit mes séances ? » : **Automatique** (défaut, IA connectée d'abord), un fournisseur précis, ou **Site seulement**
 (`AiPrefs.SiteOnly`, le choix de ne jamais utiliser l'IA connectée). Aucune IA connectée : une notification par jour le dit (« Nemo n'a pas d'IA connectée ») et mène aux réglages ;
 l'accueil affiche « IA : aucune connectée ». En tâche de fond le plus petit modèle du fournisseur est essayé d'abord ; s'il s'arrête sans publier ou voit sa séance refusée, le modèle habituel prend la main.
+
+**Budget d'appels à l'IA** (`CallBudget`) : **12 appels au modèle** par construction, et par créneau du planning, gardés dans `generations.json` (préparation, verrou et
+reprise après fermeture puisent dans le même). Dépensé : plus de construction native pour ce créneau (le verrou passe par le site), sauf demande de l'élève (« réessayer »,
+« Changer de fournisseur »). La construction s'arrête dès la publication. La préparation en arrière-plan n'est plus rejouée en entier.
 
 **La boucle** (`BuildOrchestrator` + `SessionBuildAgent`, testés avec de faux modèles et un faux serveur Nemo) :
 1. connexion au serveur Nemo (MCP), reprise 5 s / 15 s / 30 s si le réseau est coupé ; connexion refusée (jeton expiré) → arrêt net, sans gaspiller de modèle ;
@@ -783,7 +787,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   pause dans la dernière minute ; une seule à la fois (un double clic ne consomme qu'une sortie, clé `sessionId@minute`).
 - **Jamais de verrou sans page à afficher** : si la page de révision reste inaccessible (serveur en panne, hors ligne,
   WebView2 qui ne démarre pas en 20 s), le PC est libéré.
-- **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour.
+- **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour : d'abord sans IA (notions dues) ; l'IA seulement si la réserve manque ou a plus de 6 jours, une tentative par jour au plus (`ReservePolicy`).
   Une réserve de moins de **7 jours** peut servir si la construction échoue entièrement avant tout exercice affiché (`RefreshReserveExerciseAsync`, `ReserveMaxAge`).
   Elle est distincte de la session libre « en stock » de 36 h.
 - **Une coupure en pleine session ne la fait plus perdre** : la page pré-charge *toutes* les étapes du parcours

@@ -102,6 +102,9 @@ public sealed class StateStore
 
     public ReserveExercise? LoadReserveExercise() { lock (_gate) return _state.Reserve; }
     public void SaveReserveExercise(ReserveExercise reserve) => Mutate(s => s.Reserve = reserve, DateTimeOffset.Now);
+    /// <summary>Dernière génération par l'IA demandée pour la réserve (voir <c>ReservePolicy</c>).</summary>
+    public DateTimeOffset? LastReserveAiAttempt { get { lock (_gate) return _state.ReserveAiAttempt; } }
+    public void SaveReserveAiAttempt(DateTimeOffset at) => Mutate(s => s.ReserveAiAttempt = at, at);
 
     /// <summary>Le temps déjà passé aujourd'hui sur chaque site/app limité (voir <see cref="LimitTracker"/>) :
     /// sans ça, redémarrer l'app remettrait tous les compteurs à zéro.</summary>
@@ -264,6 +267,7 @@ public sealed class StateStore
         public FreeResumable? FreeResumable { get; set; }
         public SpareExercise? Spare { get; set; }
         public ReserveExercise? Reserve { get; set; }
+        public DateTimeOffset? ReserveAiAttempt { get; set; }
         public LimitUsage? LimitUsage { get; set; }
         public FocusBypassState? FocusBypass { get; set; }
         public LockPrefs? LockPrefs { get; set; }

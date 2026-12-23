@@ -627,6 +627,7 @@ internal sealed class LockController
             onRestart = () =>
             {
                 abandoned = true;
+                cancelPendingBuild?.Invoke(); // sinon les deux constructions tournaient et la première était jetée
                 _ = EnterBuildPhaseAsync(BuildReason.Scheduled);
             };
             main.SetAllowedHost(new Uri(waitingPageUrl).Host);

@@ -46,6 +46,10 @@ internal static class AiRuntime
         Changed?.Invoke();
     }
 
+    private static GenerationLedgerStore? _ledger;
+    /// <summary>Le journal des générations, un seul pour toute l'app (il porte le budget d'appels de chaque créneau).</summary>
+    public static GenerationLedgerStore Ledger => _ledger ??= new GenerationLedgerStore(AppPaths.GenerationLedger);
+
     private static SecretVault? _vault;
     public static SecretVault Vault => _vault ??= new SecretVault(AppPaths.Secrets, new DpapiProtector());
 
@@ -306,6 +310,9 @@ internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
         return linked;
     }
 
+    /// <summary>Ce créneau a déjà dépensé ses appels à l'IA.</summary>
+    public static bool BudgetSpent(string? slot) => slot is not null && AiRuntime.Ledger.CallsLeft(slot, DateTimeOffset.Now) < CallBudget.MinToStart;
+
     /// <summary>Démarre la construction si au moins un fournisseur natif est prêt (sauf « site seulement ») ; sinon null (l'appelant utilise le site, comme avant).</summary>
     /// <param name="prompt">La demande telle qu'écrite pour le site (commande <c>/nemo-prompt-…</c> comprise) : adaptée ici en consigne écrite.</param>
     /// <param name="background">En arrière-plan : le plus petit modèle du fournisseur si l'option « arrière-plan » est cochée (le modèle habituel prend la main s'il échoue).</param>
@@ -315,6 +322,12 @@ internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
     {
         var attempts = BuildChain(background, prefer);
         if (attempts.Count == 0) return null;
+        if (slot is not null && prefer is not null) AiRuntime.Ledger.ResetCalls(slot); // changement demandé par l'élève
+        if (BudgetSpent(slot))
+        {
+            Log.Warn($"Construction native non relancée : budget d'appels dépensé pour le créneau {slot}.");
+            return null;
+        }
         var run = new NativeBuildRun { ProviderLabel = attempts[0].Label, _attempts = attempts };
         var written = Core.Assistants.AssistantSite.ChatGpt.Adapt(prompt); // pas de commandes à barre oblique hors du site : la consigne écrite
         Log.Info($"Construction native : {string.Join(" puis ", attempts.Select(a => $"{a.Label} ({a.Choice.Model})"))}{(background ? " (arrière-plan)" : "")}{(slot is null ? "" : $", créneau {slot}")}.");
@@ -378,7 +391,7 @@ internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
         {
             var orchestrator = new BuildOrchestrator(attempts, async ct =>
                 {
-                    var mcp = AiRuntime.CreateNemoMcp();
+                    var mcp = AiRuntime.CreateNemoMcp(SessionBuildAgent.AllowsTool);
                     await mcp.ConnectAsync(ct).ConfigureAwait(false);
                     return mcp;
                 }, Feed,
@@ -393,7 +406,8 @@ internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
                     }
                     ProviderLabel = provider;
                     hub.Update(_runId, stage, text, provider);
-                });
+                },
+                budget: slot is null ? null : new CallBudget(() => AiRuntime.Ledger.TryTakeCall(slot, DateTimeOffset.Now)));
             var outcome = await orchestrator.RunAsync(prompt, slot, scan, _cts.Token).ConfigureAwait(false);
             if (outcome.Published)
             {

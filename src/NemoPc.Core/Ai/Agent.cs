@@ -50,7 +50,7 @@ public sealed class AgentLoop
     public IReadOnlyList<LlmTool> AllTools => _sources.SelectMany(s => s.Tools).ToList();
 
     /// <param name="maxSteps">Borne des allers-retours (défaut <see cref="MaxSteps"/>) : une recherche web (chercher, ouvrir, lire, cliquer…) en demande davantage.</param>
-    public async Task RunAsync(string model, string effort, string system, List<LlmMessage> history, Action<AgentEvent> report, CancellationToken ct, int maxTokens = 8192, int maxSteps = MaxSteps)
+    public async Task RunAsync(string model, string effort, string system, List<LlmMessage> history, Action<AgentEvent> report, CancellationToken ct, int maxTokens = 8192, int maxSteps = MaxSteps, Func<bool>? stop = null)
     {
         for (var step = 0; step < Math.Clamp(maxSteps, 1, 30); step++)
         {
@@ -124,6 +124,12 @@ public sealed class AgentLoop
             }
             results.AddRange(images);
             history.Add(LlmMessage.User(results));
+            // Le travail est fait (séance publiée) : pas d'appel de plus au modèle pour l'entendre le dire.
+            if (stop?.Invoke() == true)
+            {
+                report(new AgentFinished(Truncated: false, StepLimit: false));
+                return;
+            }
         }
         report(new AgentFinished(Truncated: false, StepLimit: true));
     }

@@ -18,7 +18,7 @@ internal sealed class ExamScanner
 
     public async Task<ExamScanOutcome> ScanAsync(NemoApiClient api, CancellationToken ct)
     {
-        // Fournisseur natif choisi et prêt : aucune fenêtre. Sans témoin du serveur ou en cas d'échec, on retombe sur le site de l'assistant.
+        // Fournisseur natif choisi et prêt : aucune fenêtre, et un seul essai (le site de l'assistant ne sert que sans fournisseur natif).
         using (var native = NativeBuildRun.TryStart(ClaudeBuildPrompt.BuildScanPromptText(), background: true, scan: true))
         {
             if (native is not null)
@@ -39,7 +39,8 @@ internal sealed class ExamScanner
                         // le serveur ne répond pas pour l'instant : on réessaie jusqu'à l'échéance
                     }
                 }
-                Log.Warn("Détection des contrôles par le fournisseur natif sans résultat : repli sur le site de l'assistant.");
+                Log.Warn("Détection des contrôles sans résultat : nouvel essai demain.");
+                return new ExamScanOutcome(false, 0);
             }
         }
 
