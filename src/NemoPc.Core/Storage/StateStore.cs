@@ -30,10 +30,8 @@ public sealed record FreeResumable(BuildReason Reason, string ExerciseUrl, DateT
     }
 }
 
-/// <summary>Un exercice construit en trop (pré-construction en arrière-plan divergée par une personnalisation,
-/// voir SessionRunner) : gardé de côté au lieu d'être jeté, pour servir à UNE AUTRE session du même jour plutôt
-/// que d'en reconstruire une pour rien.</summary>
-public sealed record SpareExercise(string ExerciseUrl, DateTimeOffset SavedAt);
+/// <summary>La séance préparée d'avance pour le prochain créneau (une seule), ou où en sont les essais (voir <c>PreparePolicy</c>).</summary>
+public sealed record PreparedSession(string SessionId, string? Url = null, int Failures = 0, DateTimeOffset RetryAt = default);
 
 /// <summary>
 /// Le filet de secours hors ligne : un exercice du chemin froid (cartes dues, sans IA — voir
@@ -97,9 +95,8 @@ public sealed class StateStore
     public void SaveFreeResumable(FreeResumable resumable) => Mutate(s => s.FreeResumable = resumable, DateTimeOffset.Now);
     public void ClearFreeResumable() => Mutate(s => s.FreeResumable = null, DateTimeOffset.Now);
 
-    public SpareExercise? LoadSpareExercise() { lock (_gate) return _state.Spare; }
-    public void SaveSpareExercise(SpareExercise spare) => Mutate(s => s.Spare = spare, DateTimeOffset.Now);
-    public void ClearSpareExercise() => Mutate(s => s.Spare = null, DateTimeOffset.Now);
+    public PreparedSession? LoadPrepared() { lock (_gate) return _state.Prepared; }
+    public void SavePrepared(PreparedSession prepared) => Mutate(s => s.Prepared = prepared, DateTimeOffset.Now);
 
     public ReserveExercise? LoadReserveExercise() { lock (_gate) return _state.Reserve; }
     public void SaveReserveExercise(ReserveExercise reserve) => Mutate(s => s.Reserve = reserve, DateTimeOffset.Now);
@@ -275,7 +272,7 @@ public sealed class StateStore
         public Dictionary<string, DateTimeOffset> SetupNotices { get; set; } = new();
         public ResumableSession? Resumable { get; set; }
         public FreeResumable? FreeResumable { get; set; }
-        public SpareExercise? Spare { get; set; }
+        public PreparedSession? Prepared { get; set; }
         public ReserveExercise? Reserve { get; set; }
         public DateTimeOffset? ReserveAiAttempt { get; set; }
         public LimitUsage? LimitUsage { get; set; }

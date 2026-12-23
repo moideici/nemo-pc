@@ -251,6 +251,7 @@ internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
     private readonly TaskCompletionSource<BuildOutcome> _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string _runId = "";
     private bool _timedOut;
+    private bool _background;
 
     /// <summary>Au-delà, une génération est déclarée en échec (un fournisseur qui ne répond plus ne bloque jamais l'app : le site de l'assistant, ou la reprise, prend le relais).</summary>
     public static readonly TimeSpan MaxDuration = TimeSpan.FromMinutes(30);
@@ -310,6 +311,25 @@ internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
         return linked;
     }
 
+    /// <summary>
+    /// <paramref name="poll"/>, ou la publication de CETTE construction dès qu'elle est connue : la séance s'ouvre à la réussite, sans attendre que la
+    /// détection par le serveur se stabilise.
+    /// </summary>
+    public Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> OrPublished(
+        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> poll) => async (since, onStatus, ct) =>
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var polling = poll(since, onStatus, linked.Token);
+        _ = polling.ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // jamais d'exception non observée
+        await Task.WhenAny(polling, Completed);
+        if (Completed.IsCompletedSuccessfully && Completed.Result is { Published: true, Url: { Length: > 0 } url })
+        {
+            linked.Cancel();
+            return url;
+        }
+        return await polling;
+    };
+
     /// <summary>Ce créneau a déjà dépensé ses appels à l'IA.</summary>
     public static bool BudgetSpent(string? slot) => slot is not null && AiRuntime.Ledger.CallsLeft(slot, DateTimeOffset.Now) < CallBudget.MinToStart;
 
@@ -333,6 +353,7 @@ internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
         Log.Info($"Construction native : {string.Join(" puis ", attempts.Select(a => $"{a.Label} ({a.Choice.Model})"))}{(background ? " (arrière-plan)" : "")}{(slot is null ? "" : $", créneau {slot}")}.");
         // La détection des contrôles est une tâche de fond sans rapport avec « ma séance » : pas de ligne d'état à l'accueil (identifiant vide : le hub l'ignore).
         run._runId = scan ? "" : GenerationStatusHub.Shared.Begin(title ?? "Ta séance", slot, background, attempts[0].Label);
+        run._background = background;
         _ = run.RunAsync(attempts, written, scan, slot);
         _ = Task.Delay(MaxDuration, run._cts.Token).ContinueWith(t =>
         {
@@ -417,7 +438,7 @@ internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
                 else
                 {
                     hub.Complete(_runId, outcome.Url);
-                    ReadySound.PlayIfWanted();
+                    if (!_background) ReadySound.PlayIfWanted(); // une préparation d'avance ne se fait pas entendre
                 }
                 _completed.TrySetResult(outcome);
                 return;

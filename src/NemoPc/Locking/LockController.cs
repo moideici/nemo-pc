@@ -534,15 +534,15 @@ internal sealed class LockController
                 if (native is null) main.SetGenerationSource(() => (main.Assistant.Id == AssistantSite.ChatGpt.Id ? AiProviders.ChatGptWeb : AiProviders.ClaudeWeb, main.Assistant.Label));
                 if (native is not null)
                 {
-                    main.ShowGenerationWaiting();
+                    var ticket = main.ShowGenerationWaiting();
                     main.SetGenerationSource(() => (native.ProviderId, native.ShortLabel));
                     // Le texte que le modèle écrit s'affiche en direct derrière l'écran d'attente (avant, rien n'était branché sous verrou).
-                    native.PreviewChanged += text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => main.SetGenerationPreview(text));
+                    native.PreviewChanged += text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => main.PreviewGeneration(ticket, text));
                     using var nativeProgress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), label: native.ProviderLabel);
                     using var linked = native.LinkTo(attempt.Token);
                     try
                     {
-                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, nativeProgress.ReportStatus, waitForBuilt, linked.Token);
+                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, nativeProgress.ReportStatus, native.OrPublished(waitForBuilt), linked.Token);
                     }
                     catch (OperationCanceledException)
                     {
@@ -644,14 +644,11 @@ internal sealed class LockController
                 _ = EnterBuildPhaseAsync(BuildReason.Scheduled, forceSite: !target.IsNative, prefer: target.IsNative ? target.Id : null, site: target.Id == AiProviders.ChatGptWeb ? AssistantSite.ChatGpt : AssistantSite.Claude);
             };
             main.ProviderSwitchRequested += switchProvider;
-            // Les lignes du journal arrivent par BeginInvoke : la dernière (« Séance publiée ») passait après la publication et
-            // remettait l'écran d'attente par-dessus la séance, pour tout le créneau (constaté le 23/12/2026).
-            var settled = false;
+            // Les lignes du journal arrivent par BeginInvoke, parfois après la publication : la fenêtre les refuse dès la réussite (ticket fermé).
+            var ticket = main.ExpectGeneration();
             using var previewWatch = watchPendingPreview?.Invoke(text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
             {
-                if (done.Task.IsCompleted || abandoned || settled) return;
-                main.ShowGenerationWaiting();
-                main.SetGenerationPreview(text);
+                if (!done.Task.IsCompleted && !abandoned) main.PreviewGeneration(ticket, text);
             }));
 
             string? url;
@@ -668,7 +665,6 @@ internal sealed class LockController
                 Log.Warn("Construction en arrière-plan en échec, repli sur la construction normale : " + ex.Message);
                 url = null;
             }
-            settled = true;
             main.ProviderSwitchRequested -= switchProvider;
             if (done.Task.IsCompleted || abandoned) return;
             if (url is null)
@@ -834,6 +830,25 @@ internal sealed class LockController
             }
         }
         _ = PollShownExerciseAsync();
+        // Séance rouverte alors qu'elle était DÉJÀ finie (faite avant l'heure) : sa page n'envoie plus d'événement. Validée, on libère tout de
+        // suite ; pas validée, l'élève a quelque chose à faire (une nouvelle série) au lieu d'un bilan sous verrou.
+        async Task CheckResumedAsync()
+        {
+            if (resumedId is null || checkStatus is null) return;
+            var status = await checkStatus(resumedId);
+            if (done.Task.IsCompleted || session.Ended != LockEnd.None || session.FinishedAt is not null || confirming) return;
+            if (Counts(status, resumedId))
+            {
+                CompletedExerciseId = resumedId;
+                session.OnServerConfirmed(SessionStatusPolicy.FinishedAt(Now(), status!.SinceCompletedMs), Now());
+                main.SetLockEnd(session.EndsAt, session.ReleaseAt);
+            }
+            else if (status is { Finished: true, Confirmed: not true })
+            {
+                onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
+                main.ShowNotice("Cette séance est terminée mais pas validée : fais-en une autre.", "Nouvelle série", offerFinish: false);
+            }
+        }
         main.ExitLabelReceived += label => { pageExitLabel = label; pageExitAt = Now(); };
         if (requestPause is not null)
         {
@@ -961,6 +976,7 @@ internal sealed class LockController
         {
             OnReady(resumeExerciseUrl);
             main.Navigate(resumeExerciseUrl);
+            _ = CheckResumedAsync();
         }
         else if (pendingBuild is not null)
         {

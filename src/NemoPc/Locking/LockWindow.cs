@@ -532,7 +532,9 @@ internal sealed class LockWindow : Window
         {
             polling = poll(since, onStatus, pending.Token);
             var completed = await Task.WhenAny((Task)polling, clicked.Task);
-            return completed == polling ? await polling : await clicked.Task;
+            var url = completed == polling ? await polling : await clicked.Task;
+            if (url is not null) HideGenerationWaiting(); // génération réussie
+            return url;
         }
         finally
         {
@@ -588,6 +590,7 @@ internal sealed class LockWindow : Window
     {
         _navigationRetry?.Stop();
         _loadFailures = 0;
+        if (NemoPc.Core.Ai.WaitingGate.IsExercisePage(url)) HideGenerationWaiting();
         if (!_signedIn && ExerciseSignInToken is { } token)
         {
             var signed = ExerciseSignIn.WithKey(url, ExerciseServerUrl, token);
@@ -677,6 +680,7 @@ internal sealed class LockWindow : Window
     /// </summary>
     public void EnterResultsMode(string text)
     {
+        HideGenerationWaiting();
         AllowClose = true;
         _home.Visibility = Visibility.Visible;
         Topmost = false;
@@ -779,7 +783,17 @@ internal sealed class LockWindow : Window
     public event Action? ConnectAccountRequested;
 
     /// <summary>Le texte que le modèle écrit en direct, montré derrière l'écran d'attente (construction native seulement).</summary>
-    public void SetGenerationPreview(string text) => _generation?.SetPreview(text);
+    public void PreviewGeneration(int ticket, string text)
+    {
+        if (!_waitingGate.Accepts(ticket)) return; // génération réussie, abandonnée ou remplacée : rien ne rouvre l'écran
+        RevealWaiting();
+        _generation?.SetPreview(text);
+    }
+
+    private readonly NemoPc.Core.Ai.WaitingGate _waitingGate = new();
+
+    /// <summary>Une génération commence sans rien montrer encore : l'écran d'attente apparaîtra à sa première ligne (<see cref="PreviewGeneration"/>).</summary>
+    public int ExpectGeneration() => _waitingGate.Begin();
 
     private Func<(string? Id, string Label)>? _generationSource;
 
@@ -796,7 +810,14 @@ internal sealed class LockWindow : Window
         _generation?.EndSwitch();
     }
 
-    public void ShowGenerationWaiting()
+    public int ShowGenerationWaiting()
+    {
+        var ticket = _waitingGate.Begin();
+        RevealWaiting();
+        return ticket;
+    }
+
+    private void RevealWaiting()
     {
         if (_generation is null)
         {
@@ -815,8 +836,13 @@ internal sealed class LockWindow : Window
         _waiting.Visibility = Visibility.Visible;
         _web.Visibility = Visibility.Hidden; // le WebView natif ne doit pas recouvrir l'écran WPF d'attente
     }
+    /// <summary>
+    /// Ferme l'écran d'attente pour de bon. La réussite passe par ici d'elle-même : lien obtenu (<see cref="WaitForExerciseAsync"/>), page de séance
+    /// affichée (<see cref="Navigate"/>), fin du verrou (<see cref="EnterResultsMode"/>).
+    /// </summary>
     public void HideGenerationWaiting()
     {
+        _waitingGate.Close();
         _waiting.Visibility = Visibility.Collapsed;
         _web.Visibility = Visibility.Visible;
     }
