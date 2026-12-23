@@ -1,5 +1,15 @@
 [
   {
+    "id": "2026-12-23-seance-toujours-prete",
+    "date": "2026-12-23",
+    "title": "Ta séance est prête avant l'heure",
+    "highlights": [
+      { "icon": "●", "title": "Préparée en avance", "text": "Dès qu'un créneau est fini, Nemo prépare le suivant, sans rien afficher." },
+      { "icon": "●", "title": "Sans attente", "text": "À l'heure, elle s'ouvre tout de suite." },
+      { "icon": "●", "title": "Écran d'attente", "text": "Il se ferme dès que la séance est écrite." }
+    ]
+  },
+  {
     "id": "2026-12-22-seance-finie-reste",
     "date": "2026-12-22",
     "title": "Ta séance finie reste ouverte",

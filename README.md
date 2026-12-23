@@ -80,8 +80,13 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 
 - **Prévenu avant le créneau** (notification de la barre des tâches), puis verrou plein écran sur **tous** les écrans.
   Le préavis est réglé par `settings.warnLeadMinutes` du planning (`GET /api/plan/config`), **5 min par défaut**.
-  Peu de notifications : un préavis et une fin, courts. « Verrouillé » et « prête » ne répètent pas un préavis qui vient de partir, et « prête » se tait devant une fenêtre Nemo.
-  L'ancienne indication « 2 min avant » est obsolète. La pré-construction démarre au même moment.
+  Peu de notifications : un préavis et une fin, courts. « Verrouillé » ne répète pas un préavis qui vient de partir.
+  L'ancienne indication « 2 min avant » est obsolète.
+- **Séance toujours prête** (23/12/2026, `PreparePolicy`, testé) : la séance du **prochain** créneau (au plus une d'avance, 36 h au plus) se prépare dès la fin du précédent,
+  au lancement ou au réveil, sans fenêtre, notification ni son. Une séance pas finie (`GET /api/sessions`, `toResume`) est reprise au lieu d'en écrire une. Le créneau est d'abord
+  réclamé au serveur : une seule génération, tous appareils confondus ; un autre appareil qui s'en charge ou un serveur muet = on repasse 5 min plus tard. Échec : nouvel essai
+  après 5 min, 20 min, 1 h puis 3 h, puis plus rien avant le préavis, le tout dans le budget d'appels du créneau. La séance prête est gardée (`PreparedSession`) et s'ouvre à l'heure
+  sans écran d'attente, même après un redémarrage.
 - **Sortie du verrou (15/11/2026, contrat commun web / PC / Android : nemo-https `docs/verrou-fin-confirmee.md`).** Le PC se libère
   à l'heure de fin, ou une fois la séance **finie et confirmée par le serveur** : tout de suite si elle finit dans les **30 dernières
   minutes**, sinon **5 min après** la fin (`ReleaseRule` : fini à T-60 → sortie à T-55 ; T-31 → T-26 ; T-30 ou T-5 → tout de suite). Avec le plafond local de 30 minutes, une fin confirmée libère donc immédiatement.
@@ -223,6 +228,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   **Sous verrou** (18/11/2026), ce texte est aussi branché : pendant la construction lancée par le verrou, et pendant une pré-construction
   native encore en cours à l'heure du créneau (`SessionRunner.WatchPendingPreview` → `LockController.AwaitPendingBuildAsync`).
   Avant, seul le mode libre l'affichait : sous verrou, l'écran d'attente restait vide.
+  **L'écran d'attente se ferme à la réussite** (`WaitingGate`, testé) : lien obtenu, page de séance affichée ou fin du verrou le ferment, et une ligne du journal arrivée
+  après ne le rouvre pas.
   **Bonne session, bon créneau** (18/11/2026) : sous verrou, la première construction d'un vrai créneau du planning est rattachée à CE créneau
   (`slot` dans le prompt, attente du lien du créneau via `WaitForSlotOrBuiltAsync`) ; « Recommencer » et « Nouvelle série » restent sur la
   dernière publication. L'attente d'une publication compare l'heure du serveur, plus celle du PC (`RecentExercisePolicy`, testée) : un PC en
@@ -230,7 +237,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   **Pré-construction native** : une erreur passagère est retentée une fois (15 s) ; si elle échoue encore, la main revient au verrou, qui
   construit à l'écran (journal des actions) au lieu de passer par une WebView2 cachée hors de l'écran. Le site de l'assistant reste utilisé
   en arrière-plan seulement quand aucun fournisseur natif n'est connecté (ou choisi « Site seulement », voir ci-dessous).
-  Quand la pré-construction n'aboutit pas, une notification le dit (« ta séance se construira à l'écran à l'heure du créneau ») ; un clic dessus relance la préparation de ce créneau (`RetryBackgroundPreWarm`, ignoré si le verrou a déjà démarré).
+  Une pré-construction qui n'aboutit pas ne dit rien : elle est retentée plus tard (voir « Séance toujours prête »).
   **Cause réelle de l'échec en arrière-plan (constatée par `--test-prewarm`, 18/11/2026)** : le « plus petit modèle » retombait sur `gpt-5-mini`,
   refusé par un compte ChatGPT (Codex) — la construction échouait à chaque fois. Le catalogue du compte ne contient pas de « mini » mais des
   « Luna » : `ModelChoiceResolver.Smallest` les connaît maintenant, et sans correspondance OpenAI garde le modèle habituel (plus de nom inventé).
@@ -623,7 +630,7 @@ Pendant la génération, l'écran indique les étapes et les résultats de véri
 ```
 déclencheur                                   qui construit                       résultat
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-préavis (~5 min avant le créneau)  ─┐
+créneau précédent fini, lancement  ─┐
 démarrage du verrou (sans préavis) ─┤         NativePolicy.Chain (IA connectée)   lien lu dans la réponse du serveur
 « Commencer / Revoir aujourd'hui /  ├──►  ──► BuildOrchestrator ──► SessionBuildAgent ──► publish_session (1 fois)
   Approfondir / Recommencer »      ─┤              │  │                              └─ slot rattaché, sans doublon
@@ -652,8 +659,8 @@ reprise après fermeture puisent dans le même). Dépensé : plus de constructio
 8. **rédaction longue seulement avant un contrôle** (`RedactionPolicy`, règle écrite une fois côté serveur : nemo-https `redaction.js`, imposée par `publish_session` / `publish_exercise`) : question ouverte rédigée, synthèse, problème sur documents à rédiger ne se proposent que si un contrôle de la même matière tombe dans les 3 jours ; sinon des formats actifs et courts. La consigne est dans `SessionBuildAgent.SystemPrompt` ; `BuildToolGuard` retire `redactionAsked` quand l'élève n'a pas demandé de rédaction (le modèle ne s'accorde pas l'exception), `BuildGuardOptions.RedactionAsked` vient de `RedactionPolicy.AskedExplicitly(prompt)`.
 
 **Visible sans fenêtre** (`GenerationStatusHub`) : l'accueil (carte de la séance) et l'icône de la barre des tâches disent « Séance en préparation : lecture de tes cours… / vérification de la séance… / publication… (OpenAI · 1 min 12) » puis
-« Ta séance est prête » avec **Ouvrir ma séance** ; une notification annonce la fin (pré-construction : « elle s'ouvrira à 18:00 », clic = l'ouvrir déjà) ou l'échec **avec la cause en français et l'action**
-(« La limite d'usage de ton IA est atteinte (revient dans 2 h) : ajoute un autre compte… », « Nemo a refusé la connexion de l'app : reconnecte-toi… ») ; le clic mène aux réglages qui y remédient ou relance. Le journal complet (`GenerationFeed`, « Copier le journal ») est conservé.
+« Ta séance est prête » avec **Ouvrir ma séance** ; un échec est dit **avec la cause en français**
+(« La limite d'usage de ton IA est atteinte (revient dans 2 h) : ajoute un autre compte… », « Nemo a refusé la connexion de l'app : reconnecte-toi… »). La préparation d'avance n'envoie aucune notification. Le journal complet (`GenerationFeed`, « Copier le journal ») est conservé.
 
 **Après une fermeture de l'app** (`GenerationLedgerStore` → `generations.json`, `GenerationResume`) : une pré-construction en cours pour un créneau encore à venir est reprise au démarrage suivant. Elle réclame d'abord le créneau au serveur,
 qui dit si la séance avait eu le temps d'être publiée : pas de doublon. Les générations plus anciennes sont classées « abandonnées ».

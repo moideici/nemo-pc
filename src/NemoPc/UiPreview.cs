@@ -402,7 +402,7 @@ internal static class UiPreview
         ];
         w.Loaded += (_, _) =>
         {
-            w.ShowGenerationWaiting();
+            var ticket = w.ShowGenerationWaiting();
             var feed = new NemoPc.Core.Ai.GenerationFeed();
             feed.Note(NemoPc.Core.Ai.FeedKind.Info, "OpenAI · gpt-6-luna · effort medium");
             feed.Add(new NemoPc.Core.Ai.AgentModelStarted("gpt-6-luna"));
@@ -414,7 +414,7 @@ internal static class UiPreview
             feed.Note(NemoPc.Core.Ai.FeedKind.Switch, "OpenAI : panne passagère — nouvel essai dans 6 s");
             feed.Add(new NemoPc.Core.Ai.AgentToolStarted("publish_session", "{}"));
 
-            w.SetGenerationPreview(feed.Render());
+            w.PreviewGeneration(ticket, feed.Render());
             if (Environment.GetEnvironmentVariable("NEMO_PREVIEW_CHOICE") == "open") w.Dispatcher.BeginInvoke(new Action(w.OpenGenerationChoice), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         };
         return w;

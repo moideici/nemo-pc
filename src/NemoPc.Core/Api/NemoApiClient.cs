@@ -248,6 +248,13 @@ public sealed class NemoApiClient : IGenerationLeaseClient, IGenerationJobsApi
         return response.Exercises;
     }
 
+    /// <summary>La séance pas commencée ou pas finie que le serveur propose de reprendre (GET /api/sessions, sans IA), ou null.</summary>
+    public async Task<string?> GetUnfinishedSessionUrlAsync(CancellationToken ct = default) =>
+        (await SendAsync<SessionsResponse>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/sessions"), Plan.Json, ct)).ToResume?.Url;
+
+    private sealed record SessionsResponse(UnfinishedSession? ToResume);
+    private sealed record UnfinishedSession(string Url);
+
     /// <summary>
     /// « Sync » toutes les 10 s : dit au serveur que ce PC est là (et dans quel état, voir
     /// <c>PcState.ToWire()</c>), reçoit les réglages du verrouillage à jour (interrupteur, pause) et, s'il y en a
