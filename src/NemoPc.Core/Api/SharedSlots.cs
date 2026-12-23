@@ -35,7 +35,7 @@ public static class SlotPolicy
     /// <summary>Un appareil qui attend le lien d'un autre re-réclame ce délai (promu builder si l'autre a disparu).</summary>
     public static readonly TimeSpan WaitPoll = TimeSpan.FromSeconds(10);
     /// <summary>Au-delà, on n'attend plus l'autre appareil : on génère ici (jamais sans session au créneau).</summary>
-    public static readonly TimeSpan WaitMax = TimeSpan.FromMinutes(6);
+    public static readonly TimeSpan WaitMax = TimeSpan.FromMinutes(20);
     /// <summary>Le PC verrouillé vérifie ce délai si la session de son créneau a été faite ailleurs.</summary>
     public static readonly TimeSpan DoneCheck = TimeSpan.FromSeconds(30);
 

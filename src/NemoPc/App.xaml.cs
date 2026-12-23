@@ -515,7 +515,7 @@ public partial class App : System.Windows.Application
             cacheWindow.PageLoaded += () => loaded.TrySetResult();
             cacheWindow.Navigate(url);
             await Task.WhenAny(loaded.Task, Task.Delay(TimeSpan.FromSeconds(15)));
-            new StateStore(AppPaths.State).SaveReserveExercise(new ReserveExercise(url, DateTimeOffset.Now));
+            new StateStore(AppPaths.State).SaveReserveExercise(new ReserveExercise(url, DateTimeOffset.Now, Cached: loaded.Task.IsCompleted));
             Log.Info($"CACHE RESERVE : {url} pré-visité et enregistré comme réserve hors ligne.");
         }
         catch (Exception ex)

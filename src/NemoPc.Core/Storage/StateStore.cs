@@ -41,7 +41,8 @@ public sealed record SpareExercise(string ExerciseUrl, DateTimeOffset SavedAt);
 /// Utilisé SEULEMENT si la construction d'une session (Claude) échoue totalement sans rien avoir publié — jamais
 /// à la place d'une vraie session normalement construite.
 /// </summary>
-public sealed record ReserveExercise(string ExerciseUrl, DateTimeOffset CachedAt);
+/// <param name="Cached">Faux tant que la page n'a pas été chargée une fois : la mise en cache est retentée, sans redemander la séance.</param>
+public sealed record ReserveExercise(string ExerciseUrl, DateTimeOffset CachedAt, bool Cached = true);
 
 /// <summary>Les derniers réglages du verrouillage reçus du serveur (interrupteur, pause de /planning), gardés d'un
 /// lancement à l'autre : sans ça, un PC redémarré hors ligne pendant une pause reprendrait le verrouillage normal
@@ -102,6 +103,9 @@ public sealed class StateStore
 
     public ReserveExercise? LoadReserveExercise() { lock (_gate) return _state.Reserve; }
     public void SaveReserveExercise(ReserveExercise reserve) => Mutate(s => s.Reserve = reserve, DateTimeOffset.Now);
+    /// <summary>Dernière génération par l'IA demandée pour la réserve (voir <c>ReservePolicy</c>).</summary>
+    public DateTimeOffset? LastReserveAiAttempt { get { lock (_gate) return _state.ReserveAiAttempt; } }
+    public void SaveReserveAiAttempt(DateTimeOffset at) => Mutate(s => s.ReserveAiAttempt = at, at);
 
     /// <summary>Le temps déjà passé aujourd'hui sur chaque site/app limité (voir <see cref="LimitTracker"/>) :
     /// sans ça, redémarrer l'app remettrait tous les compteurs à zéro.</summary>
@@ -269,6 +273,7 @@ public sealed class StateStore
         public FreeResumable? FreeResumable { get; set; }
         public SpareExercise? Spare { get; set; }
         public ReserveExercise? Reserve { get; set; }
+        public DateTimeOffset? ReserveAiAttempt { get; set; }
         public LimitUsage? LimitUsage { get; set; }
         public FocusBypassState? FocusBypass { get; set; }
         public LockPrefs? LockPrefs { get; set; }

@@ -13,7 +13,9 @@ public sealed class GenerationLedgerStore
 {
     public static readonly TimeSpan Retention = TimeSpan.FromDays(3);
 
-    private sealed record Data(List<LedgerEntry> Entries, string? LastAdvice);
+    private sealed record Data(List<LedgerEntry> Entries, string? LastAdvice, Dictionary<string, SlotCalls>? Calls = null);
+
+    private sealed record SlotCalls(int Count, DateTimeOffset At);
 
     private readonly string _path;
     private readonly object _gate = new();
@@ -36,6 +38,41 @@ public sealed class GenerationLedgerStore
             _data = _data with { Entries = entries };
             Save();
         }
+    }
+
+    /// <summary>Combien d'appels au modèle ce créneau peut encore faire (voir <see cref="CallBudget"/>).</summary>
+    public int CallsLeft(string slot, DateTimeOffset now)
+    {
+        lock (_gate) return Math.Max(0, CallBudget.PerTask - Used(slot, now));
+    }
+
+    /// <summary>Prend un appel sur le budget du créneau ; faux quand il est dépensé.</summary>
+    public bool TryTakeCall(string slot, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            var used = Used(slot, now);
+            if (used >= CallBudget.PerTask) return false;
+            SetCalls(slot, used + 1, now);
+            return true;
+        }
+    }
+
+    /// <summary>L'élève demande lui-même un nouvel essai : le budget repart.</summary>
+    public void ResetCalls(string slot)
+    {
+        lock (_gate) SetCalls(slot, 0, DateTimeOffset.Now);
+    }
+
+    private int Used(string slot, DateTimeOffset now) =>
+        _data.Calls is { } calls && calls.TryGetValue(slot, out var c) && now - c.At < Retention ? c.Count : 0;
+
+    private void SetCalls(string slot, int count, DateTimeOffset now)
+    {
+        var calls = (_data.Calls ?? []).Where(c => now - c.Value.At < Retention).ToDictionary(c => c.Key, c => c.Value);
+        calls[slot] = new SlotCalls(count, now);
+        _data = _data with { Calls = calls };
+        Save();
     }
 
     public void SaveAdvice(string day)

@@ -36,11 +36,11 @@ public class SlotSelectionTests
     }
 
     [Fact]
-    public void On_n_attend_l_autre_appareil_que_six_minutes()
+    public void Un_batisseur_vivant_est_attendu_vingt_minutes()
     {
         var start = new DateTimeOffset(2026, 11, 18, 18, 0, 0, TimeSpan.Zero);
-        Assert.False(SlotPolicy.WaitedTooLong(start, start.AddMinutes(5).AddSeconds(59)));
-        Assert.True(SlotPolicy.WaitedTooLong(start, start.AddMinutes(6)));
+        Assert.False(SlotPolicy.WaitedTooLong(start, start.AddMinutes(19).AddSeconds(59)));
+        Assert.True(SlotPolicy.WaitedTooLong(start, start.AddMinutes(20)));
     }
 
     [Fact]

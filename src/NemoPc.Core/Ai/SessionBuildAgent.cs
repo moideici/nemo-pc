@@ -24,6 +24,9 @@ public static class SessionBuildAgent
         "Tu es l'assistant de révision de Nemo. Tu disposes des outils du serveur Nemo. Exécute exactement la tâche demandée avec ces outils, " +
         "sans rien publier, puis termine en une phrase en français. " + LanguagePolicy.Directive;
 
+    /// <summary>Les outils Nemo gardés pour construire : attendre l'élève n'a pas de sens ici, et <c>generate</c> ferait écrire la séance une seconde fois par l'IA du serveur.</summary>
+    public static bool AllowsTool(string name) => name is not ("wait_for_result" or "generate");
+
     public static bool IsScanDoneTool(string name) => name == "finish_exam_scan";
 
     /// <summary>Les outils de publication : si aucun n'a réussi quand le modèle s'arrête, rien n'a été construit. (Un dryRun réussi ne publie RIEN : voir <see cref="PublishDetector"/>.)</summary>
@@ -46,7 +49,7 @@ public static class SessionBuildAgent
     public const string ScanNudge = "Tu n'as pas terminé la tâche. Termine maintenant en appelant finish_exam_scan avec ce que tu as trouvé.";
 
     /// <summary>Combien de relances au plus quand le modèle s'arrête sans avoir fini.</summary>
-    public const int MaxNudges = 3;
+    public const int MaxNudges = 1;
 
     /// <summary>Allers-retours au plus par tour (brief, lectures de cours, vérification, corrections, publication) : large, mais borné — un modèle qui boucle ne tourne pas sans fin.</summary>
     public const int StepsPerRound = 30;
@@ -78,7 +81,8 @@ public static class SessionBuildAgent
                     if (e is AgentToolFinished { Ok: true } finished && scan && isDoneTool(finished.Name)) doneByTool = true;
                     if (e is AgentFinished { Truncated: true }) truncated = true;
                     report?.Invoke(e);
-                }, ct, maxTokens: 32000, maxSteps: StepsPerRound).ConfigureAwait(false);
+                }, ct, maxTokens: 32000, maxSteps: StepsPerRound,
+                    stop: () => scan ? doneByTool : guarded.Published).ConfigureAwait(false);
                 if (scan ? doneByTool : guarded.Published) break;
             }
         }
