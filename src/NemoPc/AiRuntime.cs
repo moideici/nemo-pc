@@ -408,6 +408,7 @@ internal sealed class NativeBuildRun : IDisposable, IStoppableBuild
                     hub.Update(_runId, stage, text, provider);
                 },
                 budget: slot is null ? null : new CallBudget(() => AiRuntime.Ledger.TryTakeCall(slot, DateTimeOffset.Now)));
+            orchestrator.PublishRefused += why => Log.Warn("Séance refusée par la vérification — " + why);
             var outcome = await orchestrator.RunAsync(prompt, slot, scan, _cts.Token).ConfigureAwait(false);
             if (outcome.Published)
             {
