@@ -1018,8 +1018,6 @@ internal sealed class SessionRunner
         }
     }
 
-    private static readonly TimeSpan ReserveRefreshInterval = TimeSpan.FromDays(1);
-
     /// <summary>
     /// Filet de secours hors ligne (partie D) : rafraîchit, au plus 1x/jour, un exercice du chemin FROID (cartes
     /// dues, sans IA — <see cref="NemoApiClient.StartSessionAsync"/>, rapide et fiable) et le pré-visite dans une
@@ -1030,29 +1028,46 @@ internal sealed class SessionRunner
     private async Task RefreshReserveExerciseAsync()
     {
         var existing = _state.LoadReserveExercise();
-        if (existing is not null && DateTimeOffset.Now - existing.CachedAt < ReserveRefreshInterval) return;
+        // Une réserve déjà jouée ne secourt plus : le serveur le dit (sans IA), et elle est remplacée.
+        var playedId = SessionStatusPolicy.ExerciseIdOf(existing?.ExerciseUrl);
+        var played = playedId is not null && (await SessionStatuses.GetAsync(_reserveApi, playedId))?.SinceCompletedMs is not null;
+        var step = ReservePolicy.Next(existing, played, DateTimeOffset.Now);
+        if (step == ReserveStep.Keep) return;
 
-        string url;
-        try
+        ReserveExercise reserve;
+        if (step == ReserveStep.Recache) reserve = existing!;
+        else
         {
-            // D'abord sans IA (notions dues). Si rien n'est dû, l'IA seulement quand la réserve manque ou va périmer, et la tentative est notée
-            // AVANT l'appel : une réponse vide ou perdue ne le refait plus à chaque relecture du planning (voir ReservePolicy).
-            var started = await _reserveApi.StartSessionAsync(20, noAi: true);
-            if (started.Kind == "none" && ReservePolicy.MayUseAi(existing?.CachedAt, _state.LastReserveAiAttempt, DateTimeOffset.Now))
+            var usable = played ? null : existing;
+            try
             {
-                _state.SaveReserveAiAttempt(DateTimeOffset.Now);
-                started = await _reserveApi.StartSessionAsync(20);
+                // D'abord sans IA (notions dues). Si rien n'est dû, l'IA seulement quand la réserve manque, a été jouée ou va périmer, et la tentative
+                // est notée AVANT l'appel : une réponse vide ou perdue ne le refait plus à chaque relecture du planning (voir ReservePolicy).
+                var started = await _reserveApi.StartSessionAsync(20, noAi: true);
+                if (started.Kind == "none" && ReservePolicy.MayUseAi(usable?.CachedAt, _state.LastReserveAiAttempt, DateTimeOffset.Now))
+                {
+                    _state.SaveReserveAiAttempt(DateTimeOffset.Now);
+                    started = await _reserveApi.StartSessionAsync(20);
+                }
+                if (started.Kind == "none" || string.IsNullOrEmpty(started.ExerciseUrl))
+                {
+                    if (usable is not { Cached: false }) return;
+                    reserve = usable;
+                }
+                else
+                {
+                    reserve = new ReserveExercise(started.ExerciseUrl, DateTimeOffset.Now, Cached: false);
+                    // Gardée dès réception : si la mise en cache échoue ensuite, la séance écrite n'est ni perdue ni redemandée.
+                    _state.SaveReserveExercise(reserve);
+                }
             }
-            if (started.Kind == "none" || string.IsNullOrEmpty(started.ExerciseUrl)) return;
-            url = started.ExerciseUrl;
-            // Gardé dès réception : si la mise en cache échoue ensuite, la séance écrite n'est pas perdue ni redemandée.
-            _state.SaveReserveExercise(new ReserveExercise(url, DateTimeOffset.Now));
+            catch (NemoApiException ex)
+            {
+                Log.Warn("Réserve hors ligne non rafraîchie : " + ex.Message);
+                return;
+            }
         }
-        catch (NemoApiException ex)
-        {
-            Log.Warn("Réserve hors ligne non rafraîchie : " + ex.Message);
-            return;
-        }
+        var url = reserve.ExerciseUrl;
 
         var window = new LockWindow(locked: false, "Nemo — mise en cache")
         {
@@ -1070,7 +1085,12 @@ internal sealed class SessionRunner
             window.PageLoaded += () => loaded.TrySetResult();
             window.Navigate(url);
             await Task.WhenAny(loaded.Task, Task.Delay(TimeSpan.FromSeconds(15)));
-            Log.Info("Réserve hors ligne rafraîchie.");
+            if (loaded.Task.IsCompleted)
+            {
+                _state.SaveReserveExercise(reserve with { Cached = true });
+                Log.Info("Réserve hors ligne rafraîchie.");
+            }
+            else Log.Warn("Réserve hors ligne pas encore en cache : nouvel essai à la prochaine relecture du planning.");
         }
         catch (Exception ex)
         {

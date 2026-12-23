@@ -1,5 +1,6 @@
 using NemoPc.Core.Ai;
 using NemoPc.Core.Scheduling;
+using NemoPc.Core.Storage;
 
 namespace NemoPc.Tests;
 
@@ -76,5 +77,17 @@ public class AiCallBudgetTests
         Assert.True(ReservePolicy.MayUseAi(null, now.AddDays(-1), now));
         Assert.False(ReservePolicy.MayUseAi(now.AddDays(-2), null, now));
         Assert.True(ReservePolicy.MayUseAi(now.AddDays(-6), null, now));
+    }
+
+    [Fact]
+    public void Une_reserve_non_mise_en_cache_est_remise_en_cache_et_une_reserve_jouee_remplacee()
+    {
+        var now = new DateTimeOffset(2026, 12, 23, 18, 0, 0, TimeSpan.Zero);
+        var cached = new ReserveExercise("https://nemo.test/exercise/0123456789abcdef", now.AddHours(-1));
+        Assert.Equal(ReserveStep.Fetch, ReservePolicy.Next(null, false, now));
+        Assert.Equal(ReserveStep.Keep, ReservePolicy.Next(cached, false, now));
+        Assert.Equal(ReserveStep.Recache, ReservePolicy.Next(cached with { Cached = false }, false, now));
+        Assert.Equal(ReserveStep.Fetch, ReservePolicy.Next(cached, true, now));
+        Assert.Equal(ReserveStep.Fetch, ReservePolicy.Next(cached, false, now.AddDays(1)));
     }
 }

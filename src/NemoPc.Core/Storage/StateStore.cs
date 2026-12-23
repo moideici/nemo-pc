@@ -41,7 +41,8 @@ public sealed record SpareExercise(string ExerciseUrl, DateTimeOffset SavedAt);
 /// Utilisé SEULEMENT si la construction d'une session (Claude) échoue totalement sans rien avoir publié — jamais
 /// à la place d'une vraie session normalement construite.
 /// </summary>
-public sealed record ReserveExercise(string ExerciseUrl, DateTimeOffset CachedAt);
+/// <param name="Cached">Faux tant que la page n'a pas été chargée une fois : la mise en cache est retentée, sans redemander la séance.</param>
+public sealed record ReserveExercise(string ExerciseUrl, DateTimeOffset CachedAt, bool Cached = true);
 
 /// <summary>Les derniers réglages du verrouillage reçus du serveur (interrupteur, pause de /planning), gardés d'un
 /// lancement à l'autre : sans ça, un PC redémarré hors ligne pendant une pause reprendrait le verrouillage normal

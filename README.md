@@ -787,7 +787,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
   pause dans la dernière minute ; une seule à la fois (un double clic ne consomme qu'une sortie, clé `sessionId@minute`).
 - **Jamais de verrou sans page à afficher** : si la page de révision reste inaccessible (serveur en panne, hors ligne,
   WebView2 qui ne démarre pas en 20 s), le PC est libéré.
-- **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour : d'abord sans IA (notions dues) ; l'IA seulement si la réserve manque ou a plus de 6 jours, une tentative par jour au plus (`ReservePolicy`).
+- **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour : d'abord sans IA (notions dues) ; l'IA seulement si la réserve manque, a été jouée ou a plus de 6 jours, une tentative par jour au plus (`ReservePolicy`). Une réserve jouée (le serveur le dit) est remplacée ; une page jamais chargée est remise en cache à la relecture suivante du planning, sans redemander la séance.
   Une réserve de moins de **7 jours** peut servir si la construction échoue entièrement avant tout exercice affiché (`RefreshReserveExerciseAsync`, `ReserveMaxAge`).
   Elle est distincte de la session libre « en stock » de 36 h.
 - **Une coupure en pleine session ne la fait plus perdre** : la page pré-charge *toutes* les étapes du parcours
