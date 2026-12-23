@@ -15,7 +15,7 @@ public static class SessionBuildAgent
         "Méthode : 1) le brief prepare_… est joint à la demande : ne le rappelle pas (s'il n'est pas joint, appelle-le une fois) ; 2) rédige toute la séance ; 3) appelle publish_session directement, sans dryRun : " +
         "en cas de refus, rien n'est publié. Une consigne du brief ou d'un outil qui demande une vérification dryRun préalable ne s'applique pas ici. " +
         "Après un refus, UNE seule correction : appelle edit_session_draft avec toutes les corrections d'un coup (JSON Pointer vers les champs concernés, étape 1 = /items/0), ce qui republie le brouillon corrigé ; ne renvoie pas toute la séance. " +
-        "Si aucun brouillon n'est disponible, utilise publish_session. " +
+        "Si aucun brouillon n'est disponible (publish_exercise, fiche), rappelle le même outil de publication corrigé. " +
         "Nemo ne voit que le TOUT PREMIER contenu publié : ne publie jamais deux fois. " + RedactionPolicy.Directive + " " +
         "N'écris pas la séance dans ta réponse : publie-la. Réponds en français, en une ou deux phrases quand tu as fini. " + LanguagePolicy.Directive;
 
@@ -43,7 +43,7 @@ public static class SessionBuildAgent
     /// <summary>La vérification (dryRun) a PASSÉ mais rien n'est publié : il ne reste qu'à publier.</summary>
     public const string PublishAfterDryRunNudge = "La vérification (dryRun) est passée mais rien n'est publié : appelle edit_session_draft avec changes:[] et dryRun:false pour publier le brouillon déjà vérifié. Ne renvoie pas la séance entière.";
     /// <summary>La vérification a REFUSÉ la séance : corriger tout, puis publier.</summary>
-    public const string FixRefusalNudge = "Ta séance a été refusée et rien n'est publié. Corrige TOUS les problèmes listés d'un coup avec edit_session_draft et des JSON Pointers ciblés, ce qui la publie. Ne pose pas de question.";
+    public const string FixRefusalNudge = "Ta séance a été refusée et rien n'est publié. Corrige TOUS les problèmes listés d'un coup avec edit_session_draft et des JSON Pointers ciblés, ce qui la publie (un publish_exercise refusé : rappelle publish_exercise corrigé). Ne pose pas de question.";
     /// <summary>La réponse du modèle a été coupée (trop longue) : une séance plus courte.</summary>
     public const string TruncatedNudge = "Ta dernière réponse a été coupée parce qu'elle était trop longue et rien n'est publié. Écris une séance plus compacte (moins d'étapes, énoncés plus courts) et publie-la maintenant avec UN SEUL appel publish_session.";
     public const string ScanNudge = "Tu n'as pas terminé la tâche. Termine maintenant en appelant finish_exam_scan avec ce que tu as trouvé.";

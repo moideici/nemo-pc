@@ -295,12 +295,10 @@ public sealed class BuildToolGuard : IToolSource
             case PublishKind.DryRunRefused:
                 LastDryRunOk = false;
                 DryRunsRefused++;
-                Refusals++;
-                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+                CountRefusal(injected, outcome.Text);
                 break;
             case PublishKind.Refused:
-                Refusals++;
-                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true; // le créneau injecté est refusé : on n'insiste pas
+                CountRefusal(injected, outcome.Text);
                 break;
         }
         return outcome;
@@ -309,7 +307,7 @@ public sealed class BuildToolGuard : IToolSource
     private async Task<ToolOutcome> EditDraftAsync(string argumentsJson, CancellationToken ct)
     {
         if (_sessionDraft is null)
-            return new ToolOutcome("Aucun brouillon de séance disponible. Appelle d'abord publish_session.", IsError: true);
+            return new ToolOutcome("Aucun brouillon de séance disponible. Rappelle l'outil de publication refusé (publish_session ou publish_exercise) avec le contenu corrigé.", IsError: true);
 
         JsonObject request;
         try { request = JsonNode.Parse(argumentsJson) as JsonObject ?? throw new JsonException(); }
@@ -373,19 +371,24 @@ public sealed class BuildToolGuard : IToolSource
             case PublishKind.DryRunRefused:
                 LastDryRunOk = false;
                 DryRunsRefused++;
-                Refusals++;
-                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+                CountRefusal(injected, outcome.Text);
                 break;
             case PublishKind.Published:
                 Published = true;
                 PublishedUrl = PublishDetector.UrlOf(outcome.Text) ?? PublishedUrl;
                 break;
             case PublishKind.Refused:
-                Refusals++;
-                if (injected && PublishDetector.MentionsSlot(outcome.Text) && outcome.Text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+                CountRefusal(injected, outcome.Text);
                 break;
         }
         return outcome;
+    }
+
+    /// <summary>Le créneau ajouté par l'app est refusé : on n'insiste pas, et ce refus-là ne coûte pas au modèle son unique correction.</summary>
+    private void CountRefusal(bool injected, string text)
+    {
+        if (injected && !_slotRejected && text.Contains("slot", StringComparison.OrdinalIgnoreCase)) _slotRejected = true;
+        else Refusals++;
     }
 
     private static JsonObject? ParseObjectClone(string json)

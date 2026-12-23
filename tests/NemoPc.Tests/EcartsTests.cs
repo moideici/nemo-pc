@@ -174,3 +174,28 @@ public class VerificationPeriodiqueTests
         Assert.Equal(2, _checks);
     }
 }
+
+/// <summary>Le créneau ajouté par l'app, refusé par le serveur, ne mange pas la correction du modèle.</summary>
+public class RefusDuCreneauTests
+{
+    private sealed class Outils : NemoPc.Core.Ai.IToolSource
+    {
+        public Queue<NemoPc.Core.Ai.ToolOutcome> Reponses = new();
+        public IReadOnlyList<NemoPc.Core.Ai.LlmTool> Tools => [];
+        public bool Owns(string toolName) => true;
+        public Task<NemoPc.Core.Ai.ToolOutcome> CallAsync(string toolName, string argumentsJson, CancellationToken ct) => Task.FromResult(Reponses.Dequeue());
+    }
+
+    [Fact]
+    public async Task Refus_du_creneau_non_compte()
+    {
+        var outils = new Outils();
+        outils.Reponses.Enqueue(new("Le slot demandé est inconnu.", IsError: true));
+        outils.Reponses.Enqueue(new("étape 1 : explication manquante", IsError: true));
+        var guard = new NemoPc.Core.Ai.BuildToolGuard(outils, new NemoPc.Core.Ai.BuildGuardOptions(Slot: "2026-12-23T18:00"));
+        await guard.CallAsync("publish_session", "{\"items\":[]}", default);
+        Assert.Equal(0, guard.Refusals);
+        await guard.CallAsync("publish_session", "{\"items\":[]}", default);
+        Assert.Equal(1, guard.Refusals);
+    }
+}
