@@ -987,6 +987,9 @@ son arbre (un descendant pouvait être un outil ou un processus protégé).
 
 Revue « tour 3 », points C1, C3, M4, M5 et M6 côté PC (le serveur, nemo-https, porte la même revue : fin confirmée, durée liée au créneau).
 
+- **PC et téléphone bloqués ensemble.** Sous verrou, le PC réclame le créneau avant d'écrire quoi que ce soit (`SlotPolicy.ForLock`) : la
+  séance du créneau passe avant celle gardée ici, sinon il attend le téléphone qui l'écrit. S'il l'écrit lui-même, il le signale (6 min au
+  plus). La sortie d'urgence ne met en pause que cet appareil ; le quota (2 par jour) est commun.
 - **Un créneau « fait » sans confirmation ne dispense plus du verrou (C1).** Avant, un `POST /api/slot/done` envoyé avec le jeton de l'élève
   (ou une fin annoncée par un autre PC) suffisait : le PC ne verrouillait plus. Désormais `SlotPolicy.Decide` ne saute le créneau que si le
   serveur le dit **confirmé** (`confirmed: true` et `sinceConfirmedMs`) ; un créneau seulement « fait » se traite comme un créneau ordinaire
