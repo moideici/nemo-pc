@@ -36,6 +36,8 @@ public static class SlotPolicy
     public static readonly TimeSpan WaitPoll = TimeSpan.FromSeconds(10);
     /// <summary>Au-delà, on n'attend plus l'autre appareil : on génère ici (jamais sans session au créneau).</summary>
     public static readonly TimeSpan WaitMax = TimeSpan.FromMinutes(20);
+    /// <summary>Signe de vie du PC qui écrit la séance sous verrou, au plus ce temps : coincé, il laisse ensuite la main à l'autre appareil.</summary>
+    public static readonly TimeSpan LockBeatMax = TimeSpan.FromMinutes(6);
     /// <summary>Le PC verrouillé vérifie ce délai si la session de son créneau a été faite ailleurs.</summary>
     public static readonly TimeSpan DoneCheck = TimeSpan.FromSeconds(30);
 
@@ -52,6 +54,18 @@ public static class SlotPolicy
 
     /// <summary>La règle d'AVANT (rejouée par les tests) : chaque appareil générait la sienne, quoi qu'il arrive ailleurs.</summary>
     public static SlotAction DecideBefore(SlotResponse? _) => new(SlotActionKind.Build);
+
+    /// <summary>
+    /// Ce que le PC ouvre sous verrou, après avoir réclamé le créneau : la séance du créneau d'abord (le téléphone, bloqué en même temps,
+    /// ouvre la même) ; sinon attendre l'appareil qui l'écrit, sauf si ce PC a déjà la sienne. Un lien demandé explicitement reste.
+    /// </summary>
+    public static (string? Url, bool Wait) ForLock(SlotResponse? state, string? explicitUrl, string? localUrl, bool building)
+    {
+        if (explicitUrl is not null) return (explicitUrl, false);
+        var action = Decide(state);
+        if (action.Kind == SlotActionKind.Open) return (action.Url, false);
+        return (localUrl, action.Kind == SlotActionKind.Wait && localUrl is null && !building);
+    }
 
     public static bool WaitedTooLong(DateTimeOffset startedAt, DateTimeOffset now) => now - startedAt >= WaitMax;
 

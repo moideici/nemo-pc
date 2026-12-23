@@ -1271,6 +1271,7 @@ internal sealed class SessionRunner
             return;
         }
         session = SessionDuration.Bounded(session);
+        var explicitUrl = resumeExerciseUrl; // demandé par l'appelant (lien du créneau, reprise) : gardé tel quel
         // Verrou facultatif : éteint, en panne ou perdu, la séance s'ouvre quand même, sans verrou et sans clic de plus.
         // Jamais plus de 30 minutes depuis le début de la séance, reprise comprise (le plafond vient de la séance bornée).
         var hardEnd = session.EndsAt; // fin d'origine, raccourcie par le bail : la séance libre ne la dépasse jamais
@@ -1319,6 +1320,7 @@ internal sealed class SessionRunner
         _starting = true;
         var leaseHeld = false; // bail du verrou unique (téléphone + PC) obtenu : à rendre à la fin
         CancellationTokenSource? heartbeat = null; // signe de vie au serveur pendant le verrou (revue sécurité tour 3, M5)
+        CancellationTokenSource? buildBeat = null; // signe de vie du créneau tant que ce PC écrit la séance sous verrou
         var lockRan = false; // le verrou a-t-il DÉJÀ tourné jusqu'au bout ? Une exception après ne veut pas dire « démarrage impossible »
         try
         {
@@ -1372,6 +1374,16 @@ internal sealed class SessionRunner
                 return;
             }
             hardEnd = lockSession.EndsAt;
+            var planned = _plan?.AllSessions.Any(s => s.Id == session.Id) == true;
+            // Téléphone et PC se bloquent en même temps : le créneau est réclamé AVANT d'écrire quoi que ce soit, jamais deux générations.
+            if (planned && remoteWait is null)
+            {
+                var claim = await Slots.ClaimAsync(_api, session.Id, _state.DeviceId, session.EndsAt);
+                var (url, wait) = SlotPolicy.ForLock(claim, explicitUrl, resumeExerciseUrl, pendingBuild is not null);
+                resumeExerciseUrl = url;
+                if (url is not null) pendingBuild = null;
+                else if (wait) pendingBuild = () => WaitForSlotUrlAsync(session.Id);
+            }
             _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
             _activeLockClock = lockClock;
             heartbeat = new CancellationTokenSource();
@@ -1385,8 +1397,11 @@ internal sealed class SessionRunner
             announced = onStarted is not null;
             if (onStarted is not null) onStarted(lockSession);
             else if (!WarnedJustNow(session.Id)) _tray.Notify("Séance de révision", $"PC bloqué jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}.");
+            buildBeat = new CancellationTokenSource(SlotPolicy.LockBeatMax);
+            // Pas encore de séance : signe de vie tant que ce PC l'écrit, sinon le téléphone la réécrirait après 150 s.
+            if (planned && resumeExerciseUrl is null) _ = SlotHeartbeatAsync(session.Id, buildBeat.Token);
             var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync,
-                url => OnExerciseReady(session with { EndsAt = lockSession.EndsAt }, url), _devEscape,
+                url => { buildBeat.Cancel(); OnExerciseReady(session with { EndsAt = lockSession.EndsAt }, url); }, _devEscape,
                 resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject,
                 exerciseServerUrl: _config.ServerUrl,
                 // Séance jouée connectée : le serveur ne confirme la fin d'une séance de créneau que dans ce cas (nemo-https, tour 3, C2).
@@ -1405,7 +1420,7 @@ internal sealed class SessionRunner
                     ? (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token)
                     : null,
                 lockAuthorized: () => !authorityLost && _state.SessionLockOptIn,
-                onReleased: () => heartbeat.Cancel(),
+                onReleased: () => { heartbeat.Cancel(); buildBeat.Cancel(); },
                 cancelPendingBuild: () => _pendingBuildCts?.Cancel());
             lockRan = true;
 
@@ -1468,6 +1483,7 @@ internal sealed class SessionRunner
             _activeLockClock = null;
             heartbeat?.Cancel();
             heartbeat?.Dispose();
+            buildBeat?.Cancel();
             if (leaseHeld) _ = LockLease.ReleaseAsync(_api, session.Id, _state.DeviceId); // fin, sortie ou abandon : on rend le bail
         }
     }
