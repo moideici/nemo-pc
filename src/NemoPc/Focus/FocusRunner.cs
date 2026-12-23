@@ -143,12 +143,16 @@ internal sealed class FocusRunner
     {
         if (_bypassUntil is not null || _isLocked()) return new List<string>();
         var domains = new List<string>();
-        if (_activeMode == "exclusion") domains.AddRange(_config.Rules.Exclusion.Select(r => r.Value));
+        if (AppliedMode == "exclusion") domains.AddRange(_config.Rules.Exclusion.Select(r => r.Value));
         var exhausted = _exhaustedIds;
         foreach (var limit in _config.Limits)
             if (limit.IsSite && exhausted.Contains(limit.Id)) domains.AddRange(LimitTargets.Domains(limit.Value));
         return domains.Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    /// <summary>Le mode dont les règles s'appliquent maintenant (voir <see cref="FocusPlan.StillActive"/>) : entre la sortie d'un verrou
+    /// et le <see cref="Tick"/> suivant, <see cref="_activeMode"/> peut être périmé.</summary>
+    private string? AppliedMode => FocusPlan.StillActive(_activeMode, _config.Zones, DateTimeOffset.Now);
 
     private IReadOnlyList<string> CurrentBlockedDomains() => DesiredBlockedDomains();
 
@@ -238,7 +242,7 @@ internal sealed class FocusRunner
             UpdatePaces();
         }
         EnforceExhaustedApps();
-        if (_activeMode != "inclusion" || _enforcing) return;
+        if (AppliedMode != "inclusion" || _enforcing) return;
         var allowed = _config.Rules.Inclusion.Select(r => r.Value).ToList();
         // Hors du fil d'interface : énumérer les processus et lire leurs chemins peut prendre un moment.
         _enforcing = true;

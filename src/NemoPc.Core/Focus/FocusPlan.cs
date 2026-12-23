@@ -40,6 +40,11 @@ public static class FocusPlan
         return hasInclusion ? "inclusion" : hasExclusion ? "exclusion" : null;
     }
 
+    /// <summary>Le mode à APPLIQUER : celui déjà annoncé, seulement s'il est encore actif à <paramref name="now"/>. Un mode gardé
+    /// pendant un verrou de révision a pu se terminer entre-temps : plus rien n'est fermé ni bloqué en son nom.</summary>
+    public static string? StillActive(string? announced, IReadOnlyList<FocusZone> zones, DateTimeOffset now) =>
+        announced is not null && ActiveMode(zones, now) == announced ? announced : null;
+
     private static int IsoWeekday(DayOfWeek day) => day == DayOfWeek.Sunday ? 7 : (int)day;
 
     private static int? ParseHHMM(string value)
