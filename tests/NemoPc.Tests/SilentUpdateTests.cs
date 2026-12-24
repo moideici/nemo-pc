@@ -10,9 +10,29 @@ public class SilentUpdateTests
         var args = SelfUpdate.SilentArguments(@"C:\Temp\nemo pc\install.ps1", @"C:\Users\Léa's\Nemo\");
         Assert.Contains("-WindowStyle Hidden", args);
         Assert.Contains("-Silent", args);
-        Assert.Contains(@"-File 'C:\Temp\nemo pc\install.ps1'", args);
-        Assert.Contains(@"-InstallDir 'C:\Users\Léa''s\Nemo'", args); // apostrophe doublée, séparateur final retiré
+        Assert.Contains(@"-File ""C:\Temp\nemo pc\install.ps1""", args);
+        Assert.Contains(@"-InstallDir ""C:\Users\Léa's\Nemo""", args); // séparateur final retiré
         Assert.DoesNotContain("Read-Host", args);
+    }
+
+    /// <summary>La ligne de commande est donnée à un vrai powershell.exe, avec un faux script : des apostrophes autour de -File l'empêchaient de démarrer.</summary>
+    [Fact]
+    public void PowerShell_lance_bien_le_script_avec_ces_arguments()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var dir = Directory.CreateTempSubdirectory("nemo maj l'essai ").FullName;
+        try
+        {
+            var script = Path.Combine(dir, "install.ps1");
+            File.WriteAllText(script, "param([string]$InstallDir,[string]$Source,[switch]$Silent)\n" +
+                "Set-Content -LiteralPath (Join-Path $PSScriptRoot 'recu.txt') -Value @($InstallDir, $Source, $Silent) -Encoding UTF8\n");
+            var args = ServerUpdate.SourceArguments(script, Path.Combine(dir, "pkg"), Path.Combine(dir, "Nemo") + Path.DirectorySeparatorChar);
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe", args) { UseShellExecute = false, CreateNoWindow = true })!;
+            Assert.True(process.WaitForExit(60_000));
+            Assert.Equal(0, process.ExitCode);
+            Assert.Equal(new[] { Path.Combine(dir, "Nemo"), Path.Combine(dir, "pkg"), "True" }, File.ReadAllLines(Path.Combine(dir, "recu.txt")));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 
     [Fact]

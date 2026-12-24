@@ -178,7 +178,7 @@ public static class ServerUpdate
 
     /// <summary>Les arguments de powershell.exe : le script du paquet vérifié installe depuis le dossier extrait, sans fenêtre ni question, sans gh.</summary>
     public static string SourceArguments(string scriptPath, string sourceDir, string installDir) =>
-        SelfUpdate.SilentArguments(scriptPath, installDir) + " -Source " + SelfUpdate.Quote(sourceDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        SelfUpdate.SilentArguments(scriptPath, installDir) + " -Source " + SelfUpdate.FileArgument(sourceDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
     private static void TryDelete(string path)
     {

@@ -29,6 +29,13 @@ public static class SelfUpdate
     public static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
 
     /// <summary>
+    /// Un argument de <c>powershell.exe -File</c> : guillemets DOUBLES. Les apostrophes de <see cref="Quote"/> ne valent qu'à l'intérieur de -Command ;
+    /// avec -File elles font partie du chemin et le script ne démarre pas (la mise à jour fermait l'app sans rien installer).
+    /// Un chemin Windows ne contient jamais de guillemet.
+    /// </summary>
+    public static string FileArgument(string value) => "\"" + value + "\"";
+
+    /// <summary>
     /// Les arguments de powershell.exe : lance le script dans le dossier d'installation et, en cas d'échec, GARDE la fenêtre ouverte avec le message (sans cela
     /// « gh pas connecté » se lirait en un éclair avant la fermeture de la fenêtre).
     /// </summary>
@@ -41,7 +48,7 @@ public static class SelfUpdate
     /// et annoncé par l'app au démarrage suivant ; un échec de copie ou de démarrage remet l'ancienne version en place).
     /// </summary>
     public static string SilentArguments(string scriptPath, string installDir) =>
-        $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {Quote(scriptPath)} -InstallDir {Quote(installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))} -Silent";
+        $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {FileArgument(scriptPath)} -InstallDir {FileArgument(installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))} -Silent";
 
     /// <summary>
     /// Ce que voit l'élève quand la mise à jour automatique n'est pas possible sur ce PC (revue du tour 2, C1) : une phrase simple, sans

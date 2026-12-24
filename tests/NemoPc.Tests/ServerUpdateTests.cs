@@ -248,8 +248,8 @@ public class ServerUpdateTests : IDisposable
         var args = ServerUpdate.SourceArguments(@"C:\Temp\nemo pc\pkg\scripts\install.ps1", @"C:\Temp\nemo pc\pkg\", @"C:\Users\Léa's\Nemo\");
         Assert.Contains("-WindowStyle Hidden", args);
         Assert.Contains("-Silent", args);
-        Assert.Contains(@"-Source 'C:\Temp\nemo pc\pkg'", args);
-        Assert.Contains(@"-InstallDir 'C:\Users\Léa''s\Nemo'", args);
+        Assert.Contains(@"-Source ""C:\Temp\nemo pc\pkg""", args);
+        Assert.Contains(@"-InstallDir ""C:\Users\Léa's\Nemo""", args);
     }
 
     private static string RepoFile(params string[] parts)
