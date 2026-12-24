@@ -52,27 +52,24 @@ internal sealed class SessionRunner
     private Task<string?>? _pendingBuild;
     private CancellationTokenSource? _pendingBuildCts;
 
-    // Texte en direct de la pré-construction native : le verrou s'y abonne s'il démarre avant sa fin (voir LockController.AwaitPendingBuildAsync).
-    private string _pendingPreviewText = "";
-    private event Action<string>? PendingPreviewChanged;
-
-    private void OnPendingPreview(string text)
+    /// <summary>Un créneau (ou une demande « Commencer ») dont la séance n'est pas encore prête : PC libre (voir <see cref="LockGate"/>).</summary>
+    private sealed class Waiting(PlanSession session, string? subject, bool manual)
     {
-        _pendingPreviewText = text;
-        PendingPreviewChanged?.Invoke(text);
-    }
-
-    private IDisposable WatchPendingPreview(Action<string> handler)
-    {
-        PendingPreviewChanged += handler;
-        if (_pendingPreviewText.Length > 0) handler(_pendingPreviewText); // rattrape ce qui a déjà été écrit
-        return new PreviewSubscription(() => PendingPreviewChanged -= handler);
+        public PlanSession Session { get; } = session;
+        public string? Subject { get; } = subject;
+        public bool Manual { get; } = manual;
+        public string? Url { get; set; }
+        public DateTimeOffset? NoticeAt { get; set; }
     }
 
     private sealed class PreviewSubscription(Action unsubscribe) : IDisposable
     {
         public void Dispose() => unsubscribe();
     }
+
+    private Waiting? _waiting;
+    /// <summary>La dernière raison connue pour laquelle la séance d'un créneau n'est pas là (journal).</summary>
+    private readonly Dictionary<string, string> _causes = new();
     /// <summary>Résultat d'une personnalisation (clic sur la notif de pré-construction, précisions ajoutées) :
     /// prioritaire sur la pré-construction silencieuse pour LA session concernée.</summary>
     private readonly Dictionary<string, string> _customizedForSession = new();
@@ -793,7 +790,7 @@ internal sealed class SessionRunner
             // 2) Cette session est active ailleurs mais PAS ENCORE ici (PC réveillé en plein créneau, horloge
             // légèrement en retard...) : la rejoindre tout de suite plutôt que d'attendre que NOTRE PROPRE
             // planificateur en décide indépendamment — plus robuste à un léger décalage d'horloge entre PC.
-            if (!_lock.IsLocked && !_starting && !_launching && activeLock.CompletedAt is null
+            if (!_lock.IsLocked && !_starting && !_launching && activeLock.CompletedAt is null && _waiting?.Session.Id != activeLock.SessionId
                 && _plan?.AllSessions.FirstOrDefault(s => s.Id == activeLock.SessionId) is { } matched
                 && !_state.Handled.Contains(activeLock.SessionId) && _schedulerOptions.CanLock(DateTimeOffset.Now))
             {
@@ -823,95 +820,21 @@ internal sealed class SessionRunner
         await JoinOrLeadSharedSessionAsync(session, activeLock);
     }
 
-    /// <summary>Leader (ou aucune info réseau) : verrouille et construit NORMALEMENT (voir BeginSessionAsync),
-    /// l'URL construite est publiée toute seule via <see cref="OnExerciseReady"/>. Follower : verrouille
-    /// directement sur l'URL déjà publiée si elle l'est, sinon attend qu'elle le soit (<see cref="WaitForRemoteLockUrlAsync"/>,
-    /// même mécanique qu'une pré-construction en arrière-plan — voir <c>BeginSessionAsync</c> paramètre `remoteWait`).</summary>
+    /// <summary>Déjà faite sur un appareil : rien. Sinon on ouvre le lien commun (créneau ou autre PC) s'il existe ; la suite est dans <see cref="BeginSessionAsync"/>.</summary>
     private async Task JoinOrLeadSharedSessionAsync(PlanSession session, ActiveLockInfo? activeLock)
     {
-        // Créneau partagé avec le TÉLÉPHONE aussi (voir SlotPolicy) : déjà faite sur un appareil = pas de verrou ; un autre appareil
-        // (téléphone compris) la prépare ou l'a prête = on verrouille directement dessus. Sans réponse : la suite, comme avant.
-        if (!(_pendingBuildSession?.Id == session.Id && _pendingBuild is { IsCompleted: false }))
+        var slot = SlotPolicy.Decide(await Slots.GetAsync(_api, session.Id, _state.DeviceId));
+        if (slot.Kind == SlotActionKind.Skip)
         {
-            var slot = SlotPolicy.Decide(await Slots.GetAsync(_api, session.Id, _state.DeviceId));
-            switch (slot.Kind)
-            {
-                case SlotActionKind.Skip:
-                    Log.Info($"Session {session.Id} : déjà faite (et confirmée par le serveur) sur un appareil — pas de verrou sur ce PC.");
-                    _state.MarkHandled(session.Id, DateTimeOffset.Now);
-                    return;
-                case SlotActionKind.Open:
-                    await BeginSessionAsync(session, resumeExerciseUrl: slot.Url);
-                    return;
-                case SlotActionKind.Wait:
-                    await BeginSessionAsync(session, remoteWait: () => WaitForSlotUrlAsync(session.Id));
-                    return;
-            }
-        }
-        await JoinOrLeadPcLockAsync(session, activeLock);
-    }
-
-    private async Task JoinOrLeadPcLockAsync(PlanSession session, ActiveLockInfo? activeLock)
-    {
-        // Un AUTRE PC a déjà TERMINÉ cette session : la reverrouiller ici (même si le créneau court encore) ferait refaire
-        // une session déjà faite — on la marque traitée, sans verrou. Revue sécurité tour 3 (C1) : seulement si le créneau partagé
-        // dit la fin CONFIRMÉE par le serveur ; une fin seulement annoncée (jeton de l'élève) ne dispense plus du verrou.
-        if (activeLock is { } done && done.SessionId == session.Id && done.CompletedAt is not null)
-        {
-            if (Slots.ConfirmedDone(await Slots.GetAsync(_api, session.Id, _state.DeviceId)))
-            {
-                Log.Info($"Session {session.Id} : déjà terminée (et confirmée) sur un autre appareil — pas de verrou sur ce PC.");
-                _state.MarkHandled(session.Id, DateTimeOffset.Now);
-                return;
-            }
-            Log.Warn($"Session {session.Id} : annoncée terminée sur un autre PC, sans confirmation du serveur — on verrouille quand même.");
-            await BeginSessionAsync(session);
+            Log.Info($"Session {session.Id} : déjà faite (et confirmée par le serveur) sur un appareil — pas de verrou sur ce PC.");
+            _state.MarkHandled(session.Id, DateTimeOffset.Now);
             return;
         }
-        if (activeLock is { IsLeader: false })
-        {
-            if (activeLock.ExerciseUrl is { } url) { await BeginSessionAsync(session, resumeExerciseUrl: url); return; }
-            await BeginSessionAsync(session, remoteWait: () => WaitForRemoteLockUrlAsync(session.Id));
-            return;
-        }
-        await BeginSessionAsync(session);
-    }
-
-    /// <summary>Plafond de l'attente d'un follower (voir <see cref="WaitForRemoteLockUrlAsync"/>) : nettement plus
-    /// que <c>LOCK_BUILD_TIMEOUT_MS</c> côté serveur (3 min) pour laisser le temps d'être promu leader et de
-    /// construire ENSUITE normalement si le précédent leader a disparu — jamais aussi long qu'un créneau entier.</summary>
-    private static readonly TimeSpan RemoteWaitTimeout = TimeSpan.FromMinutes(8);
-
-    /// <summary>Follower du verrou partagé : interroge le serveur toutes les 3 s jusqu'à ce que le leader publie
-    /// l'URL de l'exercice construit. Renvoie null (repli sur une construction normale, voir
-    /// <see cref="LockController.AwaitPendingBuildAsync"/>) si la session est marquée terminée avant d'avoir été
-    /// affichée ICI (très rare : l'élève a fini ailleurs entre-temps), si CE PC est promu leader (le précédent a
-    /// dépassé LOCK_BUILD_TIMEOUT_MS sans publier — voir pcLink.js announceLock), ou passé <see cref="RemoteWaitTimeout"/>
-    /// (filet de sécurité si le serveur ne répond jamais franchement). Ne lève jamais pour un réseau qui bégaie
-    /// (réessaie simplement) — jamais de CancellationToken ici, comme la pré-construction locale (voir
-    /// BackgroundBuildTimeout) : le tick du verrou (250 ms) constate de toute façon la fin du créneau tout seul.</summary>
-    private async Task<string?> WaitForRemoteLockUrlAsync(string sessionId)
-    {
-        var deadline = DateTimeOffset.Now + RemoteWaitTimeout;
-        while (DateTimeOffset.Now < deadline)
-        {
-            try
-            {
-                var response = await _api.SyncAsync(CurrentPcState().ToWire(), AppVersion, _state.DeviceId, announceSessionId: sessionId);
-                if (response.ActiveLock is { } al && al.SessionId == sessionId)
-                {
-                    if (al.ExerciseUrl is { } url) return url;
-                    if (al.CompletedAt is not null || al.IsLeader) return null;
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Warn($"Verrou partagé : attente de l'URL du leader pour {sessionId} — réseau indisponible, nouvel essai : {ex.Message}");
-            }
-            await Task.Delay(TimeSpan.FromSeconds(3));
-        }
-        Log.Warn($"Verrou partagé : {RemoteWaitTimeout.TotalMinutes:0} min sans URL du leader pour {sessionId} — repli sur une construction normale.");
-        return null;
+        // Un AUTRE PC annonce la fin : seule une fin CONFIRMÉE par le serveur dispense du verrou (revue sécurité tour 3, C1).
+        if (activeLock is { CompletedAt: not null } done && done.SessionId == session.Id)
+            Log.Warn($"Session {session.Id} : annoncée terminée sur un autre PC, sans confirmation du serveur — le créneau reste dû.");
+        var shared = activeLock is { IsLeader: false, CompletedAt: null } ? activeLock.ExerciseUrl : null;
+        await BeginSessionAsync(session, resumeExerciseUrl: slot.Url ?? shared);
     }
 
     /// <summary>Publie au serveur l'URL d'un exercice qui vient de devenir l'exercice affiché (voir
@@ -974,6 +897,8 @@ internal sealed class SessionRunner
                     },
                     onFailed: Failed,
                     subject: decision.Subject,
+                    manual: true,
+                    onWaiting: () => _ = AckAsync(request.Id, RemoteAck.Started, null, null),
                     onFree: () =>
                     {
                         _tray.Notify("Séance lancée depuis ton planning", "Sans verrou cette fois.");
@@ -1069,15 +994,25 @@ internal sealed class SessionRunner
                 return;
             }
         }
-        var url = reserve.ExerciseUrl;
+        if (await CacheOfflineAsync(reserve.ExerciseUrl))
+        {
+            _state.SaveReserveExercise(reserve with { Cached = true });
+            Log.Info("Réserve hors ligne rafraîchie.");
+        }
+        else Log.Warn("Réserve hors ligne pas encore en cache : nouvel essai à la prochaine relecture du planning.");
+    }
 
+    /// <summary>Charge la page une fois, hors écran, pour que le service worker de nemo-https la garde hors ligne.</summary>
+    private async Task<bool> CacheOfflineAsync(string url)
+    {
         var window = new LockWindow(locked: false, "Nemo — mise en cache")
         {
             AllowClose = true,
             WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
             Left = -32000,
             Top = -32000,
-            ShowInTaskbar = false
+            ShowInTaskbar = false,
+            ShowActivated = false
         };
         try
         {
@@ -1087,16 +1022,12 @@ internal sealed class SessionRunner
             window.PageLoaded += () => loaded.TrySetResult();
             window.Navigate(url);
             await Task.WhenAny(loaded.Task, Task.Delay(TimeSpan.FromSeconds(15)));
-            if (loaded.Task.IsCompleted)
-            {
-                _state.SaveReserveExercise(reserve with { Cached = true });
-                Log.Info("Réserve hors ligne rafraîchie.");
-            }
-            else Log.Warn("Réserve hors ligne pas encore en cache : nouvel essai à la prochaine relecture du planning.");
+            return loaded.Task.IsCompleted;
         }
         catch (Exception ex)
         {
-            Log.Warn("Mise en cache de la réserve hors ligne impossible : " + ex.Message);
+            Log.Warn("Mise en cache hors ligne impossible : " + ex.Message);
+            return false;
         }
         finally
         {
@@ -1112,6 +1043,8 @@ internal sealed class SessionRunner
         if (_lock.IsLocked && _state.LoadResumable() is { } active && LockNow() - active.SavedAt >= TimeSpan.FromMinutes(1))
             _state.SaveResumable(active with { SavedAt = LockNow() });
         if (_lock.IsLocked || _starting || _launching) return;
+        if (_waiting is not null) await GateTickAsync();
+        if (_lock.IsLocked || _starting || _launching) return;
         if (!_schedulerOptions.CanLock(now)) NoteNoAutoStart(now, now);
         var action = SessionScheduler.Decide(_plan, _planObtainedAt, now, _state.Handled, _state.Warned, _schedulerOptions);
         LogSchedulerDiagnostic(now);
@@ -1119,6 +1052,8 @@ internal sealed class SessionRunner
         // interrupteur rallumé en plein créneau) : proposée seulement, comme au réveil du PC — pas de verrou surprise.
         if (action is { Kind: ActionKind.Start } && _noAutoStart.Contains(action.Session!.Id))
             action = action with { Kind = ActionKind.OfferStart };
+        if (action.Session is { } pendingSlot && pendingSlot.Id == _waiting?.Session.Id && action.Kind != ActionKind.Warn)
+            action = SchedulerAction.Nothing; // en attente de sa séance : GateTickAsync décide
         switch (action.Kind)
         {
             case ActionKind.Warn:
@@ -1129,9 +1064,10 @@ internal sealed class SessionRunner
                 {
                     _warnShown[action.Session.Id] = DateTimeOffset.Now;
                     _tray.NotifyActionable("Séance bientôt",
-                        _schedulerOptions.CanLock(now)
-                            ? $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, PC bloqué jusqu'à {action.Session.EndsAt.ToLocalTime():HH:mm}."
-                            : $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, sans blocage.",
+                        !_schedulerOptions.CanLock(now) ? $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, sans blocage."
+                        : LockGate.Playable(null, null, PreparePolicy.ReadyUrl(_state.LoadPrepared(), action.Session.Id), null, _state.LoadReserveExercise(), false, DateTimeOffset.Now, ReserveMaxAge) is null
+                            ? $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, dès qu'elle est prête."
+                            : $"À {action.Session.StartsAt.ToLocalTime():HH:mm}, PC bloqué jusqu'à {action.Session.EndsAt.ToLocalTime():HH:mm}.",
                         () =>
                         {
                             if (PreparePolicy.ReadyUrl(_state.LoadPrepared(), action.Session.Id) is null) _ = CustomizeUpcomingSessionAsync(action.Session);
@@ -1251,18 +1187,12 @@ internal sealed class SessionRunner
     /// session absente du planning), l'appelant prévient le serveur et l'élève. Le PC n'est de toute façon jamais
     /// laissé verrouillé (garde-fous de <see cref="LockController"/>).</param>
     /// <param name="subject">Matière demandée, ajoutée aux prompts de construction de CE verrou.</param>
-    /// <param name="remoteWait">Verrou PARTAGE entre plusieurs PC (voir BeginSharedSessionAsync) : ce PC est
-    /// "follower", un AUTRE PC construit l'exercice — attend son URL au lieu de construire ou reprendre quoi que ce
-    /// soit localement. Priorité MAXIMALE (avant même une personnalisation ou une pré-construction locale) : si un
-    /// autre PC a déjà pris la main, ce PC doit le suivre, pas partir sur sa propre construction en parallèle.</param>
+    /// <param name="manual">Demande explicite de l'élève : l'attente éventuelle ne dépend pas des réglages automatiques.</param>
+    /// <param name="onWaiting">Aucune séance prête : le PC reste libre, la demande est prise en compte.</param>
     private async Task BeginSessionAsync(PlanSession session, string? resumeExerciseUrl = null,
         Action<LockSession>? onStarted = null, Action<Exception>? onFailed = null, string? subject = null,
-        Func<Task<string?>>? remoteWait = null, Action? onFree = null)
+        Action? onFree = null, bool manual = false, Action? onWaiting = null)
     {
-        // La séance du créneau déjà finie (préparée d'avance, faite avant l'heure) : ni verrou, ni bilan rouvert.
-        if (onStarted is null && onFailed is null && remoteWait is null && await AlreadyDoneAsync(session,
-                resumeExerciseUrl ?? _customizedForSession.GetValueOrDefault(session.Id) ?? PreparePolicy.ReadyUrl(_state.LoadPrepared(), session.Id)))
-            return;
         // Déjà verrouillé ou un démarrage en cours : un second appel ne doit RIEN toucher (ni bail, ni état) — avant, son échec rendait
         // dans son finally le bail du verrou en cours (même sessionId, même appareil : critique tour 2, M1).
         if (_lock.IsLocked || _starting)
@@ -1271,7 +1201,6 @@ internal sealed class SessionRunner
             return;
         }
         session = SessionDuration.Bounded(session);
-        var explicitUrl = resumeExerciseUrl; // demandé par l'appelant (lien du créneau, reprise) : gardé tel quel
         // Verrou facultatif : éteint, en panne ou perdu, la séance s'ouvre quand même, sans verrou et sans clic de plus.
         // Jamais plus de 30 minutes depuis le début de la séance, reprise comprise (le plafond vient de la séance bornée).
         var hardEnd = session.EndsAt; // fin d'origine, raccourcie par le bail : la séance libre ne la dépasse jamais
@@ -1320,37 +1249,35 @@ internal sealed class SessionRunner
         _starting = true;
         var leaseHeld = false; // bail du verrou unique (téléphone + PC) obtenu : à rendre à la fin
         CancellationTokenSource? heartbeat = null; // signe de vie au serveur pendant le verrou (revue sécurité tour 3, M5)
-        CancellationTokenSource? buildBeat = null; // signe de vie du créneau tant que ce PC écrit la séance sous verrou
         var lockRan = false; // le verrou a-t-il DÉJÀ tourné jusqu'au bout ? Une exception après ne veut pas dire « démarrage impossible »
         try
         {
-            // Priorité : verrou partagé (un AUTRE PC construit deja, voir remoteWait) > reprise explicite
-            // (paramètre) > personnalisation (notif de pré-construction cliquée, précisions ajoutées) >
-            // pré-construction silencieuse (prête ou encore en cours) > rien (construction normale, verrou direct
-            // sur claude.ai — créneau jamais annoncé à temps, voir OfferStart).
-            Func<Task<string?>>? pendingBuild = remoteWait;
-            if (pendingBuild is not null)
+            var planned = _plan?.AllSessions.Any(s => s.Id == session.Id) == true;
+            // « Bloqué = travail » : sans séance jouable, pas de verrou (voir LockGate).
+            var found = await FindPlayableAsync(session, resumeExerciseUrl, planned, subject);
+            if (found.Done)
             {
-                // Rien d'autre à faire : le follower attend, la pré-construction locale éventuelle (préavis passé
-                // AVANT de découvrir le verrou partagé) continue en tâche de fond mais n'est pas consommée ici.
+                _state.MarkHandled(session.Id, DateTimeOffset.Now);
+                return;
             }
-            else if (resumeExerciseUrl is null && _customizedForSession.Remove(session.Id, out var customUrl))
+            // La séance du créneau déjà finie (faite avant l'heure) : ni verrou, ni bilan rouvert.
+            if (onStarted is null && onFailed is null && await AlreadyDoneAsync(session, found.Url)) return;
+            if (LockGate.AtSlot(found.Url is not null, session.EndsAt - ServerNow()) != GateStep.Lock)
             {
-                resumeExerciseUrl = customUrl;
+                if (WaitForSession(session, subject, manual)) onWaiting?.Invoke();
+                else if (manual) onFailed?.Invoke(new InvalidOperationException("Aucune séance prête."));
+                return;
             }
-            else if (resumeExerciseUrl is null && _pendingBuildSession?.Id == session.Id && _pendingBuild is { } bg)
+            resumeExerciseUrl = found.Url!;
+            _waiting = null;
+            _customizedForSession.Remove(session.Id);
+            // La préparation d'un autre créneau continue ; celle de celui-ci n'a plus d'objet.
+            if (_pendingBuildSession?.Id == session.Id)
             {
-                if (bg.IsCompletedSuccessfully && bg.Result is { } readyUrl) resumeExerciseUrl = readyUrl;
-                else if (!bg.IsCompleted) pendingBuild = () => bg;
+                _pendingBuildSession = null;
+                _pendingBuild = null;
+                _pendingBuildCts?.Cancel();
             }
-            // Préparée d'avance (avant un redémarrage de l'app aussi) : ouverte directement, sans écran d'attente.
-            if (remoteWait is null) resumeExerciseUrl ??= PreparePolicy.ReadyUrl(_state.LoadPrepared(), session.Id);
-            if (resumeExerciseUrl is not null) pendingBuild = null;
-            // Une pré-construction lancée pour UNE AUTRE session (préavis en cours pendant une session à la demande) ne doit pas
-            // continuer en cachette : son exercice pourrait être pris pour celui-ci (WaitForBuiltExerciseAsync prend le plus récent).
-            if (_pendingBuildSession is { } other && other.Id != session.Id) _pendingBuildCts?.Cancel();
-            _pendingBuildSession = null;
-            _pendingBuild = null;
 
             var reserve = _state.LoadReserveExercise();
             var reserveUrl = reserve is not null && DateTimeOffset.Now - reserve.CachedAt < ReserveMaxAge ? reserve.ExerciseUrl : null;
@@ -1374,16 +1301,6 @@ internal sealed class SessionRunner
                 return;
             }
             hardEnd = lockSession.EndsAt;
-            var planned = _plan?.AllSessions.Any(s => s.Id == session.Id) == true;
-            // Téléphone et PC se bloquent en même temps : le créneau est réclamé AVANT d'écrire quoi que ce soit, jamais deux générations.
-            if (planned && remoteWait is null)
-            {
-                var claim = await Slots.ClaimAsync(_api, session.Id, _state.DeviceId, session.EndsAt);
-                var (url, wait) = SlotPolicy.ForLock(claim, explicitUrl, resumeExerciseUrl, pendingBuild is not null);
-                resumeExerciseUrl = url;
-                if (url is not null) pendingBuild = null;
-                else if (wait) pendingBuild = () => WaitForSlotUrlAsync(session.Id);
-            }
             _activeSharedLockSession = lockSession; // voir PcSyncAsync : permet à un AUTRE PC de nous libérer depuis l'extérieur
             _activeLockClock = lockClock;
             heartbeat = new CancellationTokenSource();
@@ -1397,12 +1314,9 @@ internal sealed class SessionRunner
             announced = onStarted is not null;
             if (onStarted is not null) onStarted(lockSession);
             else if (!WarnedJustNow(session.Id)) _tray.Notify("Séance de révision", $"PC bloqué jusqu'à {lockSession.EndsAt.ToLocalTime():HH:mm}.");
-            buildBeat = new CancellationTokenSource(SlotPolicy.LockBeatMax);
-            // Pas encore de séance : signe de vie tant que ce PC l'écrit, sinon le téléphone la réécrirait après 150 s.
-            if (planned && resumeExerciseUrl is null) _ = SlotHeartbeatAsync(session.Id, buildBeat.Token);
-            var end = await _lock.RunAsync(lockSession, WaitForBuiltExerciseAsync,
-                url => { buildBeat.Cancel(); OnExerciseReady(session with { EndsAt = lockSession.EndsAt }, url); }, _devEscape,
-                resumeExerciseUrl, pendingBuild, $"{_config.ServerUrl}/static/clawd/waiting", reserveUrl, subject: subject,
+            var end = await _lock.RunAsync(lockSession, resumeExerciseUrl,
+                url => OnExerciseReady(session with { EndsAt = lockSession.EndsAt }, url), _devEscape,
+                reserveUrl,
                 exerciseServerUrl: _config.ServerUrl,
                 // Séance jouée connectée : le serveur ne confirme la fin d'une séance de créneau que dans ce cas (nemo-https, tour 3, C2).
                 exerciseSignInToken: _config.Token,
@@ -1414,14 +1328,8 @@ internal sealed class SessionRunner
                 pausesRemaining: () => EmergencyExits.RemainingAsync(_api, _state, DateTimeOffset.Now),
                 checkStatus: id => SessionStatuses.GetAsync(_api, id),
                 clock: lockClock,
-                watchPendingPreview: WatchPendingPreview,
-                // Vrai créneau du planning : la construction est rattachée à CE créneau (prompt `slot`, attente du lien du créneau).
-                waitForSlotAsync: _plan?.AllSessions.Any(s => s.Id == session.Id) == true
-                    ? (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token)
-                    : null,
                 lockAuthorized: () => !authorityLost && _state.SessionLockOptIn,
-                onReleased: () => { heartbeat.Cancel(); buildBeat.Cancel(); },
-                cancelPendingBuild: () => _pendingBuildCts?.Cancel());
+                onReleased: () => heartbeat.Cancel(), subject: subject);
             lockRan = true;
 
             // Page impossible à afficher (WebView2) : plus de nouvel essai sous verrou, la séance s'ouvre sans verrou tout de suite.
@@ -1439,7 +1347,7 @@ internal sealed class SessionRunner
                 if (left > TimeSpan.FromMinutes(1))
                 {
                     _tray.Notify("Nemo", "Verrou levé : ta séance continue.");
-                    await RunFreeWindowAsync(BuildReason.FreeNormal, null, subject, SessionDuration.Clamp((int)Math.Ceiling(left.TotalMinutes)), onFailed: onFailed,
+                    await RunFreeWindowAsync(BuildReason.FreeNormal, resumeExerciseUrl, subject, SessionDuration.Clamp((int)Math.Ceiling(left.TotalMinutes)), onFailed: onFailed,
                         notAfter: ServerNow() + left);
                 }
             }
@@ -1483,7 +1391,6 @@ internal sealed class SessionRunner
             _activeLockClock = null;
             heartbeat?.Cancel();
             heartbeat?.Dispose();
-            buildBeat?.Cancel();
             if (leaseHeld) _ = LockLease.ReleaseAsync(_api, session.Id, _state.DeviceId); // fin, sortie ou abandon : on rend le bail
         }
     }
@@ -1491,7 +1398,7 @@ internal sealed class SessionRunner
     /// <summary>Cette séance est finie et le serveur la compte pour ce créneau (sa règle de durée comprise) : le créneau est fait partout.</summary>
     private async Task<bool> AlreadyDoneAsync(PlanSession session, string? exerciseUrl)
     {
-        if (_lock.IsLocked || _starting || SessionStatusPolicy.ExerciseIdOf(exerciseUrl) is not { } id) return false;
+        if (SessionStatusPolicy.ExerciseIdOf(exerciseUrl) is not { } id) return false;
         if ((await SessionStatuses.GetAsync(_api, id))?.Confirmed != true) return false;
         if (!Slots.ConfirmedDone(await Slots.DoneAsync(_api, session.Id, _state.DeviceId, id))) return false;
         Log.Info($"Session {session.Id} : sa séance est déjà finie — pas de verrou.");
@@ -1508,28 +1415,139 @@ internal sealed class SessionRunner
     /// telles quelles) : mieux vaut alors abandonner le verrou que montrer un contenu trop périmé.</summary>
     private static readonly TimeSpan ReserveMaxAge = TimeSpan.FromDays(7);
 
+    /// <summary>La séance jouable de ce créneau, maintenant (voir <see cref="LockGate.Playable"/>). <c>Done</c> : déjà faite ailleurs.</summary>
+    private async Task<(string? Url, bool Done)> FindPlayableAsync(PlanSession session, string? resume, bool planned, string? subject)
+    {
+        string? slot = null;
+        if (resume is null && planned)
+        {
+            var state = await Slots.GetAsync(_api, session.Id, _state.DeviceId);
+            if (state is null) _causes[session.Id] = "serveur Nemo injoignable";
+            var action = SlotPolicy.Decide(state);
+            if (action.Kind == SlotActionKind.Skip) return (null, true);
+            slot = action.Url;
+        }
+        var prepared = _customizedForSession.GetValueOrDefault(session.Id) ?? PreparePolicy.ReadyUrl(_state.LoadPrepared(), session.Id);
+        // Une matière demandée ou « Recommencer » : seulement une séance faite pour elle.
+        var fresh = subject is not null || session.Id.StartsWith("fresh-", StringComparison.Ordinal);
+        var unfinished = fresh || resume is not null || slot is not null || prepared is not null ? null : await UnfinishedSessionUrlAsync(CancellationToken.None);
+        var reserve = fresh ? null : _state.LoadReserveExercise();
+        var played = false;
+        if (resume is null && slot is null && prepared is null && unfinished is null && SessionStatusPolicy.ExerciseIdOf(reserve?.ExerciseUrl) is { } id)
+            played = (await SessionStatuses.GetAsync(_api, id))?.SinceCompletedMs is not null;
+        return (LockGate.Playable(resume, slot, prepared, unfinished, reserve, played, DateTimeOffset.Now, ReserveMaxAge), false);
+    }
+
+    private string Cause(string sessionId) =>
+        _pendingBuildSession?.Id == sessionId && _pendingBuild is { IsCompleted: false } ? "génération en cours"
+        : _causes.GetValueOrDefault(sessionId) ?? "aucune séance côté serveur";
+
+    /// <summary>Pas de séance à l'heure : PC libre, la préparation continue, on redemande à chaque tour.</summary>
+    private bool WaitForSession(PlanSession session, string? subject, bool manual)
+    {
+        if (_waiting?.Session.Id == session.Id) return true;
+        var slot = $"Créneau {session.Id} ({session.StartsAt.ToLocalTime():HH:mm}–{session.EndsAt.ToLocalTime():HH:mm})";
+        if (LockGate.AtSlot(false, session.EndsAt - ServerNow()) == GateStep.GiveUp)
+        {
+            Log.Warn($"{slot} : passé sans séance, trop peu de temps restant — cause : {Cause(session.Id)}.");
+            _state.MarkHandled(session.Id, DateTimeOffset.Now);
+            return false;
+        }
+        _waiting = new Waiting(session, subject, manual);
+        Log.Warn($"{slot} : séance pas prête à l'heure, PC libre — cause : {Cause(session.Id)}.");
+        _tray.Notify("Séance en préparation", "PC libre en attendant.");
+        StartBackgroundPreWarm(session, subject);
+        return true;
+    }
+
+    private async Task GateTickAsync()
+    {
+        if (_waiting is not { } waiting || _lock.IsLocked || _starting || _launching) return;
+        var session = waiting.Session;
+        // Verrou éteint ou suspendu, créneau traité ou retiré du planning : on n'attend plus.
+        var removed = !session.Id.StartsWith("fresh-", StringComparison.Ordinal) && _plan is { Reliable: true } && !_plan.AllSessions.Any(s => s.Id == session.Id);
+        if (!waiting.Manual && (removed || _state.Handled.Contains(session.Id) || !_schedulerOptions.CanLock(ServerNow())))
+        {
+            _waiting = null;
+            return;
+        }
+        _launching = true;
+        try
+        {
+            var planned = _plan?.AllSessions.Any(s => s.Id == session.Id) == true;
+            if (waiting.Url is null && session.EndsAt > ServerNow())
+            {
+                var found = await FindPlayableAsync(session, null, planned, waiting.Subject);
+                if (!ReferenceEquals(_waiting, waiting)) return;
+                if (found.Done)
+                {
+                    _waiting = null;
+                    _state.MarkHandled(session.Id, DateTimeOffset.Now);
+                    return;
+                }
+                waiting.Url = found.Url;
+            }
+            switch (LockGate.Waiting(waiting.Url is not null, waiting.NoticeAt, ServerNow(), session.EndsAt))
+            {
+                case GateStep.Announce:
+                    waiting.NoticeAt = ServerNow();
+                    _warnShown[session.Id] = DateTimeOffset.Now;
+                    Log.Warn($"Créneau {session.Id} : séance arrivée à {DateTime.Now:HH:mm}, blocage dans une minute.");
+                    _tray.Notify("Séance prête", "Blocage dans 1 minute.");
+                    var notice = new DispatcherTimer { Interval = LockGate.Notice };
+                    notice.Tick += (_, _) => { notice.Stop(); _ = Guarded(GateTickAsync, "Fin du préavis"); };
+                    notice.Start();
+                    break;
+                case GateStep.GiveUp:
+                    _waiting = null;
+                    _state.MarkHandled(session.Id, DateTimeOffset.Now);
+                    Log.Warn($"Créneau {session.Id} : passé sans séance — cause : {(waiting.Url is null ? Cause(session.Id) : "séance arrivée trop tard")}.");
+                    if (_pendingBuildSession?.Id == session.Id)
+                    {
+                        _pendingBuildSession = null;
+                        _pendingBuild = null;
+                        _pendingBuildCts?.Cancel();
+                    }
+                    break;
+                case GateStep.Lock:
+                    _launching = false;
+                    _waiting = null; // avant l'appel : jamais relancé en boucle, quoi qu'il arrive ensuite
+                    await BeginSessionAsync(session, resumeExerciseUrl: waiting.Url, subject: waiting.Subject, manual: waiting.Manual);
+                    break;
+                default:
+                    if (waiting.Url is null && (_pendingBuild is null or { IsCompleted: true })
+                        && PreparePolicy.ShouldPrepare(session, _state.LoadPrepared(), DateTimeOffset.Now))
+                        StartBackgroundPreWarm(session, waiting.Subject);
+                    break;
+            }
+        }
+        finally
+        {
+            _launching = false;
+        }
+    }
+
     /// <summary>La séance du prochain créneau, préparée dès que possible et sans rien montrer (voir <see cref="PreparePolicy"/>).</summary>
     private void PrepareNextSession(DateTimeOffset now)
     {
-        if (_lock.IsLocked || _starting || _launching || _pendingBuild is { IsCompleted: false }) return;
+        if (_lock.IsLocked || _starting || _launching || _waiting is not null || _pendingBuild is { IsCompleted: false }) return;
         if (PreparePolicy.Target(_plan, _planObtainedAt, now, _state.Handled, _schedulerOptions) is { } target
             && target.Id != _customizing && !_customizedForSession.ContainsKey(target.Id) // l'élève la précise lui-même : pas une seconde
             && PreparePolicy.ShouldPrepare(target, _state.LoadPrepared(), DateTimeOffset.Now))
             StartBackgroundPreWarm(target);
     }
 
-    private void StartBackgroundPreWarm(PlanSession session)
+    private void StartBackgroundPreWarm(PlanSession session, string? subject = null)
     {
         if (_pendingBuildSession?.Id == session.Id && _pendingBuild is { } running && (!running.IsCompleted || running is { IsCompletedSuccessfully: true, Result: not null })) return;
         if (PreparePolicy.ReadyUrl(_state.LoadPrepared(), session.Id) is not null) return; // déjà prête (même après un redémarrage)
         _pendingBuildCts?.Cancel();
 
-        _pendingPreviewText = "";
         _ledger.Upsert(new LedgerEntry(LedgerId(session), "scheduled", session.Id, session.Minutes, DateTimeOffset.Now, LedgerState.Running), DateTimeOffset.Now);
         var cts = new CancellationTokenSource(BackgroundBuildTimeout);
         _pendingBuildCts = cts;
         _pendingBuildSession = session;
-        var build = PreWarmForSlotAsync(session, cts.Token);
+        var build = PreWarmForSlotAsync(session, subject, cts.Token);
         _pendingBuild = build;
         // Toute fin (lien repris d'un autre appareil, créneau déjà fait, annulation, panne) referme la ligne du journal : aucune génération « en cours » ne reste d'une génération finie.
         _ = build.ContinueWith(t =>
@@ -1550,23 +1568,39 @@ internal sealed class SessionRunner
     /// publié ou main rendue) ; lien prêt = il le prend ; déjà faite = rien (créneau traité). Longtemps d'avance, un autre appareil qui
     /// génère ou un serveur muet = on repasse plus tard, jamais une seconde génération.
     /// </summary>
-    private async Task<string?> PreWarmForSlotAsync(PlanSession session, CancellationToken ct)
+    private async Task<string?> PreWarmForSlotAsync(PlanSession session, string? subject, CancellationToken ct)
     {
         var waitStart = DateTimeOffset.Now;
         var waiting = false;
+        var planned = _plan?.AllSessions.Any(s => s.Id == session.Id) == true;
         string? Ready(string url)
         {
+            _causes.Remove(session.Id);
+            // Gardée hors ligne tout de suite (pas sous verrou : le verrou la charge lui-même).
+            if (!_lock.IsLocked && !_starting) _ = Guarded(async () => { await CacheOfflineAsync(url); }, "Mise en cache de la séance");
             _state.SavePrepared(new PreparedSession(session.Id, url));
             _ledger.Upsert(new LedgerEntry(LedgerId(session), "scheduled", session.Id, session.Minutes, DateTimeOffset.Now, LedgerState.Published, url), DateTimeOffset.Now);
             return url;
         }
         while (!ct.IsCancellationRequested)
         {
-            var state = await Slots.ClaimAsync(_api, session.Id, _state.DeviceId, session.EndsAt);
+            // D'abord lire : le serveur prépare les séances à l'avance. Réclamer le créneau l'empêcherait d'écrire la sienne.
+            var state = planned ? await Slots.GetAsync(_api, session.Id, _state.DeviceId) : null;
             var action = SlotPolicy.Decide(state);
+            if (planned && action.Kind is not (SlotActionKind.Open or SlotActionKind.Skip))
+            {
+                if (LockGate.Preparation(false, session.StartsAt, ServerNow()) == PrepStep.Defer)
+                {
+                    _causes[session.Id] = state is null ? "serveur Nemo injoignable" : "aucune séance côté serveur";
+                    _state.SavePrepared(PreparePolicy.Deferred(session.Id, _state.LoadPrepared(), DateTimeOffset.Now));
+                    return null;
+                }
+                state = await Slots.ClaimAsync(_api, session.Id, _state.DeviceId, session.EndsAt);
+                action = SlotPolicy.Decide(state);
+            }
             if (action.Kind == SlotActionKind.Open)
             {
-                Log.Info($"Session {session.Id} : déjà préparée sur un autre appareil — reprise ici, pas de nouvelle génération.");
+                Log.Info($"Session {session.Id} : déjà préparée (serveur ou autre appareil) — reprise ici, pas de nouvelle génération.");
                 return Ready(action.Url!);
             }
             if (action.Kind == SlotActionKind.Skip)
@@ -1576,8 +1610,9 @@ internal sealed class SessionRunner
                 return null;
             }
             var early = session.StartsAt - ServerNow() > _schedulerOptions.WarnLead;
-            if (early && (state is null || action.Kind == SlotActionKind.Wait))
+            if (early && planned && (state is null || action.Kind == SlotActionKind.Wait))
             {
+                _causes[session.Id] = state is null ? "serveur Nemo injoignable" : "un autre appareil la prépare";
                 _state.SavePrepared(PreparePolicy.Deferred(session.Id, _state.LoadPrepared(), DateTimeOffset.Now));
                 return null;
             }
@@ -1585,12 +1620,13 @@ internal sealed class SessionRunner
             {
                 if (!waiting) Log.Info($"Session {session.Id} : {SlotPolicy.DeviceLabel(action.Device)} la prépare déjà — on attend son lien.");
                 waiting = true;
+                _causes[session.Id] = $"{SlotPolicy.DeviceLabel(action.Device)} la prépare encore";
                 try { await Task.Delay(SlotPolicy.WaitPoll, ct); } catch (OperationCanceledException) { return null; }
                 continue;
             }
             if (waiting) Log.Info($"Session {session.Id} : plus de nouvelles de l'autre appareil — la session se prépare ici.");
             var builder = state?.Role == "builder";
-            var url = await UnfinishedSessionUrlAsync(ct);
+            var url = subject is null && !session.Id.StartsWith("fresh-", StringComparison.Ordinal) ? await UnfinishedSessionUrlAsync(ct) : null;
             var background = new BackgroundBuilder();
             if (url is not null) Log.Info($"Session {session.Id} : séance pas finie reprise, pas de nouvelle génération.");
             else
@@ -1598,8 +1634,8 @@ internal sealed class SessionRunner
                 using var beat = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 if (builder) _ = SlotHeartbeatAsync(session.Id, beat.Token);
                 url = await background.BuildAsync(BuildReason.Scheduled, session.Minutes, session.EndsAt,
-                    (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token), ct, slot: session.Id,
-                    onPreview: OnPendingPreview, title: $"Séance de {session.StartsAt.ToLocalTime():HH:mm}");
+                    planned ? (since, onStatus, token) => WaitForSlotOrBuiltAsync(session.Id, since, onStatus, token) : WaitForBuiltExerciseAsync,
+                    ct, subject, slot: planned ? session.Id : null, title: $"Séance de {session.StartsAt.ToLocalTime():HH:mm}");
                 beat.Cancel();
             }
             if (url is not null) Ready(url);
@@ -1607,6 +1643,7 @@ internal sealed class SessionRunner
             {
                 // Annulée parce qu'autre chose a pris la main : pas un échec. Sinon (panne, ou trop longue) : nouvel essai plus tard.
                 var dropped = ct.IsCancellationRequested && _pendingBuildSession?.Id != session.Id;
+                if (!dropped) _causes[session.Id] = "génération en échec : " + Clip(background.LastFailure?.Detail ?? "aucune séance publiée", 200);
                 if (!dropped) _state.SavePrepared(PreparePolicy.Failed(session.Id, _state.LoadPrepared(), DateTimeOffset.Now));
                 if (!dropped) Log.Warn($"Session {session.Id} : préparation sans résultat ({background.LastFailure?.Detail ?? "aucune séance publiée"}).");
                 _ledger.Upsert(new LedgerEntry(LedgerId(session), "scheduled", session.Id, session.Minutes, DateTimeOffset.Now,
@@ -1733,21 +1770,6 @@ internal sealed class SessionRunner
             await Task.WhenAny(recent, Task.Delay(PollInterval, ct).ContinueWith(_ => { }, TaskScheduler.Default));
         }
         return await recent;
-    }
-
-    /// <summary>Verrou sur un créneau qu'un AUTRE appareil génère : attend son lien (null = promu, déjà faite, ou trop long : on construit ici).</summary>
-    private async Task<string?> WaitForSlotUrlAsync(string sessionId)
-    {
-        var start = DateTimeOffset.Now;
-        while (!SlotPolicy.WaitedTooLong(start, DateTimeOffset.Now))
-        {
-            var action = SlotPolicy.Decide(await Slots.ClaimAsync(_api, sessionId, _state.DeviceId));
-            if (action.Kind == SlotActionKind.Open) return action.Url;
-            if (action.Kind != SlotActionKind.Wait) return null;
-            await Task.Delay(SlotPolicy.WaitPoll);
-        }
-        Log.Warn($"Créneau partagé : {SlotPolicy.WaitMax.TotalMinutes:0} min sans lien de l'autre appareil pour {sessionId} — construction ici.");
-        return null;
     }
 
     /// <summary>

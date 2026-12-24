@@ -82,12 +82,15 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   Le préavis est réglé par `settings.warnLeadMinutes` du planning (`GET /api/plan/config`), **5 min par défaut**.
   Peu de notifications : un préavis et une fin, courts. « Verrouillé » ne répète pas un préavis qui vient de partir.
   L'ancienne indication « 2 min avant » est obsolète.
-- **Séance toujours prête** (23/12/2026, `PreparePolicy`, testé) : la séance du **prochain** créneau (au plus une d'avance, 36 h au plus) se prépare dès la fin du précédent,
-  au lancement ou au réveil, sans fenêtre, notification ni son. Une séance pas finie (`GET /api/sessions`, `toResume`) est reprise au lieu d'en écrire une. Le créneau est d'abord
-  réclamé au serveur : une seule génération, tous appareils confondus ; un autre appareil qui s'en charge ou un serveur muet = on repasse 5 min plus tard. Échec : nouvel essai
-  après 5 min, 20 min, 1 h puis 3 h, puis plus rien avant le préavis, le tout dans le budget d'appels du créneau. La séance prête est gardée (`PreparedSession`) et s'ouvre à l'heure
-  sans écran d'attente, même après un redémarrage.
-- **Séance déjà finie au créneau** (faite avant l’heure) : validée par le serveur, aucun verrou ni bilan rouvert ; pas validée, le verrou propose « Nouvelle série ».
+- **Bloqué = travail** (24/12/2026, `LockGate`, testé) : le verrou ne démarre que sur une séance jouable : reprise, créneau du serveur, séance préparée et gardée en cache,
+  séance pas finie, ou réserve en cache. **Rien n'est généré sous verrou** : ni fenêtre d'IA, ni ChatGPT, ni Claude. Sans séance à l'heure (aussi après la garde, la veille ou « Commencer ») :
+  le PC reste libre, on redemande au serveur à chaque tour (15 s) et la préparation continue en arrière-plan. Quand la séance arrive : préavis d'une minute puis verrou, s'il reste
+  au moins 10 minutes au créneau ; sinon rien. Le journal a une ligne WARN pour chaque étape : pas prête (avec la cause), arrivée, créneau passé sans séance.
+- **Séance toujours prête** (`PreparePolicy`, `LockGate.Preparation`) : pour le **prochain** créneau (36 h au plus), le PC prend d'abord la séance que le serveur prépare à l'avance
+  (`GET /api/slot`, redemandé toutes les 5 min) et la charge une fois hors écran pour la garder hors ligne. Toujours rien **3 h avant** : il réclame le créneau et la génère lui-même
+  (séance pas finie reprise, sinon OpenAI puis NVIDIA…, y compris après un refus de la vérification), dans le budget d'appels du créneau ; échec : nouvel essai après 5 min, 20 min, 1 h puis 3 h.
+  La page de l'assistant (ChatGPT, Claude) n'est plus jamais ouverte automatiquement : c'est un choix de l'élève, hors verrou.
+- **Séance déjà finie au créneau** (faite avant l’heure) : validée par le serveur, aucun verrou ni bilan rouvert.
 - **Sortie du verrou (15/11/2026, contrat commun web / PC / Android : nemo-https `docs/verrou-fin-confirmee.md`).** Le PC se libère
   à l'heure de fin, ou une fois la séance **finie et confirmée par le serveur** : tout de suite si elle finit dans les **30 dernières
   minutes**, sinon **5 min après** la fin (`ReleaseRule` : fini à T-60 → sortie à T-55 ; T-31 → T-26 ; T-30 ou T-5 → tout de suite). Avec le plafond local de 30 minutes, une fin confirmée libère donc immédiatement.
@@ -101,7 +104,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   le serveur (`Slots.ConfirmedDone`, `sinceConfirmedMs`). Ancien serveur (route absente) : jamais confirmé, verrou jusqu'à l'heure de fin.
   **Fin refusée** (raison définitive `arretee`, `trop-rapide`, `reponses-manquantes`, `confirmed: true` d'une autre séance, ou 12 réponses
   « en cours ») : `LockSession.OnServerRefused` — plus d'« en attente » ; avis « Séance non validée par le serveur : le PC reste verrouillé
-  jusqu'à HH:mm. » avec « Nouvelle série », redit par « Retour » ; la fin du créneau compte alors comme `SlotEnded` (ni « bravo », ni
+  jusqu'à HH:mm. » avec « Recommencer » (ou « Autre série » si la réserve n'a pas servi), redit par « Retour » ; la fin du créneau compte alors comme `SlotEnded` (ni « bravo », ni
   « fait partout »). Une nouvelle série finie relance la vérification. La page reçoit le même refus (`NEMO_LOCK.refused: { reason }` / `nemo:lock` `detail.refused`, `PageLockContract`, nemo-https `fix/verrou-refus-page`) :
   « Séance non validée : sortie à HH:MM » + raison courte, au lieu de « confirmation en attente » ; une nouvelle série finie l'efface. Avant (constat du 16/11/2026) : « Retour » ré-affichait
   « Fini : confirmation du serveur en attente… » jusqu'à la fin du créneau.
@@ -123,8 +126,8 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   fenêtre sur la conversation qui a construit la session, pour le débrief. Avant, la fenêtre se fermait au tick suivant
   (250 ms) et Claude s'ouvrait par-dessus : le bilan n'était jamais lu. Même chose pour « Réviser maintenant » (avec
   « Réitérer » en plus). Arrêter en cours de route (« Terminer maintenant ») ne déverrouille
-  pas tant que la session n'est pas allée à son terme une première fois : un bouton « Nouvelle série » relance la
-  construction avec Claude.
+  pas tant que la session n'est pas allée à son terme une première fois : un bouton « Recommencer » recharge la séance
+  (ou « Autre série » ouvre la réserve), sans rien générer.
 - **PC allumé ou réveillé pendant un créneau** (éteint ou en veille pendant le préavis, ou l'app vient de démarrer) :
   **il se verrouille aussitôt si l'option locale est activée** ; sinon la séance est simplement proposée. Claude construit
   alors la session sur l'écran de verrou, comme d'habitude. Un créneau à moins de 5 min de sa fin n'est pas rattrapé
@@ -226,19 +229,10 @@ nemo-https (serveur)                      nemo-pc (ce PC)
 - **Modèles de session** : session complète, revoir aujourd'hui ou approfondir, avec durée et matière facultative.
   Un écran d'attente accompagne la préparation ; « Voir l'assistant et préciser la demande » affiche la conversation.
   `GenerationView` montre le journal des actions réelles de l'assistant (plus de jeux : supprimés le 22/12/2026). La séance s'ouvre dès sa publication.
-  **Sous verrou** (18/11/2026), ce texte est aussi branché : pendant la construction lancée par le verrou, et pendant une pré-construction
-  native encore en cours à l'heure du créneau (`SessionRunner.WatchPendingPreview` → `LockController.AwaitPendingBuildAsync`).
-  Avant, seul le mode libre l'affichait : sous verrou, l'écran d'attente restait vide.
-  **L'écran d'attente se ferme à la réussite** (`WaitingGate`, testé) : lien obtenu, page de séance affichée ou fin du verrou le ferment, et une ligne du journal arrivée
-  après ne le rouvre pas.
-  **Bonne session, bon créneau** (18/11/2026) : sous verrou, la première construction d'un vrai créneau du planning est rattachée à CE créneau
-  (`slot` dans le prompt, attente du lien du créneau via `WaitForSlotOrBuiltAsync`) ; « Recommencer » et « Nouvelle série » restent sur la
-  dernière publication. L'attente d'une publication compare l'heure du serveur, plus celle du PC (`RecentExercisePolicy`, testée) : un PC en
+  **Sous verrou**, rien n'est généré : ni écran d'attente ni assistant (voir « Bloqué = travail »).
+  L'attente d'une publication compare l'heure du serveur, plus celle du PC (`RecentExercisePolicy`, testée) : un PC en
   avance ne manque plus sa session, un PC en retard ne prend plus celle d'un autre créneau.
-  **Pré-construction native** : une erreur passagère est retentée une fois (15 s) ; si elle échoue encore, la main revient au verrou, qui
-  construit à l'écran (journal des actions) au lieu de passer par une WebView2 cachée hors de l'écran. Le site de l'assistant reste utilisé
-  en arrière-plan seulement quand aucun fournisseur natif n'est connecté (ou choisi « Site seulement », voir ci-dessous).
-  Une pré-construction qui n'aboutit pas ne dit rien : elle est retentée plus tard (voir « Séance toujours prête »).
+  **Pré-construction native** : sans résultat, elle est retentée plus tard, toujours sans verrou (voir « Bloqué = travail »).
   **Cause réelle de l'échec en arrière-plan (constatée par `--test-prewarm`, 18/11/2026)** : le « plus petit modèle » retombait sur `gpt-5-mini`,
   refusé par un compte ChatGPT (Codex) — la construction échouait à chaque fois. Le catalogue du compte ne contient pas de « mini » mais des
   « Luna » : `ModelChoiceResolver.Smallest` les connaît maintenant, et sans correspondance OpenAI garde le modèle habituel (plus de nom inventé).
@@ -666,8 +660,8 @@ reprise après fermeture puisent dans le même). Dépensé : plus de constructio
 **Après une fermeture de l'app** (`GenerationLedgerStore` → `generations.json`, `GenerationResume`) : une pré-construction en cours pour un créneau encore à venir est reprise au démarrage suivant. Elle réclame d'abord le créneau au serveur,
 qui dit si la séance avait eu le temps d'être publiée : pas de doublon. Les générations plus anciennes sont classées « abandonnées ».
 
-**Ce qui n'est pas couvert** : un PC éteint ou en veille jusqu'au créneau (la séance se construit alors à l'écran au verrou, comme avant) ; un modèle trop faible qui n'arrive jamais à écrire une séance valide (l'échec est dit, pas contourné) ;
-le site de l'assistant, quand il sert de dernier repli, garde ses fragilités (commande MCP absente, outils refusés par les réglages de permissions de Claude).
+**Ce qui n'est pas couvert** : un PC éteint jusqu'au créneau sans séance côté serveur (il reste libre pendant qu'elle se prépare) ; un modèle trop faible qui n'arrive jamais à écrire une séance valide (l'échec est dit, pas contourné) ;
+le site de l'assistant, choisi à la main, garde ses fragilités (commande MCP absente, outils refusés par les réglages de permissions de Claude).
 
 ## Décors de fête (05/11/2026)
 
@@ -750,7 +744,6 @@ L'interface native suit celle du site (nemo-https, `public/static/interface/toke
   - **Erreurs en français** (`NemoPc.Core/Api/UserMessage.cs`, testé) : plus de `ex.Message` ni de « (401) » dans les notifications, l'attente de construction, Phiby ou les Réglages ; une phrase par cas (connexion, PC plus relié, serveur, droits, fichier) et le détail au journal.
   - **« séance » côté élève** partout (accueil « Commencer ma séance », « Prochaine séance », menu « Ma séance », notifications, verrou) ; « session » reste le mot du code.
   - **Premier lancement** : fenêtre « Relie ce PC à ton compte Nemo » où le code de liaison est l'action principale (il relie et enregistre d'un coup) ; adresse et jeton repliés sous « Avec un jeton ». Fermer sans relier demande confirmation. La fenêtre s'appelle « Réglages » une fois relié.
-  - **Sous verrou** : « Recommencer plus facile » après une série arrêtée (c'est ce que fait la reconstruction), « Ça bloque ? Relancer la préparation » au lieu de « Relancer », seulement après une minute d'attente ou une erreur.
   - **Panneau de Phiby** aux couleurs de l'interface unique (plat, trait fin, accent choisi, teintes douces par matière ; plus de rose ni d'ombres décalées) ; fournisseur, modèle et effort rangés sous « Avancé ». Fenêtre « Passer par ton compte ChatGPT » réécrite pour l'élève.
   - **Mise à jour impossible** : une phrase simple (« demande à ton parent… ») au lieu des consignes `gh` / `winget` / `scripts\install.ps1`, qui restent au journal et dans ce README.
   - Mineurs : confirmation destructive (« Supprimer », « Fermer ») avec le choix sûr en principal et l'action en rouge ; logo intact (plus de « ×4 » dans la bulle, le combo est dans sa pastille) ; fond uni sous la ligne de résultats de la couverture ; section « Distractions » (« Blocage des distractions ») au lieu de « Protection » ; textes des notifications du mode concentration concrets (« Jeux et réseaux sociaux bloqués… »).
@@ -797,7 +790,7 @@ Ils sont dans le cœur testé (`NemoPc.Core`) :
 - **Jamais de verrou sans page à afficher** : si la page de révision reste inaccessible (serveur en panne, hors ligne,
   WebView2 qui ne démarre pas en 20 s), le PC est libéré.
 - **Réserve hors ligne** : le PC tente de préparer et pré-visiter une session de secours de 20 min quand la réserve a plus d'un jour : d'abord sans IA (notions dues) ; l'IA seulement si la réserve manque, a été jouée ou a plus de 6 jours, une tentative par jour au plus (`ReservePolicy`). Une réserve jouée (le serveur le dit) est remplacée ; une page jamais chargée est remise en cache à la relecture suivante du planning, sans redemander la séance.
-  Une réserve de moins de **7 jours** peut servir si la construction échoue entièrement avant tout exercice affiché (`RefreshReserveExerciseAsync`, `ReserveMaxAge`).
+  Une réserve de moins de **7 jours**, pas encore jouée, sert de séance quand il n'y en a pas d'autre au créneau, et pour « Autre série » (`RefreshReserveExerciseAsync`, `ReserveMaxAge`).
   La finir pendant le verrou le lève, comme une séance du créneau.
   Elle est distincte de la session libre « en stock » de 36 h.
 - **Une coupure en pleine session ne la fait plus perdre** : la page pré-charge *toutes* les étapes du parcours
