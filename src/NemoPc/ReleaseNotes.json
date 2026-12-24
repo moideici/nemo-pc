@@ -1,5 +1,14 @@
 [
   {
+    "id": "2026-12-24-bloque-egale-travail",
+    "date": "2026-12-24",
+    "title": "Bloqué seulement pour travailler",
+    "highlights": [
+      { "icon": "●", "title": "Pas prête, pas bloqué", "text": "Sans séance, ton PC reste libre." },
+      { "icon": "●", "title": "Préavis", "text": "Quand elle arrive, tu as une minute." }
+    ]
+  },
+  {
     "id": "2026-12-23-seance-toujours-prete",
     "date": "2026-12-23",
     "title": "Ta séance est prête avant l'heure",

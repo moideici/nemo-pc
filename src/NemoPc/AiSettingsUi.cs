@@ -76,7 +76,7 @@ internal static class AiSettingsUi
         box.Children.Add(Ui.Hint(prefs.SiteOnly
             ? $"Tes séances passent toujours par la page de {Core.Assistants.AssistantSite.Current.Label} : c'est plus fragile (commande absente, outils refusés par les réglages de Claude, séance écrite mais jamais publiée). Choisis « Automatique » pour qu'elles se fassent toutes seules."
             : readyProviders.Count == 0
-                ? "Aucune IA n'est connectée : tes séances passent par le site de l'assistant, qui peut échouer sans prévenir. Connecte un fournisseur ci-dessous : la séance se prépare alors toute seule, sans page à l'écran."
+                ? "Aucune IA n'est connectée : connectes-en une pour préparer une séance quand le serveur n'en a pas."
                 : $"{(current is null ? "" : Short(current.Id) + " construit tes séances. ")}Séance programmée, préparation à l'avance, « revoir aujourd'hui » : tout se fait en arrière-plan, sans page à l'écran. Si ton IA échoue, Nemo essaie les autres, puis le site de l'assistant en dernier recours.", 0));
         var sound = new CheckBox { Content = "Son quand la séance est prête", IsChecked = prefs.ReadySound, Foreground = Charte.InkBrush, FontFamily = Charte.Body, Margin = new Thickness(0, 12, 0, 0) };
         sound.Click += (_, _) => AiRuntime.Update(p => p with { ReadySound = sound.IsChecked == true });

@@ -51,20 +51,10 @@ internal sealed class LockController
     private const int ConfirmMaxPending = 12;
 
     /// <param name="session">La session programmée (bornes du verrou).</param>
-    /// <param name="waitForBuiltExerciseAsync">Attend qu'un exercice/parcours ait été publié depuis l'instant
-    /// donné (poll du serveur nemo) ; renvoie son URL, ou null si annulé.</param>
     /// <param name="onExerciseReady">Appelé dès qu'un exercice devient l'exercice affiché (construit ou repris) —
     /// pour que l'appelant puisse le mémoriser (reprise après veille).</param>
-    /// <param name="resumeExerciseUrl">Si fourni, saute la phase de construction et verrouille directement dessus
-    /// (reprise d'une session interrompue).</param>
-    /// <param name="pendingBuild">Si fourni (et <paramref name="resumeExerciseUrl"/> absent), une construction a
-    /// déjà été lancée EN ARRIÈRE-PLAN avant le verrou (pré-construction ~5 min avant, voir SessionRunner) :
-    /// affiche <paramref name="waitingPageUrl"/> le temps de l'attendre, au lieu de (re)passer par claude.ai.
-    /// Si elle échoue/est annulée, repli sur la phase de construction normale.</param>
-    /// <param name="reserveExerciseUrl">Filet de secours hors ligne (voir SessionRunner.RefreshReserveExerciseAsync) :
-    /// utilisé SEULEMENT si la construction échoue totalement (page Claude injoignable dès le départ, ou aucun
-    /// exercice jamais publié) et qu'aucun exercice n'a encore été affiché — jamais à la place d'une construction
-    /// qui aboutit normalement.</param>
+    /// <param name="exerciseUrl">La séance jouable : le verrou ne démarre jamais sans elle, et rien n'est généré sous verrou.</param>
+    /// <param name="reserveExerciseUrl">La réserve en cache : si la page ne charge jamais, ou pour « Autre série ».</param>
     /// <param name="requestPause">Demande une pause d'urgence (sortie d'urgence du profil, comme sur Android : 5 min, 2 par jour,
     /// compteur du serveur, repli local — voir <c>EmergencyExits</c>) ; null = pas de bouton de pause. Le créneau ne s'allonge JAMAIS.</param>
     /// <param name="pausesRemaining">Pauses restantes aujourd'hui (serveur, sinon compteur local), pour le libellé du bouton.</param>
@@ -72,19 +62,13 @@ internal sealed class LockController
     /// compteur du serveur, repli local — voir <c>EmergencyExits</c>) ; null = pas de bouton de pause. Le créneau ne s'allonge JAMAIS.</param>
     /// <param name="pausesRemaining">Pauses restantes aujourd'hui (serveur, sinon compteur local), pour le libellé du bouton.</param>
     /// <param name="devEscape">Esc x3 déverrouille : mode développement uniquement.</param>
-    /// <param name="subject">Matière demandée (session lancée depuis /planning) : ajoutée à chaque prompt de
-    /// construction de CE verrou, « Réitérer » et « Nouvelle série » compris — l'élève reste sur sa matière.</param>
     public async Task<LockEnd> RunAsync(
         LockSession session,
-        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>> waitForBuiltExerciseAsync,
+        string exerciseUrl,
         Action<string> onExerciseReady,
         bool devEscape = false,
-        string? resumeExerciseUrl = null,
-        Func<Task<string?>>? pendingBuild = null,
-        string? waitingPageUrl = null,
         string? reserveExerciseUrl = null,
         Func<LockWindow, Task>? afterLoad = null,
-        string? subject = null,
         string? exerciseServerUrl = null,
         string? exerciseSignInToken = null,
         Action<LockWindow, string>? onExerciseLink = null,
@@ -93,9 +77,7 @@ internal sealed class LockController
         Func<Task<int>>? pausesRemaining = null,
         Func<string, Task<SessionStatus?>>? checkStatus = null,
         LockClock? clock = null,
-        Func<Action<string>, IDisposable>? watchPendingPreview = null,
-        Func<DateTimeOffset, Action<string?>, CancellationToken, Task<string?>>? waitForSlotAsync = null,
-        Func<bool>? lockAuthorized = null, Action? onReleased = null, Action? cancelPendingBuild = null)
+        Func<bool>? lockAuthorized = null, Action? onReleased = null, string? subject = null)
     {
         // Horloge du verrou : monotone (changer l'heure de Windows ne le raccourcit pas), ancrée sur l'heure du serveur si elle est connue.
         clock ??= new LockClock(DateTimeOffset.Now);
@@ -103,7 +85,6 @@ internal sealed class LockController
         CompletedExerciseId = null;
         if (IsLocked) throw new InvalidOperationException("Un verrou est déjà actif.");
         IsLocked = true;
-        ClaudeConversationUrl = null;
         ResultsShown = false;
         Log.Info($"Verrou démarré pour la session {session.Session.Id}, jusqu'à {session.EndsAt.ToLocalTime():HH:mm:ss}.");
 
@@ -111,16 +92,14 @@ internal sealed class LockController
         main.SetLockEnd(session.EndsAt); // le lecteur de séance affiche le temps restant réel (PageLockContract)
         main.HomeRequested += () => onHomeRequested?.Invoke();
         if (onExerciseLink is not null) main.ExerciseOpenRequested += url => onExerciseLink(main, url);
-        var initialHost = resumeExerciseUrl is not null ? new Uri(resumeExerciseUrl).Host
-            : pendingBuild is not null && waitingPageUrl is not null ? new Uri(waitingPageUrl).Host
-            : main.Assistant.Host;
+        var initialHost = new Uri(exerciseUrl).Host;
         var covers = new List<CoverWindow>();
         var done = new TaskCompletionSource<LockEnd>();
-        var buildPhaseCts = new CancellationTokenSource();
-        CancellationTokenSource? activeBuild = null;
         var exerciseShown = false;
         var triedReserve = false;
-        string? reserveId = null; // réserve ouverte par CE verrou : sa fin compte (voir Counts)
+        var loadedOnce = false;
+        // La réserve ouverte par CE verrou : sa fin ne compte que si elle a lieu pendant lui (voir Counts).
+        string? reserveId = exerciseUrl == reserveExerciseUrl ? SessionStatusPolicy.ExerciseIdOf(reserveExerciseUrl) : null;
 
         var unreachableNotice = false;
         var unreachableTries = 0;
@@ -138,28 +117,18 @@ internal sealed class LockController
             onExerciseReady(url);
         }
 
-        /// <summary>Retient la conversation Claude qui vient de construire la session (la page est encore claude.ai,
-        /// juste avant de basculer sur l'exercice) : c'est celle qu'on rouvrira à la fin.</summary>
-        void RememberConversation()
+        // La réserve en cache : une seule fois par verrou.
+        bool TryOpenReserve()
         {
-            if (main.Assistant.ConversationUrl(main.CurrentUrl) is { } conversation) ClaudeConversationUrl = conversation;
-        }
-
-        /// <summary>Bascule sur la réserve hors ligne si la construction échoue totalement — jamais si un exercice
-        /// a déjà été affiché une fois (un incident réseau après coup est déjà couvert par le service worker de
-        /// nemo-https, pas par la réserve), et une seule fois par verrou (pas de boucle si la réserve elle-même
-        /// est injoignable).</summary>
-        bool TryFallbackToReserve()
-        {
-            if (reserveExerciseUrl is null || triedReserve || exerciseShown || done.Task.IsCompleted) return false;
+            if (reserveExerciseUrl is null || triedReserve || reserveId is not null || done.Task.IsCompleted) return false;
             triedReserve = true;
             reserveId = SessionStatusPolicy.ExerciseIdOf(reserveExerciseUrl);
-            Log.Warn("Construction impossible : repli sur la réserve hors ligne.");
             OnReady(reserveExerciseUrl);
             main.SetAllowedHost(new Uri(reserveExerciseUrl).Host);
             _ = NavigateAndWaitLoadedAsync(reserveExerciseUrl);
             return true;
         }
+        string AgainLabel() => reserveExerciseUrl is not null && !triedReserve && reserveId is null ? "Autre série" : "Recommencer";
 
         // Jeux et programmes qui tournent « à vie » derrière le verrou : fermés (voir HogWatchdog).
         var hogs = new NemoPc.Focus.HogWatchdog();
@@ -207,11 +176,11 @@ internal sealed class LockController
             // Fin refusée par le serveur : on redit le refus (avant : « confirmation en attente… », faux, ou « Série pas finie »).
             if (session.Refused)
             {
-                main.ShowNotice(ReleaseRule.RefusedLabel(session.EndsAt), "Nouvelle série", offerFinish: false);
+                main.ShowNotice(ReleaseRule.RefusedLabel(session.EndsAt), AgainLabel(), offerFinish: false);
                 return;
             }
             Log.Info("« Retour à Claude » pendant le verrou : la session n'est pas finie, le verrou continue.");
-            main.ShowNotice($"Série pas finie : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}. Trop dur ? Tu peux recommencer plus facile.", "Recommencer plus facile", offerFinish: false);
+            main.ShowNotice($"Série pas finie : PC bloqué jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", AgainLabel(), offerFinish: false);
         };
         Action onFinish = End;
 
@@ -219,7 +188,6 @@ internal sealed class LockController
         {
             if (done.Task.IsCompleted) return;
             onReleased?.Invoke();
-            buildPhaseCts.Cancel();
             hogs.Dispose();
             tick.Stop();
             focus.Stop();
@@ -243,7 +211,6 @@ internal sealed class LockController
         {
             if (done.Task.IsCompleted) return;
             onReleased?.Invoke();
-            buildPhaseCts.Cancel();
             hogs.Dispose();
             tick.Stop();
             focus.Stop();
@@ -272,13 +239,12 @@ internal sealed class LockController
                 LockEnd.SlotEnded => $"Créneau terminé : tu peux sortir. « Retour à {main.Assistant.Label} » quand tu veux.",
                 _ => $"Séance terminée — bravo ! Lis ton bilan, puis « Retour à {main.Assistant.Label} » pour le débrief."
             });
-            var claudeUrl = ClaudeConversationUrl ?? main.Assistant.NewChatUrl;
+            var claudeUrl = main.Assistant.NewChatUrl;
             var gone = false;
             void Back()
             {
                 if (gone) return;
                 gone = true;
-                Log.Info(ClaudeConversationUrl is null ? "Retour à Claude : nouvelle conversation." : "Retour à Claude : conversation de la session.");
                 main.GoToClaude(claudeUrl);
             }
             onBack = Back;
@@ -487,197 +453,11 @@ internal sealed class LockController
             }
         }
 
-        var onRestart = () => { }; // réassigné selon la phase (item 3) : relancer la construction, ou Réitérer/Nouvelle série
-
-        async Task EnterBuildPhaseAsync(BuildReason reason, bool forceSite = false, string? prefer = null, AssistantSite? site = null)
+        // « Recommencer » : la réserve si elle n'a pas servi, sinon la même séance rechargée. Aucune génération sous verrou.
+        void Again()
         {
-            if (done.Task.IsCompleted) return;
-            activeBuild?.Cancel();
-            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(buildPhaseCts.Token);
-            activeBuild = attempt;
-            try
-            {
-                onRestart = () => _ = EnterBuildPhaseAsync(reason); // "ça n'avance pas, relancer" pendant CETTE construction
-                var since = DateTimeOffset.Now;
-                // Première construction d'un vrai créneau : rattachée à ce créneau (le serveur ne prend que SON lien, pas la dernière
-                // publication venue d'ailleurs). Pas pour « Recommencer »/« Nouvelle série » : le créneau a déjà un lien, il faut une nouvelle séance.
-                var slotBound = reason == BuildReason.Scheduled && waitForSlotAsync is not null;
-                var waitForBuilt = slotBound ? waitForSlotAsync! : waitForBuiltExerciseAsync;
-                var prompt = ClaudeBuildPrompt.BuildPromptText(reason, session.Session.Minutes, session.EndsAt, subject, slot: slotBound ? session.Session.Id : null);
-                string? url = null;
-
-                // Fournisseur natif choisi et prêt : le modèle construit la session sans le site de l'assistant (aucune page claude.ai à l'écran).
-                // S'il échoue, on retombe tout de suite sur le site : le PC ne reste jamais devant un écran d'attente pour rien.
-                using var native = forceSite ? null : NativeBuildRun.TryStart(prompt, background: false, slot: slotBound ? session.Session.Id : null, title: $"Séance de {session.Session.StartsAt.ToLocalTime():HH:mm}", prefer: prefer);
-
-                // « Changer de fournisseur » : arrête proprement la construction (rien de publié à moitié, pas de doublon), puis relance la même séance (même créneau) avec l'autre.
-                var switching = false;
-                Action<string> onSwitch = id =>
-                {
-                    if (switching || AiProviders.Find(id) is not { } target) return;
-                    switching = true;
-                    _ = SwitchAsync(target);
-                };
-                async Task SwitchAsync(ProviderInfo target)
-                {
-                    if (native is not null && await ProviderSwitch.StopAsync(native, () => NativeBuildRun.ProbeAsync(waitForBuilt, since)) is { Kind: SwitchKind.AlreadyPublished })
-                    {
-                        switching = false; // la séance existe : le suivi en cours l'ouvre, rien à relancer
-                        return;
-                    }
-                    if (done.Task.IsCompleted) return;
-                    // Sous verrou seul Claude (site) peut s'ouvrir : la liste ne propose pas ChatGPT (site) dans ce cas.
-                    _ = EnterBuildPhaseAsync(reason, forceSite: !target.IsNative, prefer: target.IsNative ? target.Id : null, site: target.Id == AiProviders.ChatGptWeb ? AssistantSite.ChatGpt : AssistantSite.Claude);
-                }
-                main.ProviderSwitchRequested += onSwitch;
-                using var switchHook = new Unsubscribe(() => main.ProviderSwitchRequested -= onSwitch);
-                if (native is null) main.SetGenerationSource(() => (main.Assistant.Id == AssistantSite.ChatGpt.Id ? AiProviders.ChatGptWeb : AiProviders.ClaudeWeb, main.Assistant.Label));
-                if (native is not null)
-                {
-                    var ticket = main.ShowGenerationWaiting();
-                    main.SetGenerationSource(() => (native.ProviderId, native.ShortLabel));
-                    // Le texte que le modèle écrit s'affiche en direct derrière l'écran d'attente (avant, rien n'était branché sous verrou).
-                    native.PreviewChanged += text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => main.PreviewGeneration(ticket, text));
-                    using var nativeProgress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), label: native.ProviderLabel);
-                    using var linked = native.LinkTo(attempt.Token);
-                    try
-                    {
-                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, nativeProgress.ReportStatus, native.OrPublished(waitForBuilt), linked.Token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        if (attempt.IsCancellationRequested) return; // fin de créneau pendant la construction
-                    }
-                    if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
-                    if (url is null)
-                    {
-                        Log.Warn("Construction native sans résultat : repli sur le site de l'assistant.");
-                        main.HideGenerationWaiting();
-                    }
-                }
-
-                BuildProgressNotice? progress = null;
-                if (url is null)
-                {
-                    main.HideGenerationWaiting(); // l'aperçu d'une pré-construction native échouée ne doit pas recouvrir le site
-                    // Repli par le site : toujours Claude (le connecteur Nemo y marche, y compris en offre gratuite ; sur ChatGPT gratuit il est indisponible).
-                    var siteChoice = forceSite ? site ?? AssistantSite.Claude : AssistantSite.Claude;
-                    if ((native is not null || forceSite) && main.Assistant.Id != siteChoice.Id) main.UseAssistant(siteChoice);
-                    main.SetGenerationSource(() => (main.Assistant.Id == AssistantSite.ChatGpt.Id ? AiProviders.ChatGptWeb : AiProviders.ClaudeWeb, main.Assistant.Label));
-                    main.SetAllowedHost(main.Assistant.Host);
-                    main.ShowNotice($"{(native?.Failure is { } nativeFailure ? $"{native.ProviderLabel} : {nativeFailure.Brief}. " : "")}Ouverture de {main.Assistant.Label} pour préparer ta séance…", null, false);
-                    since = DateTimeOffset.Now;
-                    await NavigateAndWaitLoadedAsync(main.Assistant.NewChatUrl);
-                    if (done.Task.IsCompleted || attempt.IsCancellationRequested) return;
-
-                    var pick = ModelSettings.PickFor(main.Assistant, background: false);
-                    _ = main.RunScriptAsync(ClaudeBuildPrompt.FillComposerScript(main.Assistant.Adapt(prompt), pick));
-                    ModelSettings.ReportLater(main, pick, "session verrouillée");
-
-                    progress = new BuildProgressNotice((text, retry) => main.ShowNotice(text, retry, false), main.Assistant);
-                    try
-                    {
-                        url = await main.WaitForExerciseAsync(exerciseServerUrl, since, progress.ReportStatus, waitForBuilt, attempt.Token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        progress.Dispose();
-                        return; // fin de créneau pendant la construction : End() a déjà été déclenché par le tick
-                    }
-                    if (done.Task.IsCompleted || attempt.IsCancellationRequested) { progress.Dispose(); return; }
-                    if (url is null)
-                    {
-                        progress.Dispose();
-                        TryFallbackToReserve(); // rien n'a jamais pu être publié : le bouton "Relancer" reste sinon la seule option
-                        return;
-                    }
-                }
-
-                // Arrete le minuteur AVANT d'effacer le bandeau (pas apres, via le `using` en fin de methode) :
-                // sinon une derniere estampille toutes les 5 s pouvait retomber PENDANT le long
-                // NavigateAndWaitLoadedAsync ci-dessous (jusqu'a NavigationTimeout = 15 s) et reecrire "Claude
-                // prepare ta session… (m:ss)" PAR-DESSUS le bandeau tout juste vide — plus rien ne l'effacait
-                // ensuite, l'exercice restait fige derriere un bandeau perime alors qu'il etait deja pret et
-                // utilisable (constate en pratique : capture d'ecran montrant l'exercice charge sous le bandeau).
-                progress?.Dispose();
-                main.HideGenerationWaiting();
-                main.ShowNotice("", null, false);
-                RememberConversation();
-                OnReady(url);
-                main.SetAllowedHost(new Uri(url).Host);
-                await NavigateAndWaitLoadedAsync(url);
-            }
-            finally
-            {
-                if (ReferenceEquals(activeBuild, attempt)) activeBuild = null;
-            }
-        }
-
-        async Task AwaitPendingBuildAsync(Func<Task<string?>> pending)
-        {
-            if (done.Task.IsCompleted || waitingPageUrl is null) return;
-            // Contrairement à EnterBuildPhaseAsync (bouton "Relancer" visible dès le départ), cette construction
-            // démarrée AVANT le verrou (pré-construction silencieuse, voir SessionRunner.StartBackgroundPreWarm)
-            // n'offrait ICI aucun recours si elle restait bloquée sans jamais lever d'exception ni s'annuler
-            // (le seul filet, BackgroundBuildTimeout dans SessionRunner, est de 20 min) — constaté en pratique :
-            // écran d'attente figé, aucun bouton, rien à faire d'autre qu'attendre. `abandoned` évite qu'un
-            // résultat tardif de CETTE construction (si elle finit par aboutir après coup) n'écrase la
-            // construction fraîche démarrée par le clic sur "Relancer".
-            var abandoned = false;
-            onRestart = () =>
-            {
-                abandoned = true;
-                cancelPendingBuild?.Invoke(); // sinon les deux constructions tournaient et la première était jetée
-                _ = EnterBuildPhaseAsync(BuildReason.Scheduled);
-            };
-            main.SetAllowedHost(new Uri(waitingPageUrl).Host);
-            main.ShowNotice("Ta séance se prépare en arrière-plan…", BuildProgressNotice.RetryLabel, false);
-            await NavigateAndWaitLoadedAsync(waitingPageUrl);
-            if (done.Task.IsCompleted) return;
-
-            // Pré-construction native en cours : dès que le modèle écrit, l'écran d'attente avec le texte en direct remplace la page d'attente.
-            Action<string> switchProvider = id =>
-            {
-                if (done.Task.IsCompleted || abandoned || AiProviders.Find(id) is not { } target) return;
-                abandoned = true;
-                cancelPendingBuild?.Invoke(); // la pré-construction s'arrête (son annulation passe par le même chemin propre) avant la relance
-                _ = EnterBuildPhaseAsync(BuildReason.Scheduled, forceSite: !target.IsNative, prefer: target.IsNative ? target.Id : null, site: target.Id == AiProviders.ChatGptWeb ? AssistantSite.ChatGpt : AssistantSite.Claude);
-            };
-            main.ProviderSwitchRequested += switchProvider;
-            // Les lignes du journal arrivent par BeginInvoke, parfois après la publication : la fenêtre les refuse dès la réussite (ticket fermé).
-            var ticket = main.ExpectGeneration();
-            using var previewWatch = watchPendingPreview?.Invoke(text => main.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
-            {
-                if (!done.Task.IsCompleted && !abandoned) main.PreviewGeneration(ticket, text);
-            }));
-
-            string? url;
-            try
-            {
-                url = await pending();
-            }
-            // Y COMPRIS OperationCanceledException (délai de 20 min dépassé, voir BackgroundBuildTimeout dans
-            // SessionRunner) : documenté plus haut ("si elle échoue/est annulée, repli sur la construction
-            // normale"), mais l'exclure ici laissait l'exception partir dans le vide (tâche jamais attendue) —
-            // l'écran d'attente restait bloqué indéfiniment, sans le bouton "Relancer" de la construction normale.
-            catch (Exception ex)
-            {
-                Log.Warn("Construction en arrière-plan en échec, repli sur la construction normale : " + ex.Message);
-                url = null;
-            }
-            main.ProviderSwitchRequested -= switchProvider;
-            if (done.Task.IsCompleted || abandoned) return;
-            if (url is null)
-            {
-                _ = EnterBuildPhaseAsync(BuildReason.Scheduled); // pas de construction prête : comportement normal
-                return;
-            }
-
-            main.HideGenerationWaiting();
-            main.ShowNotice("", null, false);
-            OnReady(url);
-            main.SetAllowedHost(new Uri(url).Host);
-            await NavigateAndWaitLoadedAsync(url);
+            if (done.Task.IsCompleted || TryOpenReserve()) return;
+            _ = NavigateAndWaitLoadedAsync(main.CurrentUrl ?? exerciseUrl);
         }
 
         // Les minuteurs partent AVANT tout le reste : quoi qu'il arrive ensuite (WebView2 qui traîne, page qui
@@ -748,19 +528,17 @@ internal sealed class LockController
             {
                 if (result.Completed == false)
                 {
-                    onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
-                    main.ShowNotice($"Série arrêtée avant la fin : le PC reste verrouillé jusqu'à {session.EndsAt.ToLocalTime():HH:mm}. Trop dur ? Recommence plus facile, sur les mêmes notions.", "Recommencer plus facile", offerFinish: false);
+                    main.ShowNotice($"Série arrêtée : PC bloqué jusqu'à {session.EndsAt.ToLocalTime():HH:mm}.", AgainLabel(), offerFinish: false);
                 }
                 return;
             }
             CompletedExerciseId = shown;
-            onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
             main.SetLockEnd(session.EndsAt); // nouvelle fin annoncée : la page oublie un refus précédent, la vérification repart
             _ = ConfirmWithServerAsync(shown);
         }
         // L'exercice REPRIS après un redémarrage de l'app est celui de CE créneau, même s'il a été publié avant le nouveau « début » du verrou (StartedAt repart à
         // l'heure du redémarrage) : il compte donc sans la condition de date de publication de SessionStatusPolicy.Releases.
-        var resumedId = SessionStatusPolicy.ExerciseIdOf(resumeExerciseUrl);
+        var resumedId = reserveId is null ? SessionStatusPolicy.ExerciseIdOf(exerciseUrl) : null;
         bool Counts(SessionStatus? status, string exerciseId) =>
             SessionStatusPolicy.Releases(status, exerciseId, session.Session.Id, session.StartedAt)
             || (resumedId is not null && exerciseId == resumedId && status is { Confirmed: true, SinceCompletedMs: not null } && status.ExerciseId == exerciseId)
@@ -790,7 +568,7 @@ internal sealed class LockController
                         Log.Warn($"Séance {exerciseId} non confirmée par le serveur ({status.Reason ?? "pas la séance de ce verrou"}) : le PC reste verrouillé jusqu'à l'heure de fin.");
                         session.OnServerRefused(); // plus d'« en attente » : ni dans la barre, ni par « Retour », ni comme séance faite à la fin
                         shownExitLabel = null;
-                        main.ShowNotice(ReleaseRule.RefusedLabel(session.EndsAt), "Nouvelle série", offerFinish: false);
+                        main.ShowNotice(ReleaseRule.RefusedLabel(session.EndsAt), AgainLabel(), offerFinish: false);
                         main.SetLockEnd(session.EndsAt, null, new PageLockContract.Refusal(status.Reason)); // la page dit le même refus (refused:{reason})
                         return;
                     }
@@ -845,8 +623,7 @@ internal sealed class LockController
             }
             else if (status is { Finished: true, Confirmed: not true })
             {
-                onRestart = () => _ = EnterBuildPhaseAsync(BuildReason.EarlyStopRestart);
-                main.ShowNotice("Cette séance est terminée mais pas validée : fais-en une autre.", "Nouvelle série", offerFinish: false);
+                main.ShowNotice("Séance terminée mais pas validée.", AgainLabel(), offerFinish: false);
             }
         }
         main.ExitLabelReceived += label => { pageExitLabel = label; pageExitAt = Now(); };
@@ -856,7 +633,7 @@ internal sealed class LockController
             main.PauseRequested += OnPauseRequested;
             if (pausesRemaining is not null) _ = LoadPausesLeftAsync();
         }
-        main.RestartRequested += () => onRestart();
+        main.RestartRequested += Again;
         main.FinishRequested += () => onFinish();
         main.BackToClaudeRequested += () => onBack();
 
@@ -894,6 +671,7 @@ internal sealed class LockController
         };
         main.PageLoaded += () =>
         {
+            loadedOnce = true;
             session.OnPageReachable();
             // Toute page chargée refait le plan : exercice -> 2e fenêtre (outils ou documents) ; attente, assistant -> couverture.
             ApplyDualPlan();
@@ -905,7 +683,7 @@ internal sealed class LockController
         };
         main.LoadFailed += () =>
         {
-            if (TryFallbackToReserve()) return;
+            if (!loadedOnce && TryOpenReserve()) return;
             // Coupure réseau : le verrou TIENT toujours (rapport M12 : avant, couper le réseau avant le créneau libérait le PC en ~12 s),
             // exercice affiché ou non ; on réessaie (5 s, puis jusqu'à 30 s), la réserve hors ligne a déjà été tentée, la pause d'urgence
             // reste disponible et l'heure de fin libère de toute façon.
@@ -972,20 +750,9 @@ internal sealed class LockController
         }
 
         if (done.Task.IsCompleted) return await done.Task;
-        if (resumeExerciseUrl is not null)
-        {
-            OnReady(resumeExerciseUrl);
-            main.Navigate(resumeExerciseUrl);
-            _ = CheckResumedAsync();
-        }
-        else if (pendingBuild is not null)
-        {
-            _ = AwaitPendingBuildAsync(pendingBuild);
-        }
-        else
-        {
-            _ = EnterBuildPhaseAsync(BuildReason.Scheduled);
-        }
+        OnReady(exerciseUrl);
+        main.Navigate(exerciseUrl);
+        _ = CheckResumedAsync();
         if (afterLoad is not null) _ = afterLoad(main);
 
         return await done.Task;

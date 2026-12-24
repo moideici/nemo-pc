@@ -181,7 +181,7 @@ public static class BuildRetryPolicy
                     ? new RetryDecision(RetryAction.RetrySame, TimeSpan.FromSeconds(2), Why: "le modèle n'a pas publié : nouvel essai à neuf")
                     : new RetryDecision(RetryAction.NextProvider, Why: "le modèle n'a pas publié");
             case BuildFailureKind.Refused:
-                return new RetryDecision(RetryAction.Abort, Why: "séance refusée après correction");
+                return new RetryDecision(RetryAction.NextProvider, Why: "séance refusée après correction");
             case BuildFailureKind.NemoUnreachable:
                 if (IsDnsFailure(failure.Detail)) return new RetryDecision(RetryAction.Abort, Why: "adresse du serveur Nemo introuvable");
                 return triesAtProvider < 4

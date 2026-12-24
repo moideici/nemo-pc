@@ -43,7 +43,7 @@ public static class NativePolicy
         var chain = Chain(prefs, isReady);
         if (chain.Count == 0)
             return new NativeAdvice(AdviceKind.NoProvider, "Nemo n'a pas d'IA connectée",
-                "Tes séances passent par le site de ton assistant : ça peut échouer sans prévenir (commande absente, outils refusés, séance jamais publiée). Connecte OpenAI, Claude (clé d'API) ou Gemini dans Réglages → IA et comptes : la séance se prépare alors toute seule, en arrière-plan.");
+                "Connecte OpenAI, Claude (clé d'API) ou Gemini dans Réglages → IA et comptes : Nemo pourra préparer ta séance si le serveur n'en a pas.");
         if (AiProviders.Find(prefs.SessionProvider) is { IsNative: true } chosen && chain[0] != chosen.Id)
             return new NativeAdvice(AdviceKind.ChosenNotReady, $"{Short(chosen.Id)} n'est plus connecté",
                 $"Ta séance est préparée par {Short(chain[0])} à la place. Reconnecte {Short(chosen.Id)} dans Réglages → IA et comptes pour le retrouver.");

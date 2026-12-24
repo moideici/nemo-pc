@@ -35,24 +35,6 @@ public class SharedSlotsTests
         new("s1", role, url, done, null, building is null ? null : new SlotBuilding(building, false));
 
     [Fact]
-    public void Les_deux_bloques_une_seule_seance()
-    {
-        const string slot = "https://nemo.test/exercise/0123456789abcdef", local = "https://nemo.test/exercise/fedcba9876543210";
-        var ready = State("ready", slot);
-        var waiter = State("waiter", building: "phone");
-        // La séance du créneau passe avant celle gardée sur le PC ; un lien demandé explicitement reste.
-        Assert.Equal((slot, false), SlotPolicy.ForLock(ready, null, local, false));
-        Assert.Equal((local, false), SlotPolicy.ForLock(ready, local, local, false));
-        // Le téléphone l'écrit : attendre, ne rien générer (sauf si une préparation de ce PC suit déjà, ou s'il a la sienne).
-        Assert.Equal(((string?)null, true), SlotPolicy.ForLock(waiter, null, null, false));
-        Assert.Equal(((string?)null, false), SlotPolicy.ForLock(waiter, null, null, true));
-        Assert.Equal((local, false), SlotPolicy.ForLock(waiter, null, local, false));
-        // Personne (ou serveur muet) : ce PC l'écrit, téléphone éteint ou non.
-        Assert.Equal(((string?)null, false), SlotPolicy.ForLock(State("builder"), null, null, false));
-        Assert.Equal(((string?)null, false), SlotPolicy.ForLock(null, null, null, false));
-    }
-
-    [Fact]
     public void Un_seul_appareil_genere_les_autres_ouvrent_son_lien()
     {
         Assert.Equal(SlotActionKind.Build, SlotPolicy.Decide(State("builder")).Kind);
