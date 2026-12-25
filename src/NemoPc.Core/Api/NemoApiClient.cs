@@ -333,6 +333,10 @@ public sealed class NemoApiClient : IGenerationLeaseClient, IGenerationJobsApi
     public Task<SlotResponse> ClaimSlotAsync(string sessionId, string deviceId, CancellationToken ct = default, DateTimeOffset? endsAt = null) =>
         SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/claim") { Content = JsonContent.Create(new { sessionId, deviceId, device = "pc", endsAt = endsAt?.ToUniversalTime().ToString("O") }) }, Plan.Json, ct);
 
+    /// <summary>Demande au serveur de préparer la séance du créneau (idempotent : prête ou déjà en route, rien de nouveau).</summary>
+    public Task<SlotPreparation> PrepareSlotAsync(string sessionId, CancellationToken ct = default) =>
+        SendAsync<SlotPreparation>(new HttpRequestMessage(HttpMethod.Post, $"{_config.ServerUrl}/api/slot/prepare") { Content = JsonContent.Create(new { sessionId }) }, Plan.Json, ct);
+
     /// <summary>L'état du créneau, sans rien réclamer.</summary>
     public Task<SlotResponse> GetSlotAsync(string sessionId, string deviceId, CancellationToken ct = default) =>
         SendAsync<SlotResponse>(new HttpRequestMessage(HttpMethod.Get, $"{_config.ServerUrl}/api/slot?sessionId={Uri.EscapeDataString(sessionId)}&deviceId={Uri.EscapeDataString(deviceId)}"), Plan.Json, ct);
