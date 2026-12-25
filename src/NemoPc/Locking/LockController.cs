@@ -123,6 +123,8 @@ internal sealed class LockController
             if (reserveExerciseUrl is null || triedReserve || reserveId is not null || done.Task.IsCompleted) return false;
             triedReserve = true;
             reserveId = SessionStatusPolicy.ExerciseIdOf(reserveExerciseUrl);
+            session.OnAnotherExercise(); // ni le bandeau ni la page de la nouvelle série ne disent « non validée »
+            main.SetLockEnd(session.EndsAt);
             OnReady(reserveExerciseUrl);
             main.SetAllowedHost(new Uri(reserveExerciseUrl).Host);
             _ = NavigateAndWaitLoadedAsync(reserveExerciseUrl);

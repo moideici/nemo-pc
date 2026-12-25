@@ -137,6 +137,18 @@ public class LockSessionTests
     }
 
     [Fact]
+    public void Une_autre_serie_ne_porte_pas_le_refus_de_la_precedente()
+    {
+        var lockSession = Slot30();
+        lockSession.OnPageFinished(true, Now.AddMinutes(1));
+        lockSession.OnServerRefused();
+        lockSession.OnAnotherExercise();
+        Assert.False(lockSession.Refused);
+        Assert.False(lockSession.AwaitingConfirmation);
+        Assert.Equal(LockEnd.SlotEnded, lockSession.Tick(T));
+    }
+
+    [Fact]
     public void Avis_de_refus()
     {
         var endsAt = new DateTimeOffset(2026, 11, 16, 18, 40, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 11, 16, 18, 40, 0)));

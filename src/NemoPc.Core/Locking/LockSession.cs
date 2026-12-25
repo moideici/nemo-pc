@@ -114,6 +114,14 @@ public sealed class LockSession
         if (Ended == LockEnd.None && _finishedAt is null && _pageFinishedAt is not null) _refused = true;
     }
 
+    /// <summary>Une AUTRE séance s'ouvre (« Autre série ») : le refus de la précédente ne la concerne pas.</summary>
+    public void OnAnotherExercise()
+    {
+        if (!Refused) return;
+        _refused = false;
+        _pageFinishedAt = null;
+    }
+
     /// <summary>Le serveur confirme la fin à <paramref name="finishedAt"/> (heure locale, voir SessionStatusPolicy.FinishedAt).</summary>
     public LockEnd OnServerConfirmed(DateTimeOffset finishedAt, DateTimeOffset now)
     {
