@@ -1572,6 +1572,7 @@ internal sealed class SessionRunner
     {
         var waitStart = DateTimeOffset.Now;
         var waiting = false;
+        var waitingServer = false;
         var planned = _plan?.AllSessions.Any(s => s.Id == session.Id) == true;
         string? Ready(string url)
         {
@@ -1589,6 +1590,27 @@ internal sealed class SessionRunner
             var action = SlotPolicy.Decide(state);
             if (planned && action.Kind is not (SlotActionKind.Open or SlotActionKind.Skip))
             {
+                // Le serveur écrit la séance quand il le peut : on le lui demande, et ce PC n'en écrit une que s'il ne le peut pas.
+                var server = await Slots.PrepareAsync(_api, session.Id);
+                if (ct.IsCancellationRequested) return null;
+                if (server is { Ready: true, ExerciseUrl: { Length: > 0 } serverUrl })
+                {
+                    Log.Info($"Session {session.Id} : préparée par le serveur, pas de génération ici.");
+                    return Ready(serverUrl);
+                }
+                if (SlotPolicy.ServerWrites(server, ServerNow() >= session.StartsAt) && !SlotPolicy.WaitedTooLong(waitStart, DateTimeOffset.Now))
+                {
+                    _causes[session.Id] = "le serveur la prépare encore";
+                    if (!waitingServer) Log.Info($"Session {session.Id} : le serveur la prépare, pas de génération ici.");
+                    waitingServer = true;
+                    if (LockGate.Preparation(false, session.StartsAt, ServerNow()) == PrepStep.Defer)
+                    {
+                        _state.SavePrepared(PreparePolicy.Deferred(session.Id, _state.LoadPrepared(), DateTimeOffset.Now));
+                        return null;
+                    }
+                    try { await Task.Delay(SlotPolicy.PreparePoll, ct); } catch (OperationCanceledException) { return null; }
+                    continue;
+                }
                 if (LockGate.Preparation(false, session.StartsAt, ServerNow()) == PrepStep.Defer)
                 {
                     _causes[session.Id] = state is null ? "serveur Nemo injoignable" : "aucune séance côté serveur";

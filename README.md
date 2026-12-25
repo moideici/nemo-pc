@@ -87,8 +87,11 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   le PC reste libre, on redemande au serveur à chaque tour (15 s) et la préparation continue en arrière-plan. Quand la séance arrive : préavis d'une minute puis verrou, s'il reste
   au moins 10 minutes au créneau ; sinon rien. Le journal a une ligne WARN pour chaque étape : pas prête (avec la cause), arrivée, créneau passé sans séance.
 - **Séance toujours prête** (`PreparePolicy`, `LockGate.Preparation`) : pour le **prochain** créneau (36 h au plus), le PC prend d'abord la séance que le serveur prépare à l'avance
-  (`GET /api/slot`, redemandé toutes les 5 min) et la charge une fois hors écran pour la garder hors ligne. Toujours rien **3 h avant** : il réclame le créneau et la génère lui-même
-  (séance pas finie reprise, sinon OpenAI puis NVIDIA…, y compris après un refus de la vérification), dans le budget d'appels du créneau ; échec : nouvel essai après 5 min, 20 min, 1 h puis 3 h.
+  (`GET /api/slot`, redemandé toutes les 5 min) et la charge une fois hors écran pour la garder hors ligne. Pas prête : il demande au serveur de l'écrire
+  (`POST /api/slot/prepare`) et attend sans réclamer le créneau (redemandé toutes les 5 min, puis toutes les 20 s à partir de **3 h avant**). Il ne la génère lui-même
+  que si le serveur ne le peut pas (injoignable, préparation éteinte, clé IA, quota, plafond d'essais, matière introuvable, créneau commencé sans rien en route,
+  ou 20 min d'attente) : réclamation du créneau, séance pas finie reprise, sinon OpenAI puis NVIDIA…, dans le budget d'appels du créneau ; échec : nouvel essai après 5 min, 20 min, 1 h puis 3 h.
+  Les séances libres (« Réviser maintenant ») ne passent pas par là.
   La page de l'assistant (ChatGPT, Claude) n'est plus jamais ouverte automatiquement : c'est un choix de l'élève, hors verrou.
 - **Séance déjà finie au créneau** (faite avant l’heure) : validée par le serveur, aucun verrou ni bilan rouvert.
 - **Sortie du verrou (15/11/2026, contrat commun web / PC / Android : nemo-https `docs/verrou-fin-confirmee.md`).** Le PC se libère
@@ -105,7 +108,7 @@ nemo-https (serveur)                      nemo-pc (ce PC)
   **Fin refusée** (raison définitive `arretee`, `trop-rapide`, `reponses-manquantes`, `confirmed: true` d'une autre séance, ou 12 réponses
   « en cours ») : `LockSession.OnServerRefused` — plus d'« en attente » ; avis « Séance non validée par le serveur : le PC reste verrouillé
   jusqu'à HH:mm. » avec « Recommencer » (ou « Autre série » si la réserve n'a pas servi), redit par « Retour » ; la fin du créneau compte alors comme `SlotEnded` (ni « bravo », ni
-  « fait partout »). Une nouvelle série finie relance la vérification. La page reçoit le même refus (`NEMO_LOCK.refused: { reason }` / `nemo:lock` `detail.refused`, `PageLockContract`, nemo-https `fix/verrou-refus-page`) :
+  « fait partout »). Une nouvelle série finie relance la vérification. Ouvrir une autre série efface aussitôt l'avis et le refus (`OnAnotherExercise`). La page reçoit le même refus (`NEMO_LOCK.refused: { reason }` / `nemo:lock` `detail.refused`, `PageLockContract`, nemo-https `fix/verrou-refus-page`) :
   « Séance non validée : sortie à HH:MM » + raison courte, au lieu de « confirmation en attente » ; une nouvelle série finie l'efface. Avant (constat du 16/11/2026) : « Retour » ré-affichait
   « Fini : confirmation du serveur en attente… » jusqu'à la fin du créneau.
 - **Horloge** : pendant un verrou, le temps est compté par un compteur monotone (`LockClock`, `Environment.TickCount64`) ; changer

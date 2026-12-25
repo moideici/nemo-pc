@@ -1,1 +1,1 @@
-{ "minimum": "0.1.4", "notes": "Le PC ne se bloque que si ta séance est prête." }
+{ "minimum": "0.1.4", "notes": "Séance cliquable et terminable ; le serveur la prépare." }
